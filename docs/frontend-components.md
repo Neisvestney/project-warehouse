@@ -245,6 +245,8 @@ On a first load (`isFetching` with `count === 0`) both the row and the pill swap
 instead of flashing a `0–0 из 0`. A background refetch keeps the previous totals on screen and only disables the
 arrows, so an invalidation does not make the pagination blink.
 
+Lists with an internal scroll area can pass its ref and styles through `tableContainerProps`.
+
 ### `TableColumnsButton` / `useTableColumns`
 
 Use this pair for optional columns in any list table. `useTableColumns` accepts column descriptors with
@@ -1336,6 +1338,12 @@ internal `type === "fbs"` branch: `headerActions?`, `bulkActions?: (selectedOrde
 `extraColumns?: {key, label, render, sortBy?, align?, noWrap?, defaultHidden?}[]` (`noWrap` keeps a column such as the posting number on one line, header included), `marketplaceFilters?`, `supplyFilter?`, `defaultIncludeExternal?`, `showExternalFilter?`,
 `hiddenColumns?: OrderSortBy[]`, `alwaysShownStatusDates?: OrderStatus[]`, `statusDateLabels?` and `showNotes?`. That keeps marketplace synchronization actions —
 and the `integrations.sync` permission — out of the pages that have nothing to do with marketplaces.
+
+When a fetched page contains more than 50 orders, the table uses a bounded scroll area with a sticky header.
+It mounts the visible rows plus a small buffer, measures each mounted row, and reserves the remaining height
+with spacer rows. Fixed column widths keep the header and cells aligned as rows enter and leave the viewport.
+Changing the list query resets the vertical table scroll. Select-all, Shift+click and bulk actions use the
+entire fetched page, including rows outside the viewport.
 
 `OrdersListPage` owns the sortable «Площадка» column. It renders the marketplace name as a small chip in its
 brand color, or «—» for an order without a marketplace. The column is always visible for FBO postings;

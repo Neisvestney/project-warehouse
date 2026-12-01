@@ -1,4 +1,4 @@
-import {useState, type ReactNode} from "react";
+import {useLayoutEffect, useRef, useState, type ReactNode, type RefObject} from "react";
 import {
   Alert,
   Button,
@@ -20,7 +20,8 @@ import AltRouteIcon from "@mui/icons-material/AltRoute";
 import AddIcon from "@mui/icons-material/Add";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import AssignmentIndIcon from "@mui/icons-material/AssignmentInd";
-import {useQuery, useQueryClient} from "@tanstack/react-query";
+import {hashKey, useQuery, useQueryClient} from "@tanstack/react-query";
+import {useVirtualizer} from "@tanstack/react-virtual";
 import {Link as RouterLink} from "react-router";
 import {
   ordersBatchSelfAssignMutation,
@@ -195,6 +196,74 @@ const FBS_BASE_COLUMNS: TableColumnOption[] = [
 
 const getOrderId = (order: OrderSummaryDto) => order.id;
 
+const VIRTUALIZATION_THRESHOLD = 50;
+const ORDER_ROW_HEIGHT_ESTIMATE = 48;
+const ROW_OVERSCAN = 6;
+
+const ORDER_COLUMN_WIDTHS: Readonly<Record<string, number>> = {
+  selection: 48,
+  number: 124,
+  status: 144,
+  warehouseName: 104,
+  plannedShipmentAt: 124,
+  createdAt: 104,
+  marketplaceStatus: 180,
+  postingNumber: 168,
+  supply: 108,
+  notes: 188,
+  quantity: 64,
+  tags: 100,
+};
+
+interface OrderRowMeasurement {
+  index: number;
+  ref: (node: HTMLTableRowElement | null) => void;
+}
+
+interface VirtualOrdersTableBodyProps {
+  orders: OrderSummaryDto[];
+  scrollRef: RefObject<HTMLDivElement | null>;
+  columnCount: number;
+  renderRow: (order: OrderSummaryDto, measurement: OrderRowMeasurement) => ReactNode;
+}
+
+function VirtualOrdersTableBody({
+  orders,
+  scrollRef,
+  columnCount,
+  renderRow,
+}: VirtualOrdersTableBodyProps) {
+  "use no memo";
+
+  // eslint-disable-next-line react-hooks/incompatible-library -- measured positions are mutable
+  const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
+    count: orders.length,
+    getScrollElement: () => scrollRef.current,
+    getItemKey: (index) => orders[index].id,
+    estimateSize: () => ORDER_ROW_HEIGHT_ESTIMATE,
+    overscan: ROW_OVERSCAN,
+  });
+  const rows = virtualizer.getVirtualItems();
+  const top = rows[0]?.start ?? 0;
+  const bottom = virtualizer.getTotalSize() - (rows.at(-1)?.end ?? 0);
+
+  return (
+    <TableBody>
+      {top > 0 && (
+        <TableRow aria-hidden style={{height: top}}>
+          <TableCell colSpan={columnCount} sx={{p: 0, border: 0}} />
+        </TableRow>
+      )}
+      {rows.map(({index}) => renderRow(orders[index], {index, ref: virtualizer.measureElement}))}
+      {bottom > 0 && (
+        <TableRow aria-hidden style={{height: bottom}}>
+          <TableCell colSpan={columnCount} sx={{p: 0, border: 0}} />
+        </TableRow>
+      )}
+    </TableBody>
+  );
+}
+
 function OrdersListPage({
   type,
   title,
@@ -215,6 +284,7 @@ function OrdersListPage({
   defaultPageSize,
 }: OrdersListPageProps) {
   const queryClient = useQueryClient();
+  const tableScrollRef = useRef<HTMLDivElement>(null);
   const canCreate = useHasPermission(["orders.edit", "orders.edit_assigned"]);
   const canSelfAssign = useHasPermission("orders.self_assign");
   const statuses = ALL_STATUSES;
@@ -425,9 +495,13 @@ function OrdersListPage({
     setMarketplaceAccountId(accountId);
   }
 
-  const {data, isLoading, isFetching, refetch} = useQuery(
-    ordersGetAllOptions({query: fetchParams}),
-  );
+  const listOptions = ordersGetAllOptions({query: fetchParams});
+  const {data, isLoading, isFetching, refetch} = useQuery(listOptions);
+  const listKey = hashKey(listOptions.queryKey);
+  useLayoutEffect(() => {
+    if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
+  }, [listKey]);
+
   const settled = useSettledValue(data, isFetching);
   const meta = settled?.meta;
   const warehouseCounts = meta
@@ -569,14 +643,18 @@ function OrdersListPage({
           assemblyCheckAction.getAction(selectedItems.map((o) => o.id)),
         ].toSorted((left, right) => Number(left.key === "cancel") - Number(right.key === "cancel"))
       : [];
-  // чекбокс + сортируемые колонки + «Штук» + «Метки»
-  const columnCount =
-    sortColumns.length +
-    1 +
-    Number(isColumnVisible("quantity")) +
-    Number(isColumnVisible("tags")) +
-    (showNotes ? 1 : 0) +
-    visibleExtraColumns.length;
+  const columnKeys = [
+    "selection",
+    ...sortColumns.map(({key}) => key),
+    ...visibleExtraColumns.map(({key}) => key),
+    ...(showNotes ? ["notes"] : []),
+    ...(isColumnVisible("quantity") ? ["quantity"] : []),
+    ...(isColumnVisible("tags") ? ["tags"] : []),
+  ];
+  const columnCount = columnKeys.length;
+  const orders = data?.items;
+  const useVirtualRows = !!orders && orders.length > VIRTUALIZATION_THRESHOLD;
+  const columnWidths = columnKeys.map((key) => ORDER_COLUMN_WIDTHS[key] ?? 144);
 
   function handleSelfAssignSelected() {
     setFailedItems([]);
@@ -610,6 +688,90 @@ function OrdersListPage({
   function handleTransitionClick(transition: OrderBulkTransition) {
     if (transition.confirm) setConfirmTransition(transition);
     else runTransition(transition);
+  }
+
+  function renderRow(order: OrderSummaryDto, measurement?: OrderRowMeasurement) {
+    const selected = isSelected(order.id);
+    return (
+      <LinkTableRow
+        key={order.id}
+        ref={measurement?.ref}
+        data-index={measurement?.index}
+        aria-rowindex={measurement ? measurement.index + 2 : undefined}
+        to={`/operations/orders/${order.id}`}
+        ariaLabel={`Заказ ${formatOrderNumber(order.number)}`}
+        selected={selected}
+        sx={{
+          opacity: isFetching && !isLoading ? 0.5 : 1,
+          transition: "opacity 0.2s",
+        }}
+      >
+        <SelectionTableCell
+          checked={selected}
+          onCheck={(extendRange) => toggle(order, extendRange)}
+        />
+        {!isHidden("number") && (
+          <TableCell sx={{fontFamily: "monospace"}}>{formatOrderNumber(order.number)}</TableCell>
+        )}
+        {!isHidden("status") && (
+          <TableCell>
+            <Stack
+              direction="row"
+              spacing={0.5}
+              sx={{alignItems: "center", flexWrap: measurement ? "wrap" : undefined}}
+              useFlexGap
+            >
+              <OrderStatusChip status={order.status} />
+              {order.isExternal && (
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label="Внешний"
+                  title="Заказ с площадки: через склад не проходил"
+                />
+              )}
+            </Stack>
+          </TableCell>
+        )}
+        {!isHidden("warehouseName") && isColumnVisible("warehouseName") && (
+          <TableCell>{order.warehouseName ?? "—"}</TableCell>
+        )}
+        {!isHidden("plannedShipmentAt") && isColumnVisible("plannedShipmentAt") && (
+          <DateTimeTableCell value={order.plannedShipmentAt} />
+        )}
+        {!isHidden("createdAt") && isColumnVisible("createdAt") && (
+          <DateTimeTableCell value={order.createdAt} />
+        )}
+        {statusDateColumns.map((column) => (
+          <DateTimeTableCell key={column.key} value={column.get(order)} />
+        ))}
+        {visibleExtraColumns.map(({key, render, align, noWrap}) => (
+          <TableCell key={key} align={align} sx={noWrap ? {whiteSpace: "nowrap"} : undefined}>
+            {render(order)}
+          </TableCell>
+        ))}
+        {showNotes && (
+          <NotesTableCell
+            notes={order.notes}
+            sx={{
+              position: "relative",
+              zIndex: 1,
+              "& .MuiTypography-root": {maxWidth: measurement ? "min(200px, 100%)" : undefined},
+            }}
+          />
+        )}
+        {isColumnVisible("quantity") && (
+          <TableCell>
+            <OrderCompositionPreview order={order} />
+          </TableCell>
+        )}
+        {isColumnVisible("tags") && (
+          <TableCell>
+            <TagChips tags={order.tags} />
+          </TableCell>
+        )}
+      </LinkTableRow>
+    );
   }
 
   return (
@@ -846,10 +1008,45 @@ function OrdersListPage({
         rowsPerPage={pageSize}
         onRowsPerPageChange={setPageSize}
         rowsPerPageOptions={[10, 20, 50, 100, 200, 300, 500]}
+        tableContainerProps={{
+          ref: tableScrollRef,
+          ...(useVirtualRows && {
+            role: "region",
+            "aria-label": "Список заказов",
+            tabIndex: 0,
+            sx: {
+              maxHeight: "70vh",
+              "@supports (height: 1dvh)": {maxHeight: "min(70dvh, 760px)"},
+              overflow: "auto",
+              overflowAnchor: "none",
+            },
+          }),
+        }}
       >
-        <Table size="small">
+        <Table
+          size="small"
+          stickyHeader={useVirtualRows}
+          aria-rowcount={useVirtualRows ? orders.length + 1 : undefined}
+          sx={
+            useVirtualRows
+              ? {
+                  tableLayout: "fixed",
+                  minWidth: columnWidths.reduce((totalWidth, width) => totalWidth + width, 0),
+                  "& .MuiTableCell-root": {overflowWrap: "anywhere"},
+                  "& .MuiChip-root": {maxWidth: "100%"},
+                }
+              : undefined
+          }
+        >
+          {useVirtualRows && (
+            <colgroup>
+              {columnKeys.map((key, index) => (
+                <col key={key} style={{width: columnWidths[index]}} />
+              ))}
+            </colgroup>
+          )}
           <TableHead>
-            <TableRow>
+            <TableRow aria-rowindex={useVirtualRows ? 1 : undefined}>
               <SelectionTableCell
                 checked={allPageSelected}
                 indeterminate={!allPageSelected && somePageSelected}
@@ -905,85 +1102,25 @@ function OrdersListPage({
               {isColumnVisible("tags") && <TableCell>Метки</TableCell>}
             </TableRow>
           </TableHead>
-          <TableBody>
-            {isLoading ? (
-              <TableRowLoader colSpan={columnCount} />
-            ) : data?.items.length === 0 ? (
-              <TableRowEmpty colSpan={columnCount} message="Заказы не найдены" />
-            ) : (
-              data?.items.map((order) => (
-                <LinkTableRow
-                  key={order.id}
-                  to={`/operations/orders/${order.id}`}
-                  ariaLabel={`Заказ ${formatOrderNumber(order.number)}`}
-                  selected={isSelected(order.id)}
-                  sx={{
-                    opacity: isFetching && !isLoading ? 0.5 : 1,
-                    transition: "opacity 0.2s",
-                  }}
-                >
-                  <SelectionTableCell
-                    checked={isSelected(order.id)}
-                    onCheck={(extendRange) => toggle(order, extendRange)}
-                  />
-                  {!isHidden("number") && (
-                    <TableCell sx={{fontFamily: "monospace"}}>
-                      {formatOrderNumber(order.number)}
-                    </TableCell>
-                  )}
-                  {!isHidden("status") && (
-                    <TableCell>
-                      <Stack direction="row" spacing={0.5} sx={{alignItems: "center"}} useFlexGap>
-                        <OrderStatusChip status={order.status} />
-                        {order.isExternal && (
-                          <Chip
-                            size="small"
-                            variant="outlined"
-                            label="Внешний"
-                            title="Заказ с площадки: через склад не проходил"
-                          />
-                        )}
-                      </Stack>
-                    </TableCell>
-                  )}
-                  {!isHidden("warehouseName") && isColumnVisible("warehouseName") && (
-                    <TableCell>{order.warehouseName ?? "—"}</TableCell>
-                  )}
-                  {!isHidden("plannedShipmentAt") && isColumnVisible("plannedShipmentAt") && (
-                    <DateTimeTableCell value={order.plannedShipmentAt} />
-                  )}
-                  {!isHidden("createdAt") && isColumnVisible("createdAt") && (
-                    <DateTimeTableCell value={order.createdAt} />
-                  )}
-                  {statusDateColumns.map((column) => (
-                    <DateTimeTableCell key={column.key} value={column.get(order)} />
-                  ))}
-                  {visibleExtraColumns.map(({key, render, align, noWrap}) => (
-                    <TableCell
-                      key={key}
-                      align={align}
-                      sx={noWrap ? {whiteSpace: "nowrap"} : undefined}
-                    >
-                      {render(order)}
-                    </TableCell>
-                  ))}
-                  {showNotes && (
-                    <NotesTableCell notes={order.notes} sx={{position: "relative", zIndex: 1}} />
-                  )}
-                  {isColumnVisible("quantity") && (
-                    <TableCell>
-                      <OrderCompositionPreview order={order} />
-                    </TableCell>
-                  )}
-                  {isColumnVisible("tags") && (
-                    <TableCell>
-                      <TagChips tags={order.tags} />
-                    </TableCell>
-                  )}
-                </LinkTableRow>
-              ))
-            )}
-          </TableBody>
+          {useVirtualRows ? (
+            <VirtualOrdersTableBody
+              key={columnKeys.join(",")}
+              orders={orders}
+              scrollRef={tableScrollRef}
+              columnCount={columnCount}
+              renderRow={renderRow}
+            />
+          ) : (
+            <TableBody>
+              {isLoading ? (
+                <TableRowLoader colSpan={columnCount} />
+              ) : orders?.length === 0 ? (
+                <TableRowEmpty colSpan={columnCount} message="Заказы не найдены" />
+              ) : (
+                orders?.map((order) => renderRow(order))
+              )}
+            </TableBody>
+          )}
         </Table>
       </DataTableContainer>
     </Stack>

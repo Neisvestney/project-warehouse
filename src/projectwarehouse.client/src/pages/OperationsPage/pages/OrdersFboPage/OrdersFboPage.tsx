@@ -27,7 +27,12 @@ const EXTRA_COLUMNS: OrdersListExtraColumn[] = [
     key: "marketplaceStatus",
     label: "Статус на площадке",
     render: (order) => (
-      <Stack direction="row" spacing={1} sx={{alignItems: "center"}}>
+      <Stack
+        direction="row"
+        spacing={1}
+        useFlexGap
+        sx={{alignItems: "center", flexWrap: "wrap", "& > span": {minWidth: 0, maxWidth: "100%"}}}
+      >
         <MarketplaceOrderStatusChip value={order.marketplaceOrder} />
         <MarketplaceOrderReconstructedChip value={!!order.marketplaceOrder?.isReconstructed} />
       </Stack>

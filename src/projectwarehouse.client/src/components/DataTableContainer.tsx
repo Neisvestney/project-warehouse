@@ -8,6 +8,7 @@ import {
   type PaperProps,
   Skeleton,
   TableContainer,
+  type TableContainerProps,
   TablePagination,
   Typography,
   useMediaQuery,
@@ -27,6 +28,7 @@ type DataTableContainerProps = Omit<PaperProps, "children"> & {
   rowsPerPageOptions?: number[];
   /** Hides the floating pill shown while the real pagination is off-screen. */
   disableFloatingPagination?: boolean;
+  tableContainerProps?: Omit<TableContainerProps, "children" | "component">;
   children: React.ReactNode;
 };
 
@@ -39,6 +41,7 @@ function DataTableContainer({
   onRowsPerPageChange,
   rowsPerPageOptions = [10, 20, 50],
   disableFloatingPagination = false,
+  tableContainerProps,
   children,
   ...paperProps
 }: DataTableContainerProps) {
@@ -78,7 +81,7 @@ function DataTableContainer({
       <LinearProgress
         sx={{visibility: isFetching ? "visible" : "hidden", borderRadius: "4px 4px 0 0"}}
       />
-      <TableContainer>{children}</TableContainer>
+      <TableContainer {...tableContainerProps}>{children}</TableContainer>
       <Box ref={paginationRef}>
         {showSkeleton ? (
           <Box
