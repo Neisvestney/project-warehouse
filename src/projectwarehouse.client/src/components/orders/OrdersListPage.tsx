@@ -1,4 +1,4 @@
-import {useLayoutEffect, useRef, useState, type ReactNode, type RefObject} from "react";
+import {useEffect, useRef, useState, type ReactNode, type RefObject} from "react";
 import {
   Alert,
   Button,
@@ -20,8 +20,8 @@ import AltRouteIcon from "@mui/icons-material/AltRoute";
 import AddIcon from "@mui/icons-material/Add";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import AssignmentIndIcon from "@mui/icons-material/AssignmentInd";
-import {hashKey, useQuery, useQueryClient} from "@tanstack/react-query";
-import {useVirtualizer} from "@tanstack/react-virtual";
+import {useQuery, useQueryClient} from "@tanstack/react-query";
+import {useWindowVirtualizer} from "@tanstack/react-virtual";
 import {Link as RouterLink} from "react-router";
 import {
   ordersBatchSelfAssignMutation,
@@ -222,33 +222,53 @@ interface OrderRowMeasurement {
 
 interface VirtualOrdersTableBodyProps {
   orders: OrderSummaryDto[];
-  scrollRef: RefObject<HTMLDivElement | null>;
+  pageRef: RefObject<HTMLDivElement | null>;
   columnCount: number;
   renderRow: (order: OrderSummaryDto, measurement: OrderRowMeasurement) => ReactNode;
 }
 
 function VirtualOrdersTableBody({
   orders,
-  scrollRef,
+  pageRef,
   columnCount,
   renderRow,
 }: VirtualOrdersTableBodyProps) {
   "use no memo";
 
-  // eslint-disable-next-line react-hooks/incompatible-library -- measured positions are mutable
-  const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
+  const bodyRef = useRef<HTMLTableSectionElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+
+  useEffect(() => {
+    const body = bodyRef.current;
+    const page = pageRef.current;
+    if (!body || !page) return;
+
+    const measureBodyStart = () => {
+      setScrollMargin(Math.round(body.getBoundingClientRect().top + window.scrollY));
+    };
+    const observer = new ResizeObserver(measureBodyStart);
+    observer.observe(page);
+    observer.observe(body);
+    window.addEventListener("resize", measureBodyStart);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measureBodyStart);
+    };
+  }, [pageRef]);
+
+  const virtualizer = useWindowVirtualizer<HTMLTableRowElement>({
     count: orders.length,
-    getScrollElement: () => scrollRef.current,
     getItemKey: (index) => orders[index].id,
     estimateSize: () => ORDER_ROW_HEIGHT_ESTIMATE,
     overscan: ROW_OVERSCAN,
+    scrollMargin,
   });
   const rows = virtualizer.getVirtualItems();
-  const top = rows[0]?.start ?? 0;
-  const bottom = virtualizer.getTotalSize() - (rows.at(-1)?.end ?? 0);
+  const top = (rows[0]?.start ?? scrollMargin) - scrollMargin;
+  const bottom = virtualizer.getTotalSize() - ((rows.at(-1)?.end ?? scrollMargin) - scrollMargin);
 
   return (
-    <TableBody>
+    <TableBody ref={bodyRef}>
       {top > 0 && (
         <TableRow aria-hidden style={{height: top}}>
           <TableCell colSpan={columnCount} sx={{p: 0, border: 0}} />
@@ -284,7 +304,7 @@ function OrdersListPage({
   defaultPageSize,
 }: OrdersListPageProps) {
   const queryClient = useQueryClient();
-  const tableScrollRef = useRef<HTMLDivElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
   const canCreate = useHasPermission(["orders.edit", "orders.edit_assigned"]);
   const canSelfAssign = useHasPermission("orders.self_assign");
   const statuses = ALL_STATUSES;
@@ -495,12 +515,9 @@ function OrdersListPage({
     setMarketplaceAccountId(accountId);
   }
 
-  const listOptions = ordersGetAllOptions({query: fetchParams});
-  const {data, isLoading, isFetching, refetch} = useQuery(listOptions);
-  const listKey = hashKey(listOptions.queryKey);
-  useLayoutEffect(() => {
-    if (tableScrollRef.current) tableScrollRef.current.scrollTop = 0;
-  }, [listKey]);
+  const {data, isLoading, isFetching, refetch} = useQuery(
+    ordersGetAllOptions({query: fetchParams}),
+  );
 
   const settled = useSettledValue(data, isFetching);
   const meta = settled?.meta;
@@ -775,7 +792,7 @@ function OrdersListPage({
   }
 
   return (
-    <Stack spacing={2}>
+    <Stack ref={pageRef} spacing={2}>
       <AppBreadcrumbs path={[{name: "Заказы", link: breadcrumbLink}, {name: breadcrumbName}]} />
       <PageGenericHeader
         title={title}
@@ -1008,24 +1025,10 @@ function OrdersListPage({
         rowsPerPage={pageSize}
         onRowsPerPageChange={setPageSize}
         rowsPerPageOptions={[10, 20, 50, 100, 200, 300, 500]}
-        tableContainerProps={{
-          ref: tableScrollRef,
-          ...(useVirtualRows && {
-            role: "region",
-            "aria-label": "Список заказов",
-            tabIndex: 0,
-            sx: {
-              maxHeight: "70vh",
-              "@supports (height: 1dvh)": {maxHeight: "min(70dvh, 760px)"},
-              overflow: "auto",
-              overflowAnchor: "none",
-            },
-          }),
-        }}
+        sx={useVirtualRows ? {overflowAnchor: "none"} : undefined}
       >
         <Table
           size="small"
-          stickyHeader={useVirtualRows}
           aria-rowcount={useVirtualRows ? orders.length + 1 : undefined}
           sx={
             useVirtualRows
@@ -1106,7 +1109,7 @@ function OrdersListPage({
             <VirtualOrdersTableBody
               key={columnKeys.join(",")}
               orders={orders}
-              scrollRef={tableScrollRef}
+              pageRef={pageRef}
               columnCount={columnCount}
               renderRow={renderRow}
             />
