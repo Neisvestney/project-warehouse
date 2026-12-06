@@ -85,6 +85,16 @@ public class LabelLayout
 
     /// <summary>Distance from the corner's horizontal page edge, in points.</summary>
     public double MarginY { get; set; } = 6;
+
+    public LabelTextArea? TextArea { get; set; }
+}
+
+public class LabelTextArea
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
 }
 
 // stored in MarketplaceOrder.LabelKind — never renumber

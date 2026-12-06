@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Extensions.Options;
 using PdfSharp.Drawing;
+using PdfSharp.Fonts;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using ProjectWarehouse.Server.Infrastructure.Marketplaces;
@@ -9,7 +10,7 @@ namespace ProjectWarehouse.Server.Infrastructure.Labels;
 
 /// <summary>
 /// PDF surgery for marketplace labels: slice a batch into per-posting documents, stamp WMS articles
-/// into a configured page corner, merge the result for printing. No database, no HTTP.
+/// into a configured page area, merge the result for printing. No database, no HTTP.
 /// </summary>
 public class LabelPdfComposer(IOptions<MarketplacesOptions> options)
 {
@@ -98,7 +99,7 @@ public class LabelPdfComposer(IOptions<MarketplacesOptions> options)
     }
 
     /// <summary>
-    /// Writes the article lines into the corner the layout of <paramref name="kind"/> names, on every page
+    /// Writes the article lines using the layout of <paramref name="kind"/>, on every page
     /// in the document.
     /// </summary>
     /// <remarks>
@@ -118,22 +119,6 @@ public class LabelPdfComposer(IOptions<MarketplacesOptions> options)
         var lineHeight = _options.FontSize * 1.25;
 
         var layout = _options.Layouts.For(kind);
-        if (layout.TextCorner == LabelTextCorner.LeftEdge)
-        {
-            foreach (var page in document.Pages)
-            {
-                using var gfx = XGraphics.FromPdfPage(page, XGraphicsPdfPageOptions.Append);
-                var anchor = new XPoint(layout.MarginX, page.Height.Point / 2);
-                // a quarter turn counter-clockwise: lines read upwards and stack towards the right
-                gfx.RotateAtTransform(-90, anchor);
-                for (var i = 0; i < lines.Count; i++)
-                    gfx.DrawString(lines[i], font, XBrushes.Black, anchor.X, anchor.Y + i * lineHeight,
-                        XStringFormats.TopCenter);
-            }
-
-            return Save(document);
-        }
-
         var corner = layout.TextCorner;
         var atTop = corner is LabelTextCorner.TopLeft or LabelTextCorner.TopRight;
         var atLeft = corner is LabelTextCorner.TopLeft or LabelTextCorner.BottomLeft;
@@ -144,6 +129,25 @@ public class LabelPdfComposer(IOptions<MarketplacesOptions> options)
         foreach (var page in document.Pages)
         {
             using var gfx = XGraphics.FromPdfPage(page, XGraphicsPdfPageOptions.Append);
+
+            if (kind == LabelKind.OzonScanitLabel && layout.TextArea is { } area
+                && area.X >= 0 && area.Y >= 0 && area.Width > 0 && area.Height > 0
+                && area.X + area.Width <= page.Width.Point && area.Y + area.Height <= page.Height.Point)
+            {
+                DrawFittedLines(gfx, lines, area);
+                continue;
+            }
+
+            if (corner == LabelTextCorner.LeftEdge)
+            {
+                var anchor = new XPoint(layout.MarginX, page.Height.Point / 2);
+                // a quarter turn counter-clockwise: lines read upwards and stack towards the right
+                gfx.RotateAtTransform(-90, anchor);
+                for (var i = 0; i < lines.Count; i++)
+                    gfx.DrawString(lines[i], font, XBrushes.Black, anchor.X, anchor.Y + i * lineHeight,
+                        XStringFormats.TopCenter);
+                continue;
+            }
 
             var x = atLeft ? layout.MarginX : page.Width.Point - layout.MarginX;
             var edge = atTop ? layout.MarginY : page.Height.Point - layout.MarginY;
@@ -160,6 +164,39 @@ public class LabelPdfComposer(IOptions<MarketplacesOptions> options)
         }
 
         return Save(document);
+    }
+
+    private static void DrawFittedLines(XGraphics gfx, IReadOnlyList<string> lines, LabelTextArea area)
+    {
+        const double lineSpacing = 1.1;
+        const double verticalPadding = 0.5;
+        var unitFont = new XFont(EmbeddedLabelFontResolver.FamilyName, 1);
+        var lineHeight = unitFont.GetHeight();
+        var baselineStep = lineHeight * lineSpacing;
+        var ascent = (double)unitFont.CellAscent / unitFont.Metrics.UnitsPerEm;
+        var fontData = GlobalFontSettings.FontResolver is EmbeddedLabelFontResolver resolver
+            ? resolver.FontData
+            : default;
+        var glyphBounds = new LabelGlyphBounds(fontData);
+        var top = double.PositiveInfinity;
+        var bottom = double.NegativeInfinity;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var (lineTop, lineBottom) = glyphBounds.MeasureLine(lines[i], unitFont) ?? (-ascent, lineHeight - ascent);
+            top = Math.Min(top, i * baselineStep + lineTop);
+            bottom = Math.Max(bottom, i * baselineStep + lineBottom);
+        }
+
+        var maxLineWidth = lines.Max(line => gfx.MeasureString(line, unitFont).Width);
+        var blockHeight = bottom - top;
+        var padding = Math.Min(verticalPadding, area.Height / 4);
+        var fontSize = Math.Min(area.Width / maxLineWidth, (area.Height - 2 * padding) / blockHeight);
+        var font = new XFont(EmbeddedLabelFontResolver.FamilyName, fontSize);
+        var x = area.X + area.Width / 2;
+        var y = area.Y + (area.Height - fontSize * blockHeight) / 2 - top * fontSize;
+        for (var i = 0; i < lines.Count; i++)
+            gfx.DrawString(lines[i], font, XBrushes.Black, x, y + i * baselineStep * fontSize,
+                XStringFormats.BaseLineCenter);
     }
 
     /// <summary>

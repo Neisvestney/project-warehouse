@@ -36,6 +36,8 @@ public class EmbeddedLabelFontResolver : IFontResolver
 
     public bool IsAvailable => _font is not null;
 
+    internal ReadOnlySpan<byte> FontData => _font;
+
     // one face — bold and italic requests collapse onto it rather than failing
     public FontResolverInfo? ResolveTypeface(string familyName, bool isBold, bool isItalic) =>
         _font is null ? null : new FontResolverInfo(FaceName);

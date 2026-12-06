@@ -1420,7 +1420,12 @@ Quartz регистрируется с in-memory хранилищем задач
     "FontResourceName": "ProjectWarehouse.Server.Resources.Fonts.LabelFont.ttf",
     "FontSize": 8,
     "Layouts": {
-      "OzonScanitLabel": { "TextCorner": "BottomLeft", "MarginX": 6, "MarginY": 6 },
+      "OzonScanitLabel": {
+        "TextCorner": "BottomLeft",
+        "MarginX": 10,
+        "MarginY": 10,
+        "TextArea": { "X": 8, "Y": 53, "Width": 152, "Height": 15 }
+      },
       "OzonPostingLabel": { "TextCorner": "TopRight", "MarginX": 6, "MarginY": 6 },
       "WildberriesSticker": { "TextCorner": "LeftEdge", "MarginX": 4 }
     },
@@ -1444,6 +1449,8 @@ Quartz регистрируется с in-memory хранилищем задач
 `Layouts` задаёт место для артикулов отдельно для каждого формата этикетки — `OzonScanitLabel`, `OzonPostingLabel` и `WildberriesSticker`, см. [«Получение этикеток»](marketplaces-orders-specification.md#получение-этикеток). У старой этикетки с номером отправления содержимое повёрнуто, и её левый нижний угол занят номером. У стикера WB свободного угла нет: он уменьшен до `StickerScale` и прижат к правому краю, а артикул идёт в полосу слева от него. `TextCorner` — угол, в который наносятся артикулы: `TopLeft`, `TopRight`, `BottomLeft` (по умолчанию), `BottomRight`, либо `LeftEdge` — вдоль левого края, снизу вверх, по центру высоты; строки повёрнуты на четверть оборота против часовой и следующая ложится правее, `MarginY` не используется. `MarginX` и `MarginY` — отступы от вертикального и горизонтального края **выбранного угла**. Строки читаются сверху вниз независимо от угла: первый артикул — верхняя строка блока. Новый формат этикетки — это новое свойство в `LabelLayoutsOptions`, член `LabelKind` и ветка его опознания в `MarketplaceLabelService.Identify`.
 
 `LabelPollAttempts` и `LabelPollDelayMs` задают опрос задания на формирование этикеток — см. [«Неготовность этикетки»](#неготовность-этикетки--не-ошибка).
+
+`OzonScanitLabel.TextArea` задаёт прямоугольник для артикулов в PDF-пунктах. `X` и `Y` отсчитываются от левого верхнего угла страницы вправо и вниз. Кегль подбирается по ширине самой длинной строки и видимой высоте блока с учётом межстрочного расстояния. При расчёте высоты используются контуры букв TrueType, а для других шрифтов — высота строки. Если область отсутствует или не помещается на странице, действуют `TextCorner`, `MarginX`, `MarginY` и общий `FontSize`.
 
 `LabelBatchSize` — сколько отправлений уходит в одно задание на этикетки. Потолок Ozon — 1000 (`maxItems` на `posting_numbers`); значение по умолчанию держится заметно ниже, потому что методы этикеток в бете, а задание готово не раньше самого медленного отправления в нём.
 

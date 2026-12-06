@@ -1,15 +1,52 @@
 using System.Globalization;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using PdfSharp.Drawing;
+using PdfSharp.Fonts;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Content;
 using PdfSharp.Pdf.Content.Objects;
 using PdfSharp.Pdf.IO;
 using ProjectWarehouse.Server.Infrastructure.Labels;
+using ProjectWarehouse.Server.Infrastructure.Marketplaces;
 
 namespace ProjectWarehouse.Server.Tests;
 
 public class LabelPdfComposerTests
 {
+    [Theory]
+    [InlineData(LabelKind.OzonScanitLabel, 9, 1, 152, 18, 21)]
+    [InlineData(LabelKind.OzonScanitLabel, 64, 1, 152, 3.8, 4.1)]
+    [InlineData(LabelKind.OzonScanitLabel, 9, 3, 152, 3.5, 4.5)]
+    [InlineData(LabelKind.OzonScanitLabel, 9, 1, 200, 5, 5)]
+    [InlineData(LabelKind.OzonPostingLabel, 9, 1, 152, 5, 5)]
+    public void Overlay_FitsOnlyScanitTextInAnAreaInsideThePage(LabelKind kind, int articleLength,
+        int articleCount, double areaWidth, double minFontSize, double maxFontSize)
+    {
+        var options = new MarketplacesOptions();
+        options.Labels.FontSize = 5;
+        options.Labels.Layouts.For(kind).TextArea = new LabelTextArea
+        {
+            X = 8, Y = 53, Width = areaWidth, Height = 15
+        };
+        GlobalFontSettings.FontResolver ??= new EmbeddedLabelFontResolver(options.Labels.FontResourceName,
+            NullLogger<EmbeddedLabelFontResolver>.Instance);
+        var composer = new LabelPdfComposer(Options.Create(options));
+        var articles = Enumerable.Repeat(new LabelArticle(new string('A', articleLength), 1), articleCount).ToArray();
+        using var source = new PdfDocument();
+        var page = source.AddPage();
+        page.Width = XUnit.FromPoint(164.25);
+        page.Height = XUnit.FromPoint(113.25);
+        using var input = new MemoryStream();
+        source.Save(input, false);
+
+        var result = composer.Overlay(input.ToArray(), articles, kind);
+        using var output = PdfReader.Open(new MemoryStream(result), PdfDocumentOpenMode.Import);
+        var fontSizes = ContentReader.ReadContent(output.Pages[0]).OfType<COperator>()
+            .Where(op => op.Name == "Tf").Select(op => Number(op.Operands[1])).Distinct();
+        Assert.InRange(Assert.Single(fontSizes), minFontSize, maxFontSize);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(90)]
