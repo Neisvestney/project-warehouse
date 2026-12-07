@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace ProjectWarehouse.Server.Models.Orders;
 
 /// <summary>How the merged label stack is ordered.</summary>
@@ -26,4 +28,8 @@ public class OrderLabelsRequest
     public bool PrintAccountName { get; init; }
 
     public bool PrintArticle { get; init; } = true;
+
+    /// <summary>Number of consecutive copies of each label page.</summary>
+    [Range(1, 200)]
+    public int Copies { get; init; } = 1;
 }

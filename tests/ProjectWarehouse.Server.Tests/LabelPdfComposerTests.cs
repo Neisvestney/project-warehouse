@@ -14,6 +14,22 @@ namespace ProjectWarehouse.Server.Tests;
 
 public class LabelPdfComposerTests
 {
+    [Fact]
+    public void Merge_KeepsIdenticalCopiesOfEachPageTogether()
+    {
+        using var source = new PdfDocument();
+        source.AddPage().Width = XUnit.FromPoint(100);
+        source.AddPage().Width = XUnit.FromPoint(150);
+        using var input = new MemoryStream();
+        source.Save(input, false);
+
+        var result = LabelPdfComposer.Merge([input.ToArray()], copies: 2);
+
+        using var output = PdfReader.Open(new MemoryStream(result), PdfDocumentOpenMode.Import);
+        var widths = Enumerable.Range(0, output.PageCount).Select(i => output.Pages[i].Width.Point);
+        Assert.Equal(new double[] { 100, 100, 150, 150 }, widths);
+    }
+
     [Theory]
     [InlineData(LabelKind.OzonScanitLabel, 9, 1, 152, 18, 21)]
     [InlineData(LabelKind.OzonScanitLabel, 64, 1, 152, 3.8, 4.1)]

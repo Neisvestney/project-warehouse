@@ -62,14 +62,17 @@ public class LabelPdfComposer(IOptions<MarketplacesOptions> options)
         return Save(document);
     }
 
-    public static byte[] Merge(IReadOnlyList<byte[]> documents)
+    public static byte[] Merge(IReadOnlyList<byte[]> documents, int copies)
     {
         using var merged = new PdfDocument();
         foreach (var document in documents)
         {
             using var source = PdfReader.Open(new MemoryStream(document), PdfDocumentOpenMode.Import);
             foreach (var page in source.Pages)
-                merged.AddPage(page);
+            {
+                for (var copy = 0; copy < copies; copy++)
+                    merged.AddPage(page);
+            }
         }
 
         return Save(merged);

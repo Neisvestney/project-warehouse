@@ -1570,7 +1570,8 @@ manual refresh.
 
 - `useDownloadLabelsAction` — the bulk action in the FBS list's selection toolbar. `getAction(orderIds)` returns
   the `BulkAction`; its click captures those ids and opens `DownloadLabelsDialog`, which `OrdersFbsPage` renders
-  from the hook's `dialogs`. The dialog offers
+  from the hook's `dialogs`. «Количество копий» defaults to one each time the dialog opens. The PDF puts
+  all copies of each label page together in the selected sort order. The dialog also offers
   a «Группировать по» choice (`Не группировать` / `По артикулам` / `По магазинам, затем по артикулам`; the choice survives a reload in
   `localStorage` under `orders-labels-grouping`) and a «Перегенерировать этикетки» checkbox that maps to
   `forceRegenerate` — unlike the grouping it is **not** remembered and resets whenever the dialog closes, since

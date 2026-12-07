@@ -2526,6 +2526,10 @@ export type OrderLabelsRequest = {
    */
   printAccountName: boolean;
   printArticle: boolean;
+  /**
+   * Number of consecutive copies of each label page.
+   */
+  copies: number;
 };
 
 /**

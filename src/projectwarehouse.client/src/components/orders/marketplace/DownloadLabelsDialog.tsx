@@ -15,6 +15,7 @@ import {
   Radio,
   RadioGroup,
 } from "@mui/material";
+import {ClampedIntegerField} from "@/components/form/ClampedIntegerField";
 import {useBackClosable} from "@/hooks/useBackClosable";
 import type {OrderLabelsGrouping} from "@/api/types.gen";
 
@@ -31,6 +32,7 @@ export interface LabelsPrintOptions {
   forceRegenerate: boolean;
   printAccountName: boolean;
   printArticle: boolean;
+  copies: number;
 }
 
 interface DownloadLabelsDialogProps {
@@ -52,6 +54,7 @@ function DownloadLabelsDialog({
   // deliberately not remembered: a stuck flag would refetch from the marketplace on every print
   const [forceRegenerate, setForceRegenerate] = useState(false);
   const [printArticle, setPrintArticle] = useState(true);
+  const [copies, setCopies] = useState(1);
   // follows the grouping rather than being remembered: account stacks are where the name matters
   const [printAccountName, setPrintAccountName] = useState(grouping === "accountArticle");
 
@@ -64,6 +67,7 @@ function DownloadLabelsDialog({
   function resetFlags() {
     setForceRegenerate(false);
     setPrintArticle(true);
+    setCopies(1);
     setPrintAccountName(grouping === "accountArticle");
   }
 
@@ -86,6 +90,15 @@ function DownloadLabelsDialog({
         </Alert>
       )}
       <DialogContent dividers sx={{display: "flex", flexDirection: "column", borderTop: 0}}>
+        <ClampedIntegerField
+          label="Количество копий"
+          size="small"
+          value={copies}
+          max={200}
+          onCommit={setCopies}
+          disabled={isPending}
+          sx={{mb: 2}}
+        />
         <FormControlLabel
           sx={{mb: 2}}
           control={
@@ -146,7 +159,9 @@ function DownloadLabelsDialog({
         <Button
           variant="contained"
           loading={isPending}
-          onClick={() => onConfirm({grouping, forceRegenerate, printAccountName, printArticle})}
+          onClick={() =>
+            onConfirm({grouping, forceRegenerate, printAccountName, printArticle, copies})
+          }
         >
           Скачать
         </Button>

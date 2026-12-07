@@ -19,6 +19,7 @@ interface DownloadLabelsOptions {
   forceRegenerate?: boolean;
   printAccountName?: boolean;
   printArticle?: boolean;
+  copies?: number;
   fileName?: string;
 }
 
@@ -40,6 +41,7 @@ export function useDownloadLabels() {
     forceRegenerate = false,
     printAccountName = false,
     printArticle = true,
+    copies = 1,
     fileName = "labels.pdf",
   }: DownloadLabelsOptions): Promise<boolean> {
     setIsPending(true);
@@ -50,7 +52,7 @@ export function useDownloadLabels() {
       // The generated *Options helpers mistype binary endpoints, so the SDK function is called
       // directly with parseAs: "blob" — same approach as useFileBlobUrl.
       const response = await ordersGetLabels({
-        body: {orderIds, grouping, forceRegenerate, printAccountName, printArticle},
+        body: {orderIds, grouping, forceRegenerate, printAccountName, printArticle, copies},
         parseAs: "blob",
         throwOnError: false,
       });
