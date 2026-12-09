@@ -2626,7 +2626,9 @@ export type OrderSortBy =
   | "marketplaceStatus"
   | "postingNumber"
   | "supply"
-  | "componentCount";
+  | "componentCount"
+  | "shipmentDateWithoutDelay"
+  | "assemblyStartedAt";
 
 export type OrderStatus = "draft" | "confirmed" | "assembly" | "assembled" | "shipped" | "canceled";
 
@@ -2643,6 +2645,7 @@ export type OrderSummaryDto = {
   notes?: null | string;
   plannedShipmentAt?: null | string;
   createdAt: string;
+  assemblyStartedAt?: null | string;
   assembledAt?: null | string;
   shippedAt?: null | string;
   /**

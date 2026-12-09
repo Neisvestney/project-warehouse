@@ -536,6 +536,13 @@ public class OrdersController(
                 ? o.MarketplaceOrder.MarketplaceAccount.Name : null, sortOrder).ThenBy(o => o.Id),
             OrderSortBy.ShipmentDate     => baseQuery.Sort(o => o.MarketplaceOrder != null
                 ? o.MarketplaceOrder.ShipmentDate : null, sortOrder).ThenBy(o => o.Id),
+            OrderSortBy.ShipmentDateWithoutDelay => baseQuery
+                .OrderBy(o => o.MarketplaceOrder == null || o.MarketplaceOrder.ShipmentDateWithoutDelay == null)
+                .ThenSort(o => o.MarketplaceOrder != null
+                    ? o.MarketplaceOrder.ShipmentDateWithoutDelay : null, sortOrder).ThenBy(o => o.Id),
+            OrderSortBy.AssemblyStartedAt => baseQuery
+                .OrderBy(o => o.AssemblyStartedAt == null)
+                .ThenSort(o => o.AssemblyStartedAt, sortOrder).ThenBy(o => o.Id),
             OrderSortBy.StatusSyncedAt   => baseQuery.Sort(o => o.MarketplaceOrder != null
                 ? (DateTime?)o.MarketplaceOrder.StatusSyncedAt : null, sortOrder).ThenBy(o => o.Id),
             OrderSortBy.ReturnState      => baseQuery.Sort(o => o.MarketplaceOrder != null

@@ -23,4 +23,6 @@ public enum OrderSortBy
     PostingNumber = 18,
     Supply = 19,
     ComponentCount = 20,
+    ShipmentDateWithoutDelay = 21,
+    AssemblyStartedAt = 22,
 }

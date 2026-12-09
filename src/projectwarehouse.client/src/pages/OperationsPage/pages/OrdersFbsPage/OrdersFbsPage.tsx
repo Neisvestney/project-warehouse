@@ -95,6 +95,20 @@ const EXTRA_COLUMNS: OrdersListExtraColumn[] = [
     render: (order) => <DateTimeText value={order.marketplaceOrder?.shipmentDate} />,
   },
   {
+    key: "shipmentDateWithoutDelay",
+    label: "Рекомендуемая отгрузка",
+    defaultHidden: true,
+    sortBy: "shipmentDateWithoutDelay",
+    render: (order) => <DateTimeText value={order.marketplaceOrder?.shipmentDateWithoutDelay} />,
+  },
+  {
+    key: "assemblyStartedAt",
+    label: "Сборка начата",
+    defaultHidden: true,
+    sortBy: "assemblyStartedAt",
+    render: (order) => <DateTimeText value={order.assemblyStartedAt} />,
+  },
+  {
     key: "assembledAt",
     label: "Собран",
     defaultHidden: true,

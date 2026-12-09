@@ -1370,6 +1370,10 @@ in the summary bar's right-hand `infoActions` slot. The list uses the `columns` 
 columns count towards the table's `colSpan`; display preferences are independent of filters and pagination.
 An extra column's `sortBy: OrderSortBy` enables server sorting through its header. Only visible extra columns
 are passed to `useTableSort`, so hiding the active sort column falls back to the default order.
+The FBS list offers «Рекомендуемая отгрузка» and «Сборка начата» as initially hidden columns in the display
+settings. They display the marketplace's recommended ship-by time and the WMS assembly start time in local
+date and time. Sorting applies across all matching orders, with missing dates last in either direction and the
+order id breaking ties.
 The FBS list offers «Дата получения стикера», showing the latest label fetch across the order's parcels in
 local date and time, or «—» when no fetch timestamp is available. Its header sorts by the same latest fetch
 timestamp across all matching orders, with missing dates last in either direction and the order id breaking ties.

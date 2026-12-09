@@ -206,6 +206,8 @@ const ORDER_COLUMN_WIDTHS: Readonly<Record<string, number>> = {
   status: 144,
   warehouseName: 104,
   plannedShipmentAt: 124,
+  shipmentDateWithoutDelay: 148,
+  assemblyStartedAt: 124,
   createdAt: 104,
   marketplaceStatus: 180,
   postingNumber: 168,
