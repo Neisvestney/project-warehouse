@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ProjectWarehouse.Ops.Configuration;
 
 namespace ProjectWarehouse.Ops.Registry;
@@ -14,26 +15,26 @@ public sealed class DockerV2Client(RegistryConfig config, RegistryCredential? cr
     public async Task<IReadOnlyList<string>> ListTagsAsync(string image, CancellationToken cancellationToken)
     {
         var repository = $"{config.Project}/{image}";
-        var url = $"{config.Url.TrimEnd('/')}/v2/{repository}/tags/list?n=100";
-
-        var response = await SendAsync(url, null, cancellationToken);
-
-        if (response.StatusCode == HttpStatusCode.Unauthorized)
+        const int pageSize = 100;
+        var endpoint = new Uri($"{config.Url.TrimEnd('/')}/v2/{repository}/tags/list?n={pageSize}");
+        var tags = new List<string>();
+        var visited = new HashSet<Uri>();
+        var url = endpoint;
+        string? token = null;
+        while (true)
         {
-            var challenge = response.Headers.WwwAuthenticate.FirstOrDefault();
-            response.Dispose();
+            using var response = await SendAsync(url.AbsoluteUri, token, cancellationToken);
+            if (response.StatusCode == HttpStatusCode.Unauthorized && token is null)
+            {
+                token = await AcquireTokenAsync(
+                    response.Headers.WwwAuthenticate.FirstOrDefault(), repository, cancellationToken)
+                    ?? throw new RegistryException(
+                        $"{config.Host} requires authentication and issued no token. Run `docker login {config.Host}`.");
+                continue;
+            }
 
-            var token = await AcquireTokenAsync(challenge, repository, cancellationToken)
-                ?? throw new RegistryException(
-                    $"{config.Host} requires authentication and issued no token. Run `docker login {config.Host}`.");
-
-            response = await SendAsync(url, token, cancellationToken);
-        }
-
-        using (response)
-        {
-            if (response.StatusCode == HttpStatusCode.NotFound)
-                return [];
+            if (response.StatusCode == HttpStatusCode.NotFound && url == endpoint)
+                return tags;
 
             if (!response.IsSuccessStatusCode)
                 throw new RegistryException($"{config.Host} returned {(int)response.StatusCode} for {url}.");
@@ -41,18 +42,50 @@ public sealed class DockerV2Client(RegistryConfig config, RegistryCredential? cr
             var payload = await response.Content.ReadAsStringAsync(cancellationToken);
             using var document = JsonDocument.Parse(payload);
 
-            if (!document.RootElement.TryGetProperty("tags", out var tags)
-                || tags.ValueKind != JsonValueKind.Array)
+            var previousCount = tags.Count;
+            if (document.RootElement.TryGetProperty("tags", out var page) && page.ValueKind == JsonValueKind.Array)
             {
-                return [];
+                foreach (var tag in page.EnumerateArray())
+                {
+                    if (tag.GetString() is { } name)
+                        tags.Add(name);
+                }
             }
 
-            return tags.EnumerateArray()
-                .Select(tag => tag.GetString())
-                .Where(tag => tag is not null)
-                .Select(tag => tag!)
-                .ToList();
+            if (!visited.Add(url))
+                throw new RegistryException($"{config.Host} repeated a tag page.");
+
+            var nextLink = ReadNextLink(response);
+            if (nextLink is null && tags.Count - previousCount < pageSize)
+                return tags;
+
+            var continuation = nextLink ?? $"{endpoint}&last={Uri.EscapeDataString(tags[^1])}";
+            if (!Uri.TryCreate(url, continuation, out var next)
+                || next.UserInfo.Length != 0
+                || Uri.Compare(endpoint, next, UriComponents.SchemeAndServer, UriFormat.UriEscaped,
+                    StringComparison.OrdinalIgnoreCase) != 0)
+            {
+                throw new RegistryException($"{config.Host} returned an invalid tag pagination link.");
+            }
+
+            url = next;
         }
+    }
+
+    private static string? ReadNextLink(HttpResponseMessage response)
+    {
+        if (!response.Headers.TryGetValues("Link", out var links))
+            return null;
+
+        foreach (var link in links)
+        {
+            var match = Regex.Match(link, """<([^>]+)>\s*;\s*rel\s*=\s*(?:"next"|next)(?=\s*(?:[;,]|$))""",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (match.Success)
+                return match.Groups[1].Value;
+        }
+
+        return null;
     }
 
     private async Task<HttpResponseMessage> SendAsync(

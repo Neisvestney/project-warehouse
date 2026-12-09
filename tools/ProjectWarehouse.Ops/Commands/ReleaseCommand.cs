@@ -19,12 +19,8 @@ public sealed class ReleaseSettings : OpsSettings
     [Description("Service to release; repeatable. Prompted when omitted.")]
     public string[] Services { get; init; } = [];
 
-    [CommandOption("-b|--bump <PART>")]
-    [Description("patch, minor or major. Prompted when omitted.")]
-    public string? Bump { get; init; }
-
     [CommandOption("--version <VERSION>")]
-    [Description("Exact version for every selected service, instead of an increment.")]
+    [Description("Exact CalVer (YYYY.M.D.N) for every selected service.")]
     public string? Version { get; init; }
 
     [CommandOption("-y|--yes")]
@@ -52,18 +48,8 @@ public sealed class ReleaseCommand : AsyncCommand<ReleaseSettings>
         if (selected is null)
             return 1;
 
-        if (settings.Version is { } exact && !ImageVersion.TryParse(exact, out _))
-        {
-            AnsiConsole.MarkupLineInterpolated($"[red]'{exact}' is not a major.minor.patch version.[/]");
+        if (!TryReadVersion(settings.Version, out var version))
             return 1;
-        }
-
-        var bump = ParseBump(settings.Bump);
-        if (settings.Bump is not null && bump is null)
-        {
-            AnsiConsole.MarkupLineInterpolated($"[red]Unknown bump '{settings.Bump}'. Use patch, minor or major.[/]");
-            return 1;
-        }
 
         using var registries = new RegistryClientFactory();
         registries.Prepare(registry.Value);
@@ -80,7 +66,7 @@ public sealed class ReleaseCommand : AsyncCommand<ReleaseSettings>
         var candidates = await Working.RunAsync(
             "Reading published tags", () => service.SurveyAsync(selected, cancellationToken));
 
-        var items = BuildPlan(candidates, settings, bump);
+        var items = BuildPlan(candidates, version);
         if (items.Count == 0)
             return 1;
 
@@ -111,9 +97,6 @@ public sealed class ReleaseCommand : AsyncCommand<ReleaseSettings>
         if (settings.Services.Length == 0 && config.Services.Count > 1)
             missing.Add("--service");
 
-        if (settings.Bump is null && settings.Version is null)
-            missing.Add("--bump or --version");
-
         if (!settings.Yes)
             missing.Add("--yes");
 
@@ -138,7 +121,7 @@ public sealed class ReleaseCommand : AsyncCommand<ReleaseSettings>
         if (settings.Services.Length > 0)
         {
             var chosen = new List<KeyValuePair<string, ServiceConfig>>();
-            foreach (var name in settings.Services)
+            foreach (var name in settings.Services.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 if (!config.Services.TryGetValue(name, out var service))
                 {
@@ -177,9 +160,11 @@ public sealed class ReleaseCommand : AsyncCommand<ReleaseSettings>
     }
 
     internal static List<ReleaseItem> BuildPlan(
-        IReadOnlyList<ReleaseCandidate> candidates, ReleaseSettings settings, VersionBump? bump)
+        IReadOnlyList<ReleaseCandidate> candidates, ImageVersion? exact)
     {
         var items = new List<ReleaseItem>();
+        var references = new HashSet<(string Image, string Tag)>();
+        var day = DateOnly.FromDateTime(DateTime.UtcNow);
 
         foreach (var candidate in candidates)
         {
@@ -190,53 +175,43 @@ public sealed class ReleaseCommand : AsyncCommand<ReleaseSettings>
                 return [];
             }
 
-            var version = ResolveVersion(candidate, settings, bump);
-            if (version is null)
+            var version = exact ?? ImageVersion.Next(candidate.Tags, day);
+            if (version is not { } next)
+            {
+                AnsiConsole.MarkupLineInterpolated(
+                    $"[red]{candidate.ServiceName}: no CalVer sequence numbers left for {day:yyyy-MM-dd} UTC.[/]");
                 return [];
+            }
 
-            Chosen.ShowText("version", $"{candidate.ServiceName} {version.Value}");
-            items.Add(new ReleaseItem(candidate.ServiceName, candidate.Service, version.Value));
+            if (candidate.Tags.Contains(next.Tag, StringComparer.Ordinal)
+                || !references.Add((candidate.Service.Image, next.Tag)))
+            {
+                AnsiConsole.MarkupLineInterpolated(
+                    $"[red]{candidate.ServiceName}: tag {candidate.Service.Image}:{next} already exists or is planned twice.[/]");
+                return [];
+            }
+
+            Chosen.ShowText("version", $"{candidate.ServiceName} {next}");
+            items.Add(new ReleaseItem(candidate.ServiceName, candidate.Service, next));
         }
 
         return items;
     }
 
-    private static ImageVersion? ResolveVersion(
-        ReleaseCandidate candidate, ReleaseSettings settings, VersionBump? bump)
+    internal static bool TryReadVersion(string? tag, out ImageVersion? version)
     {
-        if (settings.Version is { } exact)
-            return ImageVersion.TryParse(exact, out var parsed) ? parsed : null;
-
-        if (bump is { } requested)
-            return ReleaseService.Next(candidate, requested);
-
-        if (candidate.Current is null)
+        version = null;
+        if (tag is null)
+            return true;
+        if (ImageVersion.TryParse(tag, out var parsed) && parsed.IsCalVer)
         {
-            AnsiConsole.MarkupLineInterpolated(
-                $"[grey]{candidate.ServiceName}: nothing published yet, starting at 0.0.1[/]");
-            return ReleaseService.Next(candidate, VersionBump.Patch);
+            version = parsed;
+            return true;
         }
 
-        var choices = new[] { VersionBump.Patch, VersionBump.Minor, VersionBump.Major };
-        var choice = AnsiConsole.Prompt(
-            new SelectionPrompt<object>()
-                .Title($"[bold]{candidate.ServiceName}[/]  [grey]{candidate.Current}[/] →")
-                .AddChoices([.. choices.Cast<object>(), "exact version"])
-                .UseConverter(item => item is VersionBump part
-                    ? $"{ReleaseService.Next(candidate, part)}  [grey]{part.ToString().ToLowerInvariant()}[/]"
-                    : "[grey]exact version…[/]"));
-
-        if (choice is VersionBump picked)
-            return ReleaseService.Next(candidate, picked);
-
-        var typed = AnsiConsole.Prompt(
-            new TextPrompt<string>("  version:")
-                .Validate(value => ImageVersion.TryParse(value, out _)
-                    ? ValidationResult.Success()
-                    : ValidationResult.Error("[red]expected major.minor.patch[/]")));
-
-        ImageVersion.TryParse(typed, out var exactVersion);
-        return exactVersion;
+        AnsiConsole.MarkupLineInterpolated(
+            $"[red]'{tag}' must be YYYY.M.D.N with a valid date and a sequence from 1 to {ImageVersion.MaxSequence}.[/]");
+        return false;
     }
 
     internal static void RenderPlan(
@@ -250,7 +225,7 @@ public sealed class ReleaseCommand : AsyncCommand<ReleaseSettings>
         {
             table.AddRow(
                 item.ServiceName,
-                current[item.ServiceName].Current?.ToString() ?? "[grey]—[/]",
+                ImageVersion.Latest(current[item.ServiceName].Tags)?.ToString() ?? "[grey]—[/]",
                 $"[green]{item.Version}[/]",
                 $"[grey]{Markup.Escape(item.Reference(registry))}[/]");
         }
@@ -263,6 +238,13 @@ public sealed class ReleaseCommand : AsyncCommand<ReleaseSettings>
     {
         try
         {
+            using var releaseLock = File.Open(
+                Path.Combine(Path.GetTempPath(), "pwops-release.lock"), FileMode.OpenOrCreate,
+                FileAccess.Write, FileShare.None);
+
+            foreach (var item in items)
+                await service.EnsureTagAvailableAsync(item, cancellationToken);
+
             // Both steps write to the terminal themselves — docker's own display is the log, and
             // anything of ours redrawing the same screen would fight it.
             foreach (var item in items)
@@ -274,7 +256,8 @@ public sealed class ReleaseCommand : AsyncCommand<ReleaseSettings>
                 await service.PushAsync(item, cancellationToken);
             }
         }
-        catch (ReleaseException ex)
+        catch (Exception ex) when (ex is ReleaseException or RegistryException or HttpRequestException
+            or IOException or UnauthorizedAccessException)
         {
             AnsiConsole.MarkupLineInterpolated($"[red]{ex.Message}[/]");
             return 1;
@@ -287,29 +270,16 @@ public sealed class ReleaseCommand : AsyncCommand<ReleaseSettings>
         return 0;
     }
 
-    /// Only when the run is expressible as one command: --version applies to every selected
-    /// service, so services that ended up on different versions have no single line to suggest.
     private static void Echo(
         ReleaseSettings settings, string registryName, IReadOnlyList<ReleaseItem> items)
     {
-        var versions = items.Select(item => item.Version.ToString()).Distinct().ToList();
-        if (versions.Count != 1)
-            return;
-
         var parts = new List<string?> { "release", "--registry", registryName };
 
         foreach (var item in items)
             parts.AddRange(["--service", item.ServiceName]);
 
-        parts.AddRange(["--version", versions[0], "--yes"]);
+        parts.Add("--yes");
         CommandEcho.Suggest(settings, [.. parts]);
     }
 
-    internal static VersionBump? ParseBump(string? value) => value?.ToLowerInvariant() switch
-    {
-        "patch" => VersionBump.Patch,
-        "minor" => VersionBump.Minor,
-        "major" => VersionBump.Major,
-        _ => null,
-    };
 }

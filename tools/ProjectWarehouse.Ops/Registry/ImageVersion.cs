@@ -1,68 +1,68 @@
 namespace ProjectWarehouse.Ops.Registry;
 
-/// A plain three-part release tag. Anything else in the repository — `latest`, a commit hash —
-/// is not a version and takes no part in ordering or auto-increment.
-public readonly record struct ImageVersion(int Major, int Minor, int Patch)
-    : IComparable<ImageVersion>
+public readonly record struct ImageVersion(string Tag, Version Number) : IComparable<ImageVersion>
 {
+    public const int MaxSequence = 65534;
+
+    public bool IsCalVer => Number.Revision >= 0;
+
     public static bool TryParse(string tag, out ImageVersion version)
     {
         version = default;
-
-        var parts = tag.Split('.');
-        if (parts.Length != 3)
-            return false;
-
-        if (!int.TryParse(parts[0], out var major)
-            || !int.TryParse(parts[1], out var minor)
-            || !int.TryParse(parts[2], out var patch))
+        if (!tag.All(character => char.IsAsciiDigit(character) || character == '.')
+            || !Version.TryParse(tag, out var number)
+            || number.Build < 0)
         {
             return false;
         }
 
-        if (major < 0 || minor < 0 || patch < 0)
+        if (number.Revision >= 0
+            && (tag != number.ToString()
+                || number.Major is < 1000 or > 9999
+                || number.Minor is < 1 or > 12
+                || number.Build < 1 || number.Build > DateTime.DaysInMonth(number.Major, number.Minor)
+                || number.Revision is < 1 or > MaxSequence))
+        {
             return false;
+        }
 
-        version = new ImageVersion(major, minor, patch);
+        version = new ImageVersion(tag, number);
         return true;
     }
 
-    public static ImageVersion? Latest(IEnumerable<string> tags)
+    public static IEnumerable<ImageVersion> Published(IEnumerable<string> tags)
     {
-        ImageVersion? latest = null;
-
         foreach (var tag in tags)
         {
-            if (TryParse(tag, out var version) && (latest is null || version.CompareTo(latest.Value) > 0))
-                latest = version;
+            if (TryParse(tag, out var version))
+                yield return version;
         }
-
-        return latest;
     }
 
-    public ImageVersion Bump(VersionBump bump) => bump switch
+    public static ImageVersion? Latest(IEnumerable<string> tags) =>
+        Published(tags).Select(version => (ImageVersion?)version).Max();
+
+    public static ImageVersion? Next(IEnumerable<string> tags, DateOnly day)
     {
-        VersionBump.Major => new ImageVersion(Major + 1, 0, 0),
-        VersionBump.Minor => new ImageVersion(Major, Minor + 1, 0),
-        _ => new ImageVersion(Major, Minor, Patch + 1),
-    };
+        var sequence = Published(tags)
+            .Where(version => version.IsCalVer && version.Number.Major == day.Year
+                && version.Number.Minor == day.Month && version.Number.Build == day.Day)
+            .Select(version => version.Number.Revision)
+            .DefaultIfEmpty(0)
+            .Max();
+
+        if (sequence == MaxSequence)
+            return null;
+
+        var number = new Version(day.Year, day.Month, day.Day, sequence + 1);
+        return new ImageVersion(number.ToString(), number);
+    }
 
     public int CompareTo(ImageVersion other)
     {
-        var major = Major.CompareTo(other.Major);
-        if (major != 0)
-            return major;
-
-        var minor = Minor.CompareTo(other.Minor);
-        return minor != 0 ? minor : Patch.CompareTo(other.Patch);
+        var format = IsCalVer.CompareTo(other.IsCalVer);
+        return format != 0 ? format : Number.CompareTo(other.Number);
     }
 
-    public override string ToString() => $"{Major}.{Minor}.{Patch}";
-}
-
-public enum VersionBump
-{
-    Patch,
-    Minor,
-    Major,
+    public override string ToString() => Tag;
 }

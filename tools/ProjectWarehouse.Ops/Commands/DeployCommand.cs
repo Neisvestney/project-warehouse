@@ -139,7 +139,8 @@ public sealed class DeployCommand : AsyncCommand<DeploySettings>
             var version = pair[(separator + 1)..];
             if (!ImageVersion.TryParse(version, out _))
             {
-                AnsiConsole.MarkupLineInterpolated($"[red]'{version}' is not a major.minor.patch version.[/]");
+                AnsiConsole.MarkupLineInterpolated(
+                    $"[red]'{version}' must be YYYY.M.D.N or major.minor.patch.[/]");
                 return null;
             }
 
@@ -200,12 +201,11 @@ public sealed class DeployCommand : AsyncCommand<DeploySettings>
                 return null;
             }
 
-            var published = tags
-                .Where(tag => ImageVersion.TryParse(tag, out _))
-                .Select(tag => ImageVersion.TryParse(tag, out var parsed) ? parsed : default)
-                .Distinct()
+            var published = ImageVersion.Published(tags)
+                .DistinctBy(parsed => parsed.Tag)
                 .OrderByDescending(parsed => parsed)
-                .Take(10)
+                .GroupBy(parsed => parsed.IsCalVer)
+                .SelectMany(versions => versions.Take(10))
                 .Select(parsed => parsed.ToString())
                 .ToList();
 

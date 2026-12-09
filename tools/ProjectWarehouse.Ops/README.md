@@ -178,8 +178,22 @@ target's volume paths may well be POSIX paths on the far side of an SSH link.
 
 ### Image versions
 
-Release tags are plain `major.minor.patch`. Anything else in the repository — `latest`, a commit
-hash — is not a version and takes no part in ordering or auto-increment.
+Release tags use CalVer `YYYY.M.D.N`, for example `2026.12.9.1`. The date is in UTC and the
+month, day and sequence have no leading zeroes. The sequence is calculated per image repository
+from the largest published sequence for that UTC day. It starts at 1 and can go up to 65534.
+`--version` selects a specific unused CalVer tag for all selected services.
+
+`status` and `deploy` also recognize existing `major.minor.patch` tags. CalVer sorts before
+legacy tags in newest-first lists. Either format works with `deploy --set`.
+
+Publish from one machine at a time. `pwops` holds a local lock while it builds and pushes and
+checks tag availability before building and again before pushing. For multiple release machines,
+use a shared release queue to serialize publication.
+
+In Harbor, push-time retention rules work with CalVer. Check any tag filters and use **Dry Run**
+to verify that the rule keeps each target's deployed and rollback tags, including legacy tags.
+Keep all images pushed during the current UTC day so cleanup cannot reset the daily sequence.
+Schedule garbage collection separately to reclaim storage after retention deletes artifacts.
 
 The tag reaches the image through the `versionBuildArg` build arg, which the Dockerfile spreads
 into `VITE_APP_VERSION` for the client and `/p:Version` for the server, so both halves of the
@@ -209,25 +223,21 @@ A command finished from the menu prints the line that repeats it without the pro
 repeat with: pwops backup prod --parts db,keys,datafiles
 ```
 
-Only from the menu — a typed command already has its line, and echoing it back is noise. The
-suggestion carries the values that were actually chosen, so it is a script-ready form of the run
-that just happened. It is left out where a run has no single line that would repeat it: `--version`
-applies to every service at once, so services that ended up on different versions cannot be
-expressed in one command.
+The menu prints the selected options for running the command without prompts. The suggested
+`release` and `ship` commands calculate fresh CalVer tags when run.
 
 A menu run opens with a rule carrying the command's name, so a session that ran several of them
 reads as separate blocks rather than one scroll.
 
 ### release
 
-Reads the published tags, offers the next version per service, then builds and pushes. Versions
-move independently — each service is asked separately, and a service with nothing published yet
-starts at `0.0.1`.
+Reads the published tags, calculates the next CalVer for each image, and shows the plan before
+building and pushing. Pass `--yes` to run without confirmation.
 
 ```
-pwops release                                  # prompts for services and increments
-pwops release --service server --bump minor
-pwops release --service server --version 1.4.0 --yes
+pwops release
+pwops release --service server --yes
+pwops release --service server --version 2026.12.9.3 --yes
 ```
 
 Building always happens on this machine; the target only ever pulls. Without a terminal every
@@ -241,7 +251,7 @@ failure leaves docker's own output on screen and the tool adds one line naming w
 
 ```
 pwops ship prod
-pwops ship prod --bump patch --yes
+pwops ship prod --yes
 ```
 
 `release` and `deploy` in one pass, over the target's own services and the registry it pulls from.
@@ -256,6 +266,7 @@ them. From there it is the same two commands, with the same rollback on the depl
 
 ```
 pwops deploy prod
+pwops deploy prod --set server=2026.12.9.3 --yes
 pwops deploy prod --set server=0.0.2 --yes
 ```
 

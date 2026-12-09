@@ -11,12 +11,8 @@ namespace ProjectWarehouse.Ops.Commands;
 
 public sealed class ShipSettings : TargetSettings
 {
-    [CommandOption("-b|--bump <PART>")]
-    [Description("patch, minor or major. Prompted when omitted.")]
-    public string? Bump { get; init; }
-
     [CommandOption("--version <VERSION>")]
-    [Description("Exact version for every service, instead of an increment.")]
+    [Description("Exact CalVer (YYYY.M.D.N) for every service.")]
     public string? Version { get; init; }
 
     [CommandOption("--health-timeout <SECONDS>")]
@@ -56,24 +52,12 @@ public sealed class ShipCommand : AsyncCommand<ShipSettings>
             return 1;
         }
 
-        if (settings.Version is { } exact && !ImageVersion.TryParse(exact, out _))
-        {
-            AnsiConsole.MarkupLineInterpolated($"[red]'{exact}' is not a major.minor.patch version.[/]");
+        if (!ReleaseCommand.TryReadVersion(settings.Version, out var version))
             return 1;
-        }
 
-        var bump = ReleaseCommand.ParseBump(settings.Bump);
-        if (settings.Bump is not null && bump is null)
+        if (!AnsiConsole.Profile.Capabilities.Interactive && !settings.Yes)
         {
-            AnsiConsole.MarkupLineInterpolated(
-                $"[red]Unknown bump '{settings.Bump}'. Use patch, minor or major.[/]");
-            return 1;
-        }
-
-        if (!AnsiConsole.Profile.Capabilities.Interactive
-            && (settings is { Bump: null, Version: null } || !settings.Yes))
-        {
-            AnsiConsole.MarkupLine("[red]No terminal to prompt on. Pass --bump or --version, and --yes.[/]");
+            AnsiConsole.MarkupLine("[red]No terminal to prompt on. Pass --yes.[/]");
             return 1;
         }
 
@@ -100,10 +84,7 @@ public sealed class ShipCommand : AsyncCommand<ShipSettings>
         var candidates = await Working.RunAsync(
             "Reading published tags", () => release.SurveyAsync(services, cancellationToken));
 
-        var items = ReleaseCommand.BuildPlan(
-            candidates,
-            new ReleaseSettings { Bump = settings.Bump, Version = settings.Version, Yes = settings.Yes },
-            bump);
+        var items = ReleaseCommand.BuildPlan(candidates, version);
 
         if (items.Count == 0)
             return 1;
@@ -155,18 +136,8 @@ public sealed class ShipCommand : AsyncCommand<ShipSettings>
             TimeSpan.FromSeconds(settings.HealthTimeout),
             cancellationToken);
 
-        // Ship carries one --version for every service, so a run that ended on mixed versions has
-        // no single line that would repeat it. A bump is echoed as --bump, not the version it
-        // resolved to, so re-running the suggestion bumps again instead of pinning to this release.
-        // --version wins over --bump when both are given (mirrors ReleaseCommand.ResolveVersion).
-        var versions = items.Select(item => item.Version.ToString()).Distinct().ToList();
-        if (exitCode == 0 && versions.Count == 1)
-        {
-            if (settings.Version is null && settings.Bump is { } bumpArg)
-                CommandEcho.Suggest(settings, "ship", target.Key, "--bump", bumpArg, "--yes");
-            else
-                CommandEcho.Suggest(settings, "ship", target.Key, "--version", versions[0], "--yes");
-        }
+        if (exitCode == 0)
+            CommandEcho.Suggest(settings, "ship", target.Key, "--yes");
 
         return exitCode;
     }

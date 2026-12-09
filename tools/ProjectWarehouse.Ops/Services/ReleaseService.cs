@@ -7,7 +7,7 @@ namespace ProjectWarehouse.Ops.Services;
 public sealed record ReleaseCandidate(
     string ServiceName,
     ServiceConfig Service,
-    ImageVersion? Current,
+    IReadOnlyList<string> Tags,
     string? RegistryError);
 
 public sealed record ReleaseItem(string ServiceName, ServiceConfig Service, ImageVersion Version)
@@ -18,9 +18,6 @@ public sealed record ReleaseItem(string ServiceName, ServiceConfig Service, Imag
 
 public sealed class ReleaseService(RegistryConfig registry, IRegistryClient client, DockerCli docker)
 {
-    /// The first release of an image starts here — nothing in the registry parses as a version.
-    private static readonly ImageVersion FirstVersion = new(0, 0, 1);
-
     public async Task<IReadOnlyList<ReleaseCandidate>> SurveyAsync(
         IEnumerable<KeyValuePair<string, ServiceConfig>> services,
         CancellationToken cancellationToken)
@@ -32,19 +29,23 @@ public sealed class ReleaseService(RegistryConfig registry, IRegistryClient clie
             try
             {
                 var tags = await client.ListTagsAsync(service.Image, cancellationToken);
-                candidates.Add(new ReleaseCandidate(name, service, ImageVersion.Latest(tags), null));
+                candidates.Add(new ReleaseCandidate(name, service, tags, null));
             }
             catch (Exception ex) when (ex is RegistryException or HttpRequestException)
             {
-                candidates.Add(new ReleaseCandidate(name, service, null, ex.Message));
+                candidates.Add(new ReleaseCandidate(name, service, [], ex.Message));
             }
         }
 
         return candidates;
     }
 
-    public static ImageVersion Next(ReleaseCandidate candidate, VersionBump bump) =>
-        candidate.Current?.Bump(bump) ?? FirstVersion;
+    public async Task EnsureTagAvailableAsync(ReleaseItem item, CancellationToken cancellationToken)
+    {
+        var tags = await client.ListTagsAsync(item.Service.Image, cancellationToken);
+        if (tags.Contains(item.Version.Tag, StringComparer.Ordinal))
+            throw new ReleaseException($"Tag {item.Reference(registry)} already exists.");
+    }
 
     public async Task BuildAsync(ReleaseItem item, CancellationToken cancellationToken)
     {
@@ -66,6 +67,7 @@ public sealed class ReleaseService(RegistryConfig registry, IRegistryClient clie
 
     public async Task PushAsync(ReleaseItem item, CancellationToken cancellationToken)
     {
+        await EnsureTagAvailableAsync(item, cancellationToken);
         var reference = item.Reference(registry);
         var exitCode = await docker.PushAsync(reference, cancellationToken);
 
