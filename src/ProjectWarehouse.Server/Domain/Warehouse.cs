@@ -16,6 +16,7 @@ public class Warehouse : IHasIdentity
     /// drifts away from reality at every DST transition and legislative zone change.
     /// </summary>
     public string? TimeZoneId { get; set; }
+    public WarehouseWorkSchedule? WorkSchedule { get; set; }
 
     // Nullable so the system default stays a live constant: a warehouse that configured nothing picks up
     // a change to it, and "null" stays distinguishable from "set to the same number".

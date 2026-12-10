@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using AutoMapper;
@@ -11,6 +12,8 @@ using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Access;
 using ProjectWarehouse.Server.Infrastructure.ChangeLog;
+using ProjectWarehouse.Server.Infrastructure.Concurrency;
+using ProjectWarehouse.Server.Infrastructure.Realtime;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Models.Warehouses;
 
@@ -103,6 +106,115 @@ public class WarehousesController(
 
         return Ok(warehouse);
     }
+
+    /// <summary>Get the work schedule and its time zone. A null schedule means it has not been configured.</summary>
+    [HttpGet("{id:guid}/work-schedule")]
+    [Authorize]
+    [ProducesResponseType<WarehouseWorkScheduleDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetWorkSchedule(Guid id, CancellationToken ct = default)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.View, id, ct)) is { } error)
+            return error;
+
+        var warehouse = await db.Warehouses.AsNoTracking().FirstOrDefaultAsync(w => w.Id == id, ct);
+        return warehouse is null
+            ? NotFound(ErrorCode.WarehouseNotFound, "Warehouse not found.")
+            : Ok(WorkScheduleDto(warehouse));
+    }
+
+    /// <summary>Replace a warehouse's regular week and date exceptions.</summary>
+    /// <remarks>
+    /// The week has seven days, starting with Monday. A date exception replaces the full day,
+    /// including when its interval list is empty. Intervals use local HH:mm, with 24:00 allowed as an end.
+    /// </remarks>
+    [HttpPut("{id:guid}/work-schedule")]
+    [Authorize]
+    [PublishesEntityChanged(AppEntityType.Warehouse)]
+    [LocksEntity<Warehouse>]
+    [ProducesResponseType<WarehouseWorkScheduleDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> UpdateWorkSchedule(
+        Guid id, [FromBody] WarehouseWorkSchedule request, CancellationToken ct = default)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, id, ct)) is { } error)
+            return error;
+
+        var warehouse = await db.Warehouses.FirstOrDefaultAsync(w => w.Id == id, ct);
+        if (warehouse is null)
+            return NotFound(ErrorCode.WarehouseNotFound, "Warehouse not found.");
+
+        if (request.Week is not { Count: 7 } || request.Week.Any(day => day is null))
+            return UnprocessableEntity("week", ErrorCode.InvalidValue, "Expected seven days from Monday to Sunday.");
+        if (request.Exceptions is null || request.Exceptions.Any(day => day is null))
+            return UnprocessableEntity("exceptions", ErrorCode.InvalidValue, "Expected a list of date exceptions.");
+
+        for (var i = 0; i < request.Week.Count; i++)
+        {
+            if (ValidateWorkIntervals(request.Week[i].Intervals, $"week[{i}].intervals") is { } invalid)
+                return invalid;
+        }
+
+        var dates = new HashSet<DateOnly>();
+        for (var i = 0; i < request.Exceptions.Count; i++)
+        {
+            var day = request.Exceptions[i];
+            if (!dates.Add(day.Date))
+                return UnprocessableEntity($"exceptions[{i}].date", ErrorCode.InvalidValue, "Duplicate exception date.");
+            if (ValidateWorkIntervals(day.Intervals, $"exceptions[{i}].intervals") is { } invalid)
+                return invalid;
+        }
+
+        var snapshots = db.Warehouses.ProjectTo<WarehouseDto>(mapper.ConfigurationProvider).AsSplitQuery();
+        var before = await snapshots.FirstAsync(w => w.Id == id, ct);
+        warehouse.WorkSchedule = new WarehouseWorkSchedule(
+            request.Week.Select(day => new WarehouseWorkDay(OrderIntervals(day.Intervals))).ToArray(),
+            request.Exceptions.OrderBy(day => day.Date)
+                .Select(day => day with { Intervals = OrderIntervals(day.Intervals) }).ToArray());
+        await db.SaveChangesAsync(ct);
+        await changeLog.CompareAndSaveToChangelog(before, await snapshots.FirstAsync(w => w.Id == id, ct));
+
+        return Ok(WorkScheduleDto(warehouse));
+    }
+
+    private IActionResult? ValidateWorkIntervals(IReadOnlyList<WarehouseWorkInterval>? intervals, string field)
+    {
+        if (intervals is null)
+            return UnprocessableEntity(field, ErrorCode.Required, "Expected a list of intervals.");
+
+        for (var i = 0; i < intervals.Count; i++)
+        {
+            var interval = intervals[i];
+            if (interval is null || !TimeOnly.TryParseExact(interval.Start, "HH:mm", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out _))
+                return UnprocessableEntity($"{field}[{i}].start", ErrorCode.InvalidValue, "Expected a start in HH:mm.");
+            if (interval.End != "24:00" && !TimeOnly.TryParseExact(interval.End, "HH:mm",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                || string.CompareOrdinal(interval.Start, interval.End) >= 0)
+                return UnprocessableEntity($"{field}[{i}].end", ErrorCode.InvalidValue, "Expected an end after the start.");
+        }
+
+        var ordered = intervals.Select((interval, index) => (interval, index))
+            .OrderBy(x => x.interval.Start, StringComparer.Ordinal).ToArray();
+        for (var i = 1; i < ordered.Length; i++)
+        {
+            if (string.CompareOrdinal(ordered[i - 1].interval.End, ordered[i].interval.Start) > 0)
+                return UnprocessableEntity($"{field}[{ordered[i].index}].start", ErrorCode.InvalidValue,
+                    "Work intervals must not overlap.");
+        }
+
+        return null;
+    }
+
+    private static WarehouseWorkInterval[] OrderIntervals(IReadOnlyList<WarehouseWorkInterval> intervals) =>
+        intervals.OrderBy(interval => interval.Start, StringComparer.Ordinal).ToArray();
+
+    private static WarehouseWorkScheduleDto WorkScheduleDto(Warehouse warehouse) =>
+        new(warehouse.Id, warehouse.Name, WarehouseWorkSchedule.ResolveTimeZone(warehouse.TimeZoneId).IanaId(),
+            warehouse.WorkSchedule);
 
     /// <summary>Get all storage place nodes for a warehouse mapped to id + full path name for printing.</summary>
     [HttpGet("{id:guid}/print")]

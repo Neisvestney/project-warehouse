@@ -2454,6 +2454,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<decimal>("Width")
                         .HasColumnType("numeric");
 
+                    b.Property<string>("WorkSchedule")
+                        .HasColumnType("jsonb");
+
                     b.HasKey("Id");
 
                     b.HasIndex("DefaultStoragePlaceNodeId");

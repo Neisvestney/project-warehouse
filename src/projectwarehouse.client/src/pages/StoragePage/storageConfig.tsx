@@ -40,6 +40,13 @@ export const storageSections: SectionConfig[] = [
         ),
       },
       {
+        path: ":id/work-schedule",
+        component: React.lazy(
+          () =>
+            import("./pages/WarehousesPage/pages/WarehouseWorkSchedulePage/WarehouseWorkSchedulePage.tsx"),
+        ),
+      },
+      {
         path: ":warehouseId/storage-places/:storagePlaceId/nodes/:nodeId/inventory",
         component: React.lazy(
           () => import("./pages/WarehousesPage/pages/NodeInventoryPage/NodeInventoryPage.tsx"),

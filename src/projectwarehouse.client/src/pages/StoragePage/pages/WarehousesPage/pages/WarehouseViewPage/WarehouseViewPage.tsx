@@ -19,6 +19,7 @@ import {
   warehousesGetByIdOptions,
 } from "@/api/@tanstack/react-query.gen";
 import EditIcon from "@mui/icons-material/Edit";
+import CalendarTodayIcon from "@mui/icons-material/CalendarToday";
 import Inventory2Icon from "@mui/icons-material/Inventory2";
 import TrendingDownIcon from "@mui/icons-material/TrendingDown";
 import {isNotFoundError} from "@/utils/errorUtils";
@@ -150,6 +151,14 @@ function WarehouseViewPage() {
                 to={`/storage/warehouses/${id}/forecast`}
               >
                 Прогноз остатков
+              </Button>
+              <Button
+                variant="outlined"
+                startIcon={<CalendarTodayIcon />}
+                component={Link}
+                to={`/storage/warehouses/${id}/work-schedule`}
+              >
+                Рабочий график
               </Button>
               <Button
                 startIcon={isPrinting ? <CircularProgress size={14} /> : <PrintIcon />}

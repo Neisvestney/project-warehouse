@@ -1,3 +1,4 @@
+using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Models.Integrations;
 
@@ -13,6 +14,7 @@ public class WarehouseDto : IHasIdentity
 
     /// <summary>IANA identifier the warehouse's days are cut by. Null falls back down the resolver chain.</summary>
     public string? TimeZoneId { get; init; }
+    public WarehouseWorkSchedule? WorkSchedule { get; init; }
 
     // Carried on the read DTO so the changelog diffs them like any other warehouse field, whichever
     // endpoint wrote them. Only TimeZoneId is also writable through UpdateWarehouseRequest.

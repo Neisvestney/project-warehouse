@@ -668,9 +668,15 @@ import type {
   WarehousesGetForSelectData,
   WarehousesGetForSelectErrors,
   WarehousesGetForSelectResponses,
+  WarehousesGetWorkScheduleData,
+  WarehousesGetWorkScheduleErrors,
+  WarehousesGetWorkScheduleResponses,
   WarehousesUpdateData,
   WarehousesUpdateErrors,
   WarehousesUpdateResponses,
+  WarehousesUpdateWorkScheduleData,
+  WarehousesUpdateWorkScheduleErrors,
+  WarehousesUpdateWorkScheduleResponses,
   WriteoffsBatchTransitionData,
   WriteoffsBatchTransitionErrors,
   WriteoffsBatchTransitionResponses,
@@ -5822,6 +5828,48 @@ export const warehousesUpdate = <ThrowOnError extends boolean = false>(
 ): RequestResult<WarehousesUpdateResponses, WarehousesUpdateErrors, ThrowOnError> =>
   (options.client ?? client).put<WarehousesUpdateResponses, WarehousesUpdateErrors, ThrowOnError>({
     url: "/api/warehouses/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Get the work schedule and its time zone. A null schedule means it has not been configured.
+ */
+export const warehousesGetWorkSchedule = <ThrowOnError extends boolean = false>(
+  options: Options<WarehousesGetWorkScheduleData, ThrowOnError>,
+): RequestResult<
+  WarehousesGetWorkScheduleResponses,
+  WarehousesGetWorkScheduleErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    WarehousesGetWorkScheduleResponses,
+    WarehousesGetWorkScheduleErrors,
+    ThrowOnError
+  >({url: "/api/warehouses/{id}/work-schedule", ...options});
+
+/**
+ * Replace a warehouse's regular week and date exceptions.
+ *
+ * The week has seven days, starting with Monday. A date exception replaces the full day,
+ * including when its interval list is empty. Intervals use local HH:mm, with 24:00 allowed as an end.
+ */
+export const warehousesUpdateWorkSchedule = <ThrowOnError extends boolean = false>(
+  options: Options<WarehousesUpdateWorkScheduleData, ThrowOnError>,
+): RequestResult<
+  WarehousesUpdateWorkScheduleResponses,
+  WarehousesUpdateWorkScheduleErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    WarehousesUpdateWorkScheduleResponses,
+    WarehousesUpdateWorkScheduleErrors,
+    ThrowOnError
+  >({
+    url: "/api/warehouses/{id}/work-schedule",
     ...options,
     headers: {
       "Content-Type": "application/json",

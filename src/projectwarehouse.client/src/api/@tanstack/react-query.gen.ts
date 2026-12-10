@@ -229,7 +229,9 @@ import {
   warehousesGetByIdForPrint,
   warehousesGetDefaultNode,
   warehousesGetForSelect,
+  warehousesGetWorkSchedule,
   warehousesUpdate,
+  warehousesUpdateWorkSchedule,
   writeoffsBatchTransition,
   writeoffsBatchUpdateTags,
   writeoffsCancel,
@@ -892,9 +894,15 @@ import type {
   WarehousesGetForSelectData,
   WarehousesGetForSelectError,
   WarehousesGetForSelectResponse,
+  WarehousesGetWorkScheduleData,
+  WarehousesGetWorkScheduleError,
+  WarehousesGetWorkScheduleResponse,
   WarehousesUpdateData,
   WarehousesUpdateError,
   WarehousesUpdateResponse,
+  WarehousesUpdateWorkScheduleData,
+  WarehousesUpdateWorkScheduleError,
+  WarehousesUpdateWorkScheduleResponse,
   WriteoffsBatchTransitionData,
   WriteoffsBatchTransitionError,
   WriteoffsBatchTransitionResponse,
@@ -9247,6 +9255,62 @@ export const warehousesUpdateMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const {data} = await warehousesUpdate({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const warehousesGetWorkScheduleQueryKey = (
+  options: Options<WarehousesGetWorkScheduleData>,
+) => createQueryKey("warehousesGetWorkSchedule", options);
+
+/**
+ * Get the work schedule and its time zone. A null schedule means it has not been configured.
+ */
+export const warehousesGetWorkScheduleOptions = (options: Options<WarehousesGetWorkScheduleData>) =>
+  queryOptions<
+    WarehousesGetWorkScheduleResponse,
+    WarehousesGetWorkScheduleError,
+    WarehousesGetWorkScheduleResponse,
+    ReturnType<typeof warehousesGetWorkScheduleQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await warehousesGetWorkSchedule({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: warehousesGetWorkScheduleQueryKey(options),
+  });
+
+/**
+ * Replace a warehouse's regular week and date exceptions.
+ *
+ * The week has seven days, starting with Monday. A date exception replaces the full day,
+ * including when its interval list is empty. Intervals use local HH:mm, with 24:00 allowed as an end.
+ */
+export const warehousesUpdateWorkScheduleMutation = (
+  options?: Partial<Options<WarehousesUpdateWorkScheduleData>>,
+): UseMutationOptions<
+  WarehousesUpdateWorkScheduleResponse,
+  WarehousesUpdateWorkScheduleError,
+  Options<WarehousesUpdateWorkScheduleData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    WarehousesUpdateWorkScheduleResponse,
+    WarehousesUpdateWorkScheduleError,
+    Options<WarehousesUpdateWorkScheduleData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await warehousesUpdateWorkSchedule({
         ...options,
         ...fnOptions,
         throwOnError: true,

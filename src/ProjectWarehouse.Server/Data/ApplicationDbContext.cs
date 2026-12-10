@@ -424,6 +424,11 @@ public class ApplicationDbContext : IdentityDbContext<
         builder.Entity<Warehouse>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Property(x => x.WorkSchedule)
+                .HasConversion(
+                    schedule => System.Text.Json.JsonSerializer.Serialize(schedule, (System.Text.Json.JsonSerializerOptions?)null),
+                    json => System.Text.Json.JsonSerializer.Deserialize<WarehouseWorkSchedule>(json, (System.Text.Json.JsonSerializerOptions?)null))
+                .HasColumnType("jsonb");
             e.HasMany(x => x.StoragePlaces).WithOne(x => x.Warehouse).HasForeignKey(x => x.WarehouseId);
             e.OwnsMany(x => x.LayoutObjects, lo => { lo.ToJson(); });
             e.HasOne(x => x.DefaultStoragePlaceNode)

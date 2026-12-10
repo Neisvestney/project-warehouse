@@ -811,6 +811,7 @@ try
     builder.Services.AddScoped<IAssemblyChangeNotifier, AssemblyChangeNotifier>();
     builder.Services.AddScoped<IRequestTimeZoneAccessor, RequestTimeZoneAccessor>();
     builder.Services.AddScoped<IWarehouseTimeZoneResolver, WarehouseTimeZoneResolver>();
+    builder.Services.AddScoped<IWarehouseWorkScheduleService, WarehouseWorkScheduleService>();
     builder.Services.AddScoped<IStockStatisticsService, StockStatisticsService>();
     builder.Services.AddScoped<IStockMovementPresetService, StockMovementPresetService>();
     builder.Services.AddScoped<IStockForecastService, StockForecastService>();

@@ -4896,6 +4896,7 @@ export type WarehouseDto = {
    * IANA identifier the warehouse's days are cut by. Null falls back down the resolver chain.
    */
   timeZoneId?: null | string;
+  workSchedule?: null | WarehouseWorkSchedule;
   stockWarningDays?: null | number;
   consumptionWindowDays?: null | number;
   useWeightedConsumption: boolean;
@@ -4932,6 +4933,32 @@ export type WarehouseSummaryDto = {
   height: number;
   storagePlaceCount: number;
   totalItemsCount: number;
+};
+
+export type WarehouseWorkDay = {
+  intervals: Array<WarehouseWorkInterval>;
+};
+
+export type WarehouseWorkInterval = {
+  start: string;
+  end: string;
+};
+
+export type WarehouseWorkSchedule = {
+  week: Array<WarehouseWorkDay>;
+  exceptions: Array<WarehouseWorkScheduleException>;
+};
+
+export type WarehouseWorkScheduleDto = {
+  id: string;
+  name: string;
+  timeZoneId: string;
+  workSchedule: null | WarehouseWorkSchedule;
+};
+
+export type WarehouseWorkScheduleException = {
+  date: string;
+  intervals: Array<WarehouseWorkInterval>;
 };
 
 export type WeekdayRowDto = {
@@ -13473,6 +13500,84 @@ export type WarehousesUpdateResponses = {
 };
 
 export type WarehousesUpdateResponse = WarehousesUpdateResponses[keyof WarehousesUpdateResponses];
+
+export type WarehousesGetWorkScheduleData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/warehouses/{id}/work-schedule";
+};
+
+export type WarehousesGetWorkScheduleErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type WarehousesGetWorkScheduleError =
+  WarehousesGetWorkScheduleErrors[keyof WarehousesGetWorkScheduleErrors];
+
+export type WarehousesGetWorkScheduleResponses = {
+  /**
+   * OK
+   */
+  200: WarehouseWorkScheduleDto;
+};
+
+export type WarehousesGetWorkScheduleResponse =
+  WarehousesGetWorkScheduleResponses[keyof WarehousesGetWorkScheduleResponses];
+
+export type WarehousesUpdateWorkScheduleData = {
+  body: WarehouseWorkSchedule;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/warehouses/{id}/work-schedule";
+};
+
+export type WarehousesUpdateWorkScheduleErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type WarehousesUpdateWorkScheduleError =
+  WarehousesUpdateWorkScheduleErrors[keyof WarehousesUpdateWorkScheduleErrors];
+
+export type WarehousesUpdateWorkScheduleResponses = {
+  /**
+   * OK
+   */
+  200: WarehouseWorkScheduleDto;
+};
+
+export type WarehousesUpdateWorkScheduleResponse =
+  WarehousesUpdateWorkScheduleResponses[keyof WarehousesUpdateWorkScheduleResponses];
 
 export type WarehousesGetByIdForPrintData = {
   body?: never;
