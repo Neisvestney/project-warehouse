@@ -1290,6 +1290,7 @@ export type CreateReceiptRequest = {
   warehouseId: string;
   notes?: null | string;
   plannedDeliveryDate?: null | string;
+  startProcessing?: null | boolean;
 };
 
 export type CreateReceiptTagRequest = {

@@ -3,10 +3,12 @@ import {
   Box,
   Button,
   CircularProgress,
+  FormControlLabel,
   MenuItem,
   Paper,
   Select,
   Stack,
+  Switch,
   Typography,
 } from "@mui/material";
 import {Controller, useForm} from "react-hook-form";
@@ -28,6 +30,7 @@ type CreateFormValues = {
   warehouseId: string | null;
   notes: string;
   plannedDeliveryDate: string;
+  startProcessing: boolean;
 };
 
 const ALL_REASONS: ReceiptReason[] = ["newGoods", "return", "other"];
@@ -42,6 +45,7 @@ function ReceiptCreatePage() {
       warehouseId: null,
       notes: "",
       plannedDeliveryDate: "",
+      startProcessing: false,
     },
   });
   const {setApiError} = useRhfApiErrors(form);
@@ -62,6 +66,7 @@ function ReceiptCreatePage() {
         warehouseId: values.warehouseId,
         notes: values.notes || null,
         plannedDeliveryDate: values.plannedDeliveryDate || null,
+        startProcessing: values.startProcessing,
       },
     });
   });
@@ -138,6 +143,25 @@ function ReceiptCreatePage() {
               rows={3}
               disabled={mutation.isPending}
               fullWidth
+            />
+            <Controller
+              control={form.control}
+              name="startProcessing"
+              render={({field}) => (
+                <FormControlLabel
+                  label="Без планового количества"
+                  disabled={mutation.isPending}
+                  control={
+                    <Switch
+                      checked={field.value}
+                      onChange={(event) => field.onChange(event.target.checked)}
+                      onBlur={field.onBlur}
+                      name={field.name}
+                      slotProps={{input: {ref: field.ref}}}
+                    />
+                  }
+                />
+              )}
             />
             {form.formState.errors.root && (
               <Alert severity="error">{form.formState.errors.root.message}</Alert>

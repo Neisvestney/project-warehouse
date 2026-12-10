@@ -225,9 +225,10 @@ public class ReceiptsController(
 
     // ── POST create ───────────────────────────────────────────────────────────
 
-    /// <summary>Create a new receipt in Draft status.</summary>
+    /// <summary>Create a new receipt in Draft or start it immediately in Processing.</summary>
     /// <remarks>
     /// Body: <c>CreateReceiptRequest</c> — warehouseId (required), name, reason, notes, plannedDeliveryDate.
+    /// Set <c>startProcessing</c> to true to create the receipt in Processing and record its start time.
     /// Errors: 422 <c>warehouseNotFound</c> for an unknown warehouse; 403 <c>permissionDenied</c> without
     /// <c>receipts.edit</c>/<c>receipts.edit_assigned</c>, or 403 <c>receiptNotAssignedToWarehouse</c> when
     /// only <c>receipts.edit_assigned</c> is held and the target warehouse is not assigned.
@@ -248,6 +249,8 @@ public class ReceiptsController(
         if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, request.WarehouseId, ct)) is { } denied)
             return denied;
 
+        var now = DateTime.UtcNow;
+        var startProcessing = request.StartProcessing == true;
         var receipt = new Receipt
         {
             Id                   = Guid.NewGuid(),
@@ -257,8 +260,9 @@ public class ReceiptsController(
             PlannedDeliveryDate  = request.PlannedDeliveryDate,
             WarehouseId          = request.WarehouseId,
             CreatedById          = GetCurrentUserId(),
-            CreatedAt            = DateTime.UtcNow,
-            Status               = ReceiptStatus.Draft,
+            CreatedAt            = now,
+            Status               = startProcessing ? ReceiptStatus.Processing : ReceiptStatus.Draft,
+            StartedAt            = startProcessing ? now : null,
         };
 
         db.Receipts.Add(receipt);

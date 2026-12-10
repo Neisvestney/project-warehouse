@@ -19,4 +19,6 @@ public class CreateReceiptRequest
     public string? Notes { get; init; }
 
     public DateOnly? PlannedDeliveryDate { get; init; }
+
+    public bool? StartProcessing { get; init; }
 }

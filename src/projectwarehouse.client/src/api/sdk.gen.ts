@@ -3826,9 +3826,10 @@ export const receiptsGetAll = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Create a new receipt in Draft status.
+ * Create a new receipt in Draft or start it immediately in Processing.
  *
  * Body: `CreateReceiptRequest` — warehouseId (required), name, reason, notes, plannedDeliveryDate.
+ * Set `startProcessing` to true to create the receipt in Processing and record its start time.
  * Errors: 422 `warehouseNotFound` for an unknown warehouse; 403 `permissionDenied` without
  * `receipts.edit`/`receipts.edit_assigned`, or 403 `receiptNotAssignedToWarehouse` when
  * only `receipts.edit_assigned` is held and the target warehouse is not assigned.

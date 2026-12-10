@@ -1,17 +1,7 @@
 import PageLoader from "@/components/PageLoader";
 import {useCallback, useState} from "react";
 import {useNavigate, useParams} from "react-router";
-import {
-  Alert,
-  Box,
-  Button,
-  Divider,
-  MenuItem,
-  Paper,
-  Select,
-  Stack,
-  Typography,
-} from "@mui/material";
+import {Alert, Box, Button, MenuItem, Paper, Select, Stack, Typography} from "@mui/material";
 import {Controller, useForm} from "react-hook-form";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {
@@ -501,39 +491,13 @@ function ReceiptPage() {
 
         {(isProcessing || isTerminal) && (
           <Paper>
-            <Stack
-              direction="row"
-              divider={<Divider orientation="vertical" flexItem />}
-              sx={{p: 2}}
-            >
-              {[
-                {label: "Запланировано", value: receipt.totalPlannedCount, color: "text.primary"},
-                {label: "Принято", value: receipt.totalReceivedCount, color: "text.primary"},
-                {
-                  label: "Расхождение",
-                  value:
-                    receipt.totalReceivedCount - receipt.totalPlannedCount === 0
-                      ? "0"
-                      : receipt.totalReceivedCount - receipt.totalPlannedCount > 0
-                        ? `+${receipt.totalReceivedCount - receipt.totalPlannedCount}`
-                        : String(receipt.totalReceivedCount - receipt.totalPlannedCount),
-                  color:
-                    receipt.totalReceivedCount === receipt.totalPlannedCount
-                      ? "success.main"
-                      : receipt.totalReceivedCount < receipt.totalPlannedCount
-                        ? "warning.main"
-                        : "info.main",
-                },
-              ].map(({label, value, color}) => (
-                <Stack key={label} spacing={0.25} sx={{flexGrow: 1, alignItems: "center", py: 0.5}}>
-                  <Typography variant="caption" color="text.secondary">
-                    {label}
-                  </Typography>
-                  <Typography variant="h6" sx={{color, fontWeight: 600}}>
-                    {value}
-                  </Typography>
-                </Stack>
-              ))}
+            <Stack spacing={0.25} sx={{alignItems: "center", p: 2}}>
+              <Typography variant="caption" color="text.secondary">
+                Принято
+              </Typography>
+              <Typography variant="h6" sx={{fontWeight: 600}}>
+                {receipt.totalReceivedCount}
+              </Typography>
             </Stack>
           </Paper>
         )}
