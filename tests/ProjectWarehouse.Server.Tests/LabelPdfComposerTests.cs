@@ -31,13 +31,14 @@ public class LabelPdfComposerTests
     }
 
     [Theory]
-    [InlineData(LabelKind.OzonScanitLabel, 9, 1, 152, 18, 21)]
-    [InlineData(LabelKind.OzonScanitLabel, 64, 1, 152, 3.8, 4.1)]
-    [InlineData(LabelKind.OzonScanitLabel, 9, 3, 152, 3.5, 4.5)]
-    [InlineData(LabelKind.OzonScanitLabel, 9, 1, 200, 5, 5)]
-    [InlineData(LabelKind.OzonPostingLabel, 9, 1, 152, 5, 5)]
-    public void Overlay_FitsOnlyScanitTextInAnAreaInsideThePage(LabelKind kind, int articleLength,
-        int articleCount, double areaWidth, double minFontSize, double maxFontSize)
+    [InlineData(LabelKind.OzonScanitLabel, 9, 1, 152, 18, 21, false)]
+    [InlineData(LabelKind.OzonScanitLabel, 64, 1, 152, 3.8, 4.1, false)]
+    [InlineData(LabelKind.OzonScanitLabel, 9, 3, 152, 3.5, 4.5, false)]
+    [InlineData(LabelKind.OzonScanitLabel, 9, 1, 200, 5, 5, false)]
+    [InlineData(LabelKind.OzonScanitLabel, 9, 1, 152, 5, 5, true)]
+    [InlineData(LabelKind.OzonPostingLabel, 9, 1, 152, 5, 5, false)]
+    public void Overlay_FitsScanitTextWhenSmallArticleIsOffAndTheAreaFits(LabelKind kind, int articleLength,
+        int articleCount, double areaWidth, double minFontSize, double maxFontSize, bool smallArticle)
     {
         var options = new MarketplacesOptions();
         options.Labels.FontSize = 5;
@@ -56,7 +57,7 @@ public class LabelPdfComposerTests
         using var input = new MemoryStream();
         source.Save(input, false);
 
-        var result = composer.Overlay(input.ToArray(), articles, kind);
+        var result = composer.Overlay(input.ToArray(), articles, kind, smallArticle: smallArticle);
         using var output = PdfReader.Open(new MemoryStream(result), PdfDocumentOpenMode.Import);
         var fontSizes = ContentReader.ReadContent(output.Pages[0]).OfType<COperator>()
             .Where(op => op.Name == "Tf").Select(op => Number(op.Operands[1])).Distinct();

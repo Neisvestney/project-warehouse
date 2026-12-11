@@ -110,7 +110,7 @@ public class LabelPdfComposer(IOptions<MarketplacesOptions> options)
     /// orientation it is printed in and the text only has to follow it.
     /// </remarks>
     public byte[] Overlay(byte[] pdf, IReadOnlyList<LabelArticle> articles, LabelKind kind,
-        string? accountName = null)
+        string? accountName = null, bool smallArticle = false)
     {
         var lines = BuildLines(articles, accountName);
         if (lines.Count == 0)
@@ -133,7 +133,7 @@ public class LabelPdfComposer(IOptions<MarketplacesOptions> options)
         {
             using var gfx = XGraphics.FromPdfPage(page, XGraphicsPdfPageOptions.Append);
 
-            if (kind == LabelKind.OzonScanitLabel && layout.TextArea is { } area
+            if (!smallArticle && kind == LabelKind.OzonScanitLabel && layout.TextArea is { } area
                 && area.X >= 0 && area.Y >= 0 && area.Width > 0 && area.Height > 0
                 && area.X + area.Width <= page.Width.Point && area.Y + area.Height <= page.Height.Point)
             {

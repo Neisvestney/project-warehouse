@@ -29,6 +29,9 @@ public class OrderLabelsRequest
 
     public bool PrintArticle { get; init; } = true;
 
+    /// <summary>Use the fixed-size article layout on Ozon ScanIt labels.</summary>
+    public bool SmallArticle { get; init; }
+
     /// <summary>Number of consecutive copies of each label page.</summary>
     [Range(1, 200)]
     public int Copies { get; init; } = 1;

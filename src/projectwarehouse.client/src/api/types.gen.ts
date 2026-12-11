@@ -2528,6 +2528,10 @@ export type OrderLabelsRequest = {
   printAccountName: boolean;
   printArticle: boolean;
   /**
+   * Use the fixed-size article layout on Ozon ScanIt labels.
+   */
+  smallArticle: boolean;
+  /**
    * Number of consecutive copies of each label page.
    */
   copies: number;

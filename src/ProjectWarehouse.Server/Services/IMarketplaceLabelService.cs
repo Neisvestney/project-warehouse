@@ -27,5 +27,5 @@ public interface IMarketplaceLabelService
     /// so a stored label whose posting has moved on fails the job instead of falling back to the cache.
     /// </summary>
     Task<LabelBundle> BuildAsync(IReadOnlyList<Guid> orderIds, OrderLabelsGrouping grouping, Guid? userId,
-        bool forceRegenerate, bool printAccountName, bool printArticle, int copies, CancellationToken ct);
+        bool forceRegenerate, bool printAccountName, bool printArticle, bool smallArticle, int copies, CancellationToken ct);
 }

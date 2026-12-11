@@ -32,6 +32,7 @@ export interface LabelsPrintOptions {
   forceRegenerate: boolean;
   printAccountName: boolean;
   printArticle: boolean;
+  smallArticle: boolean;
   copies: number;
 }
 
@@ -54,6 +55,7 @@ function DownloadLabelsDialog({
   // deliberately not remembered: a stuck flag would refetch from the marketplace on every print
   const [forceRegenerate, setForceRegenerate] = useState(false);
   const [printArticle, setPrintArticle] = useState(true);
+  const [smallArticle, setSmallArticle] = useState(false);
   const [copies, setCopies] = useState(1);
   // follows the grouping rather than being remembered: account stacks are where the name matters
   const [printAccountName, setPrintAccountName] = useState(grouping === "accountArticle");
@@ -67,11 +69,12 @@ function DownloadLabelsDialog({
   function resetFlags() {
     setForceRegenerate(false);
     setPrintArticle(true);
+    setSmallArticle(false);
     setCopies(1);
     setPrintAccountName(grouping === "accountArticle");
   }
 
-  useBackClosable(open && !isPending, onClose);
+  useBackClosable(open, onClose, {blockBack: isPending});
 
   return (
     <Dialog
@@ -100,13 +103,26 @@ function DownloadLabelsDialog({
           sx={{mb: 2}}
         />
         <FormControlLabel
-          sx={{mb: 2}}
+          disabled={isPending}
           control={
             <Checkbox checked={printArticle} onChange={(e) => setPrintArticle(e.target.checked)} />
           }
           label="Печатать артикул"
         />
-        <FormControl>
+        <FormControl sx={{mb: 2}}>
+          <FormControlLabel
+            disabled={!printArticle || isPending}
+            control={
+              <Checkbox
+                checked={printArticle && smallArticle}
+                onChange={(e) => setSmallArticle(e.target.checked)}
+              />
+            }
+            label="Маленький артикул"
+          />
+          <FormHelperText>Только для этикеток Ozon ScanIt.</FormHelperText>
+        </FormControl>
+        <FormControl disabled={isPending}>
           <FormLabel id="labels-grouping-label">Группировать по</FormLabel>
           <RadioGroup
             aria-labelledby="labels-grouping-label"
@@ -122,7 +138,7 @@ function DownloadLabelsDialog({
             />
           </RadioGroup>
         </FormControl>
-        <FormControl sx={{mt: 2}}>
+        <FormControl disabled={isPending} sx={{mt: 2}}>
           <FormControlLabel
             control={
               <Checkbox
@@ -136,7 +152,7 @@ function DownloadLabelsDialog({
             Короткое название магазина, а если оно не задано — полное.
           </FormHelperText>
         </FormControl>
-        <FormControl sx={{mt: 2}}>
+        <FormControl disabled={isPending} sx={{mt: 2}}>
           <FormControlLabel
             control={
               <Checkbox
@@ -160,7 +176,14 @@ function DownloadLabelsDialog({
           variant="contained"
           loading={isPending}
           onClick={() =>
-            onConfirm({grouping, forceRegenerate, printAccountName, printArticle, copies})
+            onConfirm({
+              grouping,
+              forceRegenerate,
+              printAccountName,
+              printArticle,
+              smallArticle: printArticle && smallArticle,
+              copies,
+            })
           }
         >
           Скачать
