@@ -1,7 +1,17 @@
 import PageLoader from "@/components/PageLoader";
 import {useCallback, useState} from "react";
 import {useNavigate, useParams} from "react-router";
-import {Alert, Box, Button, MenuItem, Paper, Select, Stack, Typography} from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Divider,
+  MenuItem,
+  Paper,
+  Select,
+  Stack,
+  Typography,
+} from "@mui/material";
 import {Controller, useForm} from "react-hook-form";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {
@@ -275,6 +285,26 @@ function ReceiptPage() {
   const isFinished = status === "finished";
   const isTerminal = status === "finished" || status === "canceled";
 
+  const {totalPlannedCount} = receipt;
+  const totalReceivedCount = receipt.items.reduce(
+    (sum, item) => sum + (item.receivedCount ?? 0),
+    0,
+  );
+  const difference = totalReceivedCount - totalPlannedCount;
+  const summary = [{label: "Принято", value: String(totalReceivedCount), color: "text.primary"}];
+  if (totalPlannedCount > 0) {
+    summary.unshift({
+      label: "Запланировано",
+      value: String(totalPlannedCount),
+      color: "text.primary",
+    });
+    summary.push({
+      label: "Расхождение",
+      value: difference > 0 ? `+${difference}` : String(difference),
+      color: difference === 0 ? "success.main" : difference < 0 ? "warning.main" : "info.main",
+    });
+  }
+
   const actionPending =
     planMutation.isPending ||
     startProcessingMutation.isPending ||
@@ -491,13 +521,21 @@ function ReceiptPage() {
 
         {(isProcessing || isTerminal) && (
           <Paper>
-            <Stack spacing={0.25} sx={{alignItems: "center", p: 2}}>
-              <Typography variant="caption" color="text.secondary">
-                Принято
-              </Typography>
-              <Typography variant="h6" sx={{fontWeight: 600}}>
-                {receipt.totalReceivedCount}
-              </Typography>
+            <Stack
+              direction="row"
+              divider={<Divider orientation="vertical" flexItem />}
+              sx={{p: 2}}
+            >
+              {summary.map(({label, value, color}) => (
+                <Stack key={label} spacing={0.25} sx={{flex: 1, alignItems: "center"}}>
+                  <Typography variant="caption" color="text.secondary">
+                    {label}
+                  </Typography>
+                  <Typography variant="h6" sx={{color, fontWeight: 600}}>
+                    {value}
+                  </Typography>
+                </Stack>
+              ))}
             </Stack>
           </Paper>
         )}

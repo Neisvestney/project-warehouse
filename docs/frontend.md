@@ -553,9 +553,11 @@ Parsing is strict: an untagged bare GUID is **not** accepted.
 ### `ReceiptPage`
 
 Detail page for a single receipt (`/operations/receipts/:id`). Shows receipt metadata with an inline edit form
-(PATCH) and status action buttons. The receipt list and detail summary show the total received quantity.
-`ReceiptItemsSection` shows the received quantity and placements per item during and after processing.
-Planned quantities are entered in `ReceiptItemsEditorDrawer`.
+(PATCH) and status action buttons. The receipt list shows the planned and received totals, with a dash for
+the plan when the planned total is zero. When the planned total is positive, `ReceiptItemsSection` shows
+the planned quantities and, during and after processing, both the detail summary and the item rows show
+the difference between the received and planned quantities. During and after processing, item rows also show
+received quantities and placements. Planned quantities are entered in `ReceiptItemsEditorDrawer`.
 
 **Status transitions rendered as action buttons based on `receipt.status`:**
 - `draft` → **Запланировать** + **Редактировать состав** (opens `ReceiptItemsEditorDrawer`) + **Удалить**

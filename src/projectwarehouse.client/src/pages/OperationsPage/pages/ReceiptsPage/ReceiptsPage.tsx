@@ -309,7 +309,7 @@ function ReceiptsPage() {
               ))}
               <TableCell>Причина</TableCell>
               <TableCell>Позиций</TableCell>
-              <TableCell>Принято</TableCell>
+              <TableCell>Запланировано / Принято</TableCell>
               <TableCell>Метки</TableCell>
             </TableRow>
           </TableHead>
@@ -358,7 +358,9 @@ function ReceiptsPage() {
                       "—"
                     )}
                   </TableCell>
-                  <TableCell>{receipt.totalReceivedCount ?? "—"}</TableCell>
+                  <TableCell>
+                    {receipt.totalPlannedCount || "—"} / {receipt.totalReceivedCount ?? "—"}
+                  </TableCell>
                   <TableCell>
                     {receipt.tags.length > 0 ? (
                       <Stack direction="row" spacing={0.5} sx={{flexWrap: "wrap"}}>

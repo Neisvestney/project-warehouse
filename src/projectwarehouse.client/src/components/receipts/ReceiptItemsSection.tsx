@@ -64,6 +64,7 @@ import {useSelectedItems} from "@/hooks/useSelectedItems";
 
 const VIRTUAL_TYPES = new Set(["productGroup", "variation", "bundle"]);
 const PROCESSING_COLUMN_COUNT = 6;
+const PLAN_COLUMN_COUNT = 2;
 
 const getReceiptItemId = (item: ReceiptItemDto) => item.id;
 
@@ -85,6 +86,18 @@ function CatalogItemCell({item, onOpen}: {item: ReceiptItemDto; onOpen: (id: str
       <CatalogItemTypeChip type={item.catalogItem.type} />
       <Typography variant="body2">{item.catalogItem.fullName}</Typography>
     </CatalogItemLink>
+  );
+}
+
+function DiscrepancyText({item}: {item: ReceiptItemDto}) {
+  if (item.receivedCount == null) return <>—</>;
+
+  const difference = item.receivedCount - item.plannedCount;
+  const color = difference === 0 ? "success.main" : difference < 0 ? "warning.main" : "info.main";
+  return (
+    <Typography variant="body2" component="span" sx={{color, fontWeight: 500}}>
+      {difference > 0 ? `+${difference}` : difference}
+    </Typography>
   );
 }
 
@@ -162,6 +175,7 @@ function ReceivedCountInput({
 function ProcessingItemRow({
   item,
   receipt,
+  showPlan,
   onUpdate,
   onOpenCatalog,
   selected,
@@ -169,6 +183,7 @@ function ProcessingItemRow({
 }: {
   item: ReceiptItemDto;
   receipt: ReceiptDto;
+  showPlan: boolean;
   onUpdate: (data: ReceiptDto) => void;
   onOpenCatalog: (id: string) => void;
   selected: boolean;
@@ -206,6 +221,7 @@ function ProcessingItemRow({
         <TableCell>
           <CatalogItemCell item={item} onOpen={onOpenCatalog} />
         </TableCell>
+        {showPlan && <TableCell align="right">{item.plannedCount}</TableCell>}
         <TableCell>
           <ReceivedCountInput
             item={item}
@@ -213,6 +229,11 @@ function ProcessingItemRow({
             onUpdateItem={(d) => onUpdate(mergeItem(d))}
           />
         </TableCell>
+        {showPlan && (
+          <TableCell align="right">
+            <DiscrepancyText item={item} />
+          </TableCell>
+        )}
         <TableCell align="right">
           {totalPlaced > 0 ? (
             <Chip label={totalPlaced} size="small" color="primary" variant="outlined" />
@@ -233,7 +254,10 @@ function ProcessingItemRow({
         </TableCell>
       </TableRow>
       <TableRow>
-        <TableCell colSpan={PROCESSING_COLUMN_COUNT} sx={{pb: 0, pt: 0}}>
+        <TableCell
+          colSpan={PROCESSING_COLUMN_COUNT + (showPlan ? PLAN_COLUMN_COUNT : 0)}
+          sx={{pb: 0, pt: 0}}
+        >
           <Collapse in={expanded} unmountOnExit>
             <Box sx={{py: 1, pl: 6}}>
               {item.placements.length === 0 ? (
@@ -289,6 +313,7 @@ function ProcessingItemRow({
 function ProcessingItemCard({
   item,
   receipt,
+  showPlan,
   onUpdate,
   onOpenCatalog,
   selected,
@@ -296,6 +321,7 @@ function ProcessingItemCard({
 }: {
   item: ReceiptItemDto;
   receipt: ReceiptDto;
+  showPlan: boolean;
   onUpdate: (data: ReceiptDto) => void;
   onOpenCatalog: (id: string) => void;
   selected: boolean;
@@ -330,6 +356,11 @@ function ProcessingItemCard({
             <CardCheckbox checked={selected} onCheck={() => onToggleSelect(item)} />
             <CatalogItemCell item={item} onOpen={onOpenCatalog} />
           </Stack>
+          {showPlan && (
+            <Typography variant="body2" color="text.secondary">
+              Запланировано: {item.plannedCount}
+            </Typography>
+          )}
           <Stack direction="row" spacing={1} sx={{alignItems: "center"}}>
             <Typography variant="body2" color="text.secondary">
               Принято:
@@ -340,6 +371,11 @@ function ProcessingItemCard({
               onUpdateItem={(d) => onUpdate(mergeItem(d))}
             />
           </Stack>
+          {showPlan && (
+            <Typography variant="body2" color="text.secondary">
+              Расхождение: <DiscrepancyText item={item} />
+            </Typography>
+          )}
           {totalPlaced > 0 && (
             <Typography variant="body2" color="text.secondary">
               Размещено:{" "}
@@ -434,6 +470,7 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
   const canEdit = useHasPermission(["receipts.edit", "receipts.edit_assigned"]);
   const canProcess = useHasPermission("receipts.process_assigned");
   const {status, items} = receipt;
+  const showPlan = receipt.totalPlannedCount > 0;
 
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("lg"));
@@ -633,6 +670,11 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
                     <CardCheckbox checked={isSelected(item.id)} onCheck={() => toggle(item)} />
                     <CatalogItemCell item={item} onOpen={setCatalogItemId} />
                   </Stack>
+                  {showPlan && (
+                    <Typography variant="body2" color="text.secondary">
+                      Запланировано: {item.plannedCount}
+                    </Typography>
+                  )}
                   {item.notes && (
                     <Typography variant="body2" color="text.secondary">
                       {item.notes}
@@ -652,6 +694,7 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
                   onCheck={() => toggleAll()}
                 />
                 <TableCell>Товар</TableCell>
+                {showPlan && <TableCell align="right">Запланировано</TableCell>}
                 <TableCell>Примечание</TableCell>
               </TableRow>
             </TableHead>
@@ -665,6 +708,7 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
                   <TableCell>
                     <CatalogItemCell item={item} onOpen={setCatalogItemId} />
                   </TableCell>
+                  {showPlan && <TableCell align="right">{item.plannedCount}</TableCell>}
                   <NotesTableCell notes={item.notes} />
                 </TableRow>
               ))}
@@ -680,6 +724,7 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
                   key={item.id}
                   item={item}
                   receipt={receipt}
+                  showPlan={showPlan}
                   onUpdate={onUpdate}
                   onOpenCatalog={setCatalogItemId}
                   selected={isSelected(item.id)}
@@ -703,7 +748,9 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
                   />
                   <TableCell padding="checkbox" />
                   <TableCell>Товар</TableCell>
+                  {showPlan && <TableCell align="right">Запланировано</TableCell>}
                   <TableCell align="left">Принято</TableCell>
+                  {showPlan && <TableCell align="right">Расхождение</TableCell>}
                   <TableCell align="right">Размещено</TableCell>
                   <TableCell />
                 </TableRow>
@@ -714,6 +761,7 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
                     key={item.id}
                     item={item}
                     receipt={receipt}
+                    showPlan={showPlan}
                     onUpdate={onUpdate}
                     onOpenCatalog={setCatalogItemId}
                     selected={isSelected(item.id)}
@@ -723,7 +771,7 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
                 {isSearchActive && visibleItems.length === 0 && !catalogSearchQuery.isFetching && (
                   <TableRow>
                     <TableCell
-                      colSpan={PROCESSING_COLUMN_COUNT}
+                      colSpan={PROCESSING_COLUMN_COUNT + (showPlan ? PLAN_COLUMN_COUNT : 0)}
                       sx={{color: "text.secondary", textAlign: "center"}}
                     >
                       Нет совпадений в приёмке
@@ -819,9 +867,19 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
                       <CardCheckbox checked={isSelected(item.id)} onCheck={() => toggle(item)} />
                       <CatalogItemCell item={item} onOpen={setCatalogItemId} />
                     </Stack>
+                    {showPlan && (
+                      <Typography variant="body2" color="text.secondary">
+                        Запланировано: {item.plannedCount}
+                      </Typography>
+                    )}
                     <Typography variant="body2" color="text.secondary">
                       Принято: {item.receivedCount ?? "—"}
                     </Typography>
+                    {showPlan && (
+                      <Typography variant="body2" color="text.secondary">
+                        Расхождение: <DiscrepancyText item={item} />
+                      </Typography>
+                    )}
                     {totalPlaced > 0 && (
                       <Typography variant="body2" color="text.secondary">
                         Размещено: {totalPlaced}
@@ -852,7 +910,9 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
                   onCheck={() => toggleAll()}
                 />
                 <TableCell>Товар</TableCell>
+                {showPlan && <TableCell align="right">Запланировано</TableCell>}
                 <TableCell align="right">Принято</TableCell>
+                {showPlan && <TableCell align="right">Расхождение</TableCell>}
                 <TableCell align="right">Размещено</TableCell>
                 <TableCell>Размещения</TableCell>
               </TableRow>
@@ -869,7 +929,13 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
                     <TableCell>
                       <CatalogItemCell item={item} onOpen={setCatalogItemId} />
                     </TableCell>
+                    {showPlan && <TableCell align="right">{item.plannedCount}</TableCell>}
                     <TableCell align="right">{item.receivedCount ?? "—"}</TableCell>
+                    {showPlan && (
+                      <TableCell align="right">
+                        <DiscrepancyText item={item} />
+                      </TableCell>
+                    )}
                     <TableCell align="right">{totalPlaced || "—"}</TableCell>
                     <TableCell>
                       {item.placements.length > 0 ? (
