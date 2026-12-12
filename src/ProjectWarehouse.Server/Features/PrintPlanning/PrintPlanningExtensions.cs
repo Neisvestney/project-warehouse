@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Features.PrintPlanning.Services;
 using ProjectWarehouse.Server.Infrastructure;
@@ -18,6 +19,9 @@ public static class PrintPlanningExtensions
             .Validate(options => !options.Enabled || options.ReceiptTag?.Trim() is { Length: > 0 and <= 100 },
                 "The production receipt tag must contain between 1 and 100 characters.");
         services.AddScoped<IChangeLogService<PrinterDto>, PrinterChangelogService>();
+        services.AddScoped<IChangeLogService<WarehouseGatewayDto>, WarehouseGatewayChangelogService>();
+        services.AddSingleton<GatewaySessions>();
+        services.AddScoped<WarehouseGatewayCommands>();
         services.AddScoped<IChangeLogService<PrintPartDto>, PrintPartChangelogService>();
         services.AddScoped<IChangeLogService<PrintProductRecipeDto>, PrintProductRecipeChangelogService>();
         services.AddScoped<IChangeLogService<PrintPlateDto>, PrintPlateChangelogService>();

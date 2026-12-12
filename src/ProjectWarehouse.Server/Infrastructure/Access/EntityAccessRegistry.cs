@@ -39,6 +39,11 @@ public class EntityAccessRegistry
 
             new ReceiptAccessRule(db, scope),
             new PrinterAccessRule(db, scope),
+            new WarehouseScopedRule<WarehouseGateway>(db, scope, AppEntityType.WarehouseGateway,
+                PrintPlanningAccess.EditAll, PrintPlanningAccess.EditAssigned,
+                PrintPlanningAccess.EditAll, PrintPlanningAccess.EditAssigned,
+                gateway => gateway.WarehouseId, ErrorCode.WarehouseNotAssigned,
+                "You are not assigned to the warehouse of this gateway."),
             new PrintRunAccessRule(db, scope),
             new WarehouseScopedRule<PrintDemand>(db, scope, AppEntityType.PrintDemand,
                 PrintPlanningAccess.ViewAll, PrintPlanningAccess.ViewAssigned,

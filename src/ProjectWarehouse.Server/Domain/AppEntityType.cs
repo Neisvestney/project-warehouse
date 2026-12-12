@@ -68,4 +68,5 @@ public enum AppEntityType
     PrintPartStock = 30,
     PrintAssemblyRelease = 31,
     PrintDemand = 32,
+    WarehouseGateway = 33,
 }

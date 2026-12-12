@@ -488,7 +488,8 @@ public class WarehousesController(
 
     /// <summary>Delete a warehouse and all its storage places.</summary>
     /// <remarks>Returns 409 <c>warehouseHasItems</c> if the warehouse contains any stored items, or
-    /// <c>warehouseHasPrinters</c> if a printer is registered at this warehouse, <c>warehouseHasPrintRuns</c>
+    /// <c>warehouseHasPrinters</c> if a printer is registered at this warehouse, <c>warehouseHasGateways</c>
+    /// if a gateway is registered there, <c>warehouseHasPrintRuns</c>
     /// if it has print run history, <c>warehouseHasPrintOutput</c> if it has print output history,
     /// or <c>warehouseHasPrintDemand</c> if it has print demand history.
     /// Requires <c>warehouses.edit</c> or <c>warehouses.edit_assigned</c> (assigned warehouses only).</remarks>
@@ -518,6 +519,8 @@ public class WarehousesController(
             return Conflict(ErrorCode.WarehouseHasItems, "Cannot delete a warehouse that contains items.");
         if (await db.PrintPrinters.AnyAsync(printer => printer.WarehouseId == id, ct))
             return Conflict(ErrorCode.WarehouseHasPrinters, "Cannot delete a warehouse with registered printers.");
+        if (await db.WarehouseGateways.AnyAsync(gateway => gateway.WarehouseId == id, ct))
+            return Conflict(ErrorCode.WarehouseHasGateways, "Cannot delete a warehouse with registered gateways.");
         if (await db.PrintRuns.AnyAsync(run => run.WarehouseId == id, ct))
             return Conflict(ErrorCode.WarehouseHasPrintRuns, "Cannot delete a warehouse with print run history.");
         if (await db.PrintDemands.AnyAsync(demand => demand.WarehouseId == id, ct))

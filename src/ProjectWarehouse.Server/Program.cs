@@ -862,6 +862,11 @@ try
     app.UseHttpsRedirection();
     app.UseCors("CapacitorPolicy");
     app.UsePrintPlanning();
+    app.UseWebSockets(new WebSocketOptions
+    {
+        KeepAliveInterval = TimeSpan.FromSeconds(20),
+        KeepAliveTimeout = TimeSpan.FromSeconds(10),
+    });
     app.UseRateLimiter();
     app.UseAuthentication();
     app.UseMiddleware<TelemetryEnrichmentMiddleware>();

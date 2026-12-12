@@ -273,6 +273,12 @@ import {
   usersGetById,
   usersGetForSelect,
   usersUpdate,
+  warehouseGatewaysDetail,
+  warehouseGatewaysDiscover,
+  warehouseGatewaysGetAll,
+  warehouseGatewaysRegister,
+  warehouseGatewaysRevoke,
+  warehouseGatewaysUpload,
   warehousesCreate,
   warehousesDelete,
   warehousesGetAll,
@@ -1076,6 +1082,24 @@ import type {
   UsersUpdateData,
   UsersUpdateError,
   UsersUpdateResponse,
+  WarehouseGatewaysDetailData,
+  WarehouseGatewaysDetailError,
+  WarehouseGatewaysDetailResponse,
+  WarehouseGatewaysDiscoverData,
+  WarehouseGatewaysDiscoverError,
+  WarehouseGatewaysDiscoverResponse,
+  WarehouseGatewaysGetAllData,
+  WarehouseGatewaysGetAllError,
+  WarehouseGatewaysGetAllResponse,
+  WarehouseGatewaysRegisterData,
+  WarehouseGatewaysRegisterError,
+  WarehouseGatewaysRegisterResponse,
+  WarehouseGatewaysRevokeData,
+  WarehouseGatewaysRevokeError,
+  WarehouseGatewaysRevokeResponse,
+  WarehouseGatewaysUploadData,
+  WarehouseGatewaysUploadError,
+  WarehouseGatewaysUploadResponse,
   WarehousesCreateData,
   WarehousesCreateError,
   WarehousesCreateResponse,
@@ -3222,6 +3246,181 @@ export const printSchedulesAcceptMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const {data} = await printSchedulesAccept({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const warehouseGatewaysGetAllQueryKey = (options: Options<WarehouseGatewaysGetAllData>) =>
+  createQueryKey("warehouseGatewaysGetAll", options);
+
+/**
+ * List registered devices and their connection status.
+ *
+ * All gateway management operations require `print_planning.manage` or
+ * `print_planning.manage_assigned` for the target warehouse.
+ */
+export const warehouseGatewaysGetAllOptions = (options: Options<WarehouseGatewaysGetAllData>) =>
+  queryOptions<
+    WarehouseGatewaysGetAllResponse,
+    WarehouseGatewaysGetAllError,
+    WarehouseGatewaysGetAllResponse,
+    ReturnType<typeof warehouseGatewaysGetAllQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await warehouseGatewaysGetAll({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: warehouseGatewaysGetAllQueryKey(options),
+  });
+
+/**
+ * Register a device and issue a token displayed only in this response.
+ *
+ * Returns 404 `warehouseNotFound` for an unknown warehouse.
+ */
+export const warehouseGatewaysRegisterMutation = (
+  options?: Partial<Options<WarehouseGatewaysRegisterData>>,
+): UseMutationOptions<
+  WarehouseGatewaysRegisterResponse,
+  WarehouseGatewaysRegisterError,
+  Options<WarehouseGatewaysRegisterData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    WarehouseGatewaysRegisterResponse,
+    WarehouseGatewaysRegisterError,
+    Options<WarehouseGatewaysRegisterData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await warehouseGatewaysRegister({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Revoke the device token and disconnect the gateway.
+ *
+ * Returns 404 `warehouseGatewayNotFound` for an unknown device in this warehouse.
+ */
+export const warehouseGatewaysRevokeMutation = (
+  options?: Partial<Options<WarehouseGatewaysRevokeData>>,
+): UseMutationOptions<
+  WarehouseGatewaysRevokeResponse,
+  WarehouseGatewaysRevokeError,
+  Options<WarehouseGatewaysRevokeData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    WarehouseGatewaysRevokeResponse,
+    WarehouseGatewaysRevokeError,
+    Options<WarehouseGatewaysRevokeData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await warehouseGatewaysRevoke({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Read the Adventurer 5M status via a registered gateway.
+ *
+ * Returns the printer's HTTP response with base64 body. Returns 409 `warehouseGatewayBusy` while busy,
+ * 503 `warehouseGatewayOffline` before dispatch, 504 `warehouseGatewayTimeout` on a timeout or
+ * 502 `warehouseGatewayDisconnected` or `warehouseGatewayTransportError` during exchange.
+ */
+export const warehouseGatewaysDetailMutation = (
+  options?: Partial<Options<WarehouseGatewaysDetailData>>,
+): UseMutationOptions<
+  WarehouseGatewaysDetailResponse,
+  WarehouseGatewaysDetailError,
+  Options<WarehouseGatewaysDetailData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    WarehouseGatewaysDetailResponse,
+    WarehouseGatewaysDetailError,
+    Options<WarehouseGatewaysDetailData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await warehouseGatewaysDetail({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Upload a G-code file to the Adventurer 5M with auto-start disabled.
+ *
+ * Returns the printer's HTTP response with base64 body. Gateway errors match the detail endpoint.
+ */
+export const warehouseGatewaysUploadMutation = (
+  options?: Partial<Options<WarehouseGatewaysUploadData>>,
+): UseMutationOptions<
+  WarehouseGatewaysUploadResponse,
+  WarehouseGatewaysUploadError,
+  Options<WarehouseGatewaysUploadData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    WarehouseGatewaysUploadResponse,
+    WarehouseGatewaysUploadError,
+    Options<WarehouseGatewaysUploadData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await warehouseGatewaysUpload({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Collect FlashForge discovery replies on the local network of a gateway.
+ *
+ * Each datagram includes its sender address, port and base64 payload. Gateway errors match the detail endpoint.
+ */
+export const warehouseGatewaysDiscoverMutation = (
+  options?: Partial<Options<WarehouseGatewaysDiscoverData>>,
+): UseMutationOptions<
+  WarehouseGatewaysDiscoverResponse,
+  WarehouseGatewaysDiscoverError,
+  Options<WarehouseGatewaysDiscoverData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    WarehouseGatewaysDiscoverResponse,
+    WarehouseGatewaysDiscoverError,
+    Options<WarehouseGatewaysDiscoverData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await warehouseGatewaysDiscover({
         ...options,
         ...fnOptions,
         throwOnError: true,
@@ -11372,7 +11571,8 @@ export const warehousesGetForSelectOptions = (options?: Options<WarehousesGetFor
  * Delete a warehouse and all its storage places.
  *
  * Returns 409 `warehouseHasItems` if the warehouse contains any stored items, or
- * `warehouseHasPrinters` if a printer is registered at this warehouse, `warehouseHasPrintRuns`
+ * `warehouseHasPrinters` if a printer is registered at this warehouse, `warehouseHasGateways`
+ * if a gateway is registered there, `warehouseHasPrintRuns`
  * if it has print run history, `warehouseHasPrintOutput` if it has print output history,
  * or `warehouseHasPrintDemand` if it has print demand history.
  * Requires `warehouses.edit` or `warehouses.edit_assigned` (assigned warehouses only).

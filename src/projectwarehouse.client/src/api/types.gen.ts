@@ -425,7 +425,8 @@ export type AppEntityType =
   | "printRun"
   | "printPartStock"
   | "printAssemblyRelease"
-  | "printDemand";
+  | "printDemand"
+  | "warehouseGateway";
 
 export type AppFieldError = {
   code: ErrorCode;
@@ -1741,7 +1742,14 @@ export type ErrorCode =
   | "printPartInUse"
   | "printPlateHasVersions"
   | "printProductRecipeHasOpenDemands"
-  | "printerInUse";
+  | "printerInUse"
+  | "warehouseHasGateways"
+  | "warehouseGatewayNotFound"
+  | "warehouseGatewayOffline"
+  | "warehouseGatewayBusy"
+  | "warehouseGatewayTimeout"
+  | "warehouseGatewayDisconnected"
+  | "warehouseGatewayTransportError";
 
 export type EventDto = {
   appEntity: AppEntity;
@@ -1753,6 +1761,26 @@ export type ExecuteTransferRequest = {
   fromNodeId: string;
   toNodeId: string;
   items: Array<TransferItemRequest>;
+};
+
+export type GatewayDatagram = {
+  ip: string;
+  port: number;
+  payload: string;
+};
+
+export type GatewayHttpResult = {
+  statusCode: number;
+  headers: {
+    [key: string]: string;
+  };
+  body: string;
+};
+
+export type GatewayPrinterRequest = {
+  ip: string;
+  serialNumber: string;
+  checkCode: string;
 };
 
 export type IFormFile = Blob | File;
@@ -4165,6 +4193,15 @@ export type RefreshRequest = {
   refreshToken: string;
 };
 
+export type RegisteredWarehouseGateway = {
+  gateway: WarehouseGatewayDto;
+  token: string;
+};
+
+export type RegisterWarehouseGatewayRequest = {
+  name: string;
+};
+
 export type RenameTagRequest = {
   name: string;
 };
@@ -5539,6 +5576,17 @@ export type WarehouseDto = {
   layoutObjects: Array<WarehouseLayoutElementDto>;
   marketplaceAccounts: Array<MarketplaceAccountShortSummaryDto>;
   totalItemsCount: number;
+};
+
+export type WarehouseGatewayDto = {
+  id: string;
+  warehouseId: string;
+  name: string;
+};
+
+export type WarehouseGatewayStatus = {
+  gateway: WarehouseGatewayDto;
+  isOnline: boolean;
 };
 
 export type WarehouseLayoutElementDto = {
@@ -7666,6 +7714,272 @@ export type PrintSchedulesAcceptResponses = {
 
 export type PrintSchedulesAcceptResponse =
   PrintSchedulesAcceptResponses[keyof PrintSchedulesAcceptResponses];
+
+export type WarehouseGatewaysGetAllData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/warehouses/{warehouseId}/gateways";
+};
+
+export type WarehouseGatewaysGetAllErrors = {
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type WarehouseGatewaysGetAllError =
+  WarehouseGatewaysGetAllErrors[keyof WarehouseGatewaysGetAllErrors];
+
+export type WarehouseGatewaysGetAllResponses = {
+  /**
+   * OK
+   */
+  200: Array<WarehouseGatewayStatus>;
+};
+
+export type WarehouseGatewaysGetAllResponse =
+  WarehouseGatewaysGetAllResponses[keyof WarehouseGatewaysGetAllResponses];
+
+export type WarehouseGatewaysRegisterData = {
+  body: RegisterWarehouseGatewayRequest;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/warehouses/{warehouseId}/gateways";
+};
+
+export type WarehouseGatewaysRegisterErrors = {
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type WarehouseGatewaysRegisterError =
+  WarehouseGatewaysRegisterErrors[keyof WarehouseGatewaysRegisterErrors];
+
+export type WarehouseGatewaysRegisterResponses = {
+  /**
+   * Created
+   */
+  201: RegisteredWarehouseGateway;
+};
+
+export type WarehouseGatewaysRegisterResponse =
+  WarehouseGatewaysRegisterResponses[keyof WarehouseGatewaysRegisterResponses];
+
+export type WarehouseGatewaysRevokeData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/warehouses/{warehouseId}/gateways/{id}";
+};
+
+export type WarehouseGatewaysRevokeErrors = {
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type WarehouseGatewaysRevokeError =
+  WarehouseGatewaysRevokeErrors[keyof WarehouseGatewaysRevokeErrors];
+
+export type WarehouseGatewaysRevokeResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type WarehouseGatewaysRevokeResponse =
+  WarehouseGatewaysRevokeResponses[keyof WarehouseGatewaysRevokeResponses];
+
+export type WarehouseGatewaysDetailData = {
+  body: GatewayPrinterRequest;
+  path: {
+    warehouseId: string;
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/warehouses/{warehouseId}/gateways/{id}/detail";
+};
+
+export type WarehouseGatewaysDetailErrors = {
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+  /**
+   * Bad Gateway
+   */
+  502: AppProblemDetails;
+  /**
+   * Service Unavailable
+   */
+  503: AppProblemDetails;
+  /**
+   * Gateway Timeout
+   */
+  504: AppProblemDetails;
+};
+
+export type WarehouseGatewaysDetailError =
+  WarehouseGatewaysDetailErrors[keyof WarehouseGatewaysDetailErrors];
+
+export type WarehouseGatewaysDetailResponses = {
+  /**
+   * OK
+   */
+  200: GatewayHttpResult;
+};
+
+export type WarehouseGatewaysDetailResponse =
+  WarehouseGatewaysDetailResponses[keyof WarehouseGatewaysDetailResponses];
+
+export type WarehouseGatewaysUploadData = {
+  body: {
+    ip: string;
+  } & {
+    serialNumber: string;
+  } & {
+    checkCode: string;
+  } & {
+    file: IFormFile;
+  };
+  path: {
+    warehouseId: string;
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/warehouses/{warehouseId}/gateways/{id}/upload";
+};
+
+export type WarehouseGatewaysUploadErrors = {
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+  /**
+   * Bad Gateway
+   */
+  502: AppProblemDetails;
+  /**
+   * Service Unavailable
+   */
+  503: AppProblemDetails;
+  /**
+   * Gateway Timeout
+   */
+  504: AppProblemDetails;
+};
+
+export type WarehouseGatewaysUploadError =
+  WarehouseGatewaysUploadErrors[keyof WarehouseGatewaysUploadErrors];
+
+export type WarehouseGatewaysUploadResponses = {
+  /**
+   * OK
+   */
+  200: GatewayHttpResult;
+};
+
+export type WarehouseGatewaysUploadResponse =
+  WarehouseGatewaysUploadResponses[keyof WarehouseGatewaysUploadResponses];
+
+export type WarehouseGatewaysDiscoverData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/warehouses/{warehouseId}/gateways/{id}/discover";
+};
+
+export type WarehouseGatewaysDiscoverErrors = {
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Bad Gateway
+   */
+  502: AppProblemDetails;
+  /**
+   * Service Unavailable
+   */
+  503: AppProblemDetails;
+  /**
+   * Gateway Timeout
+   */
+  504: AppProblemDetails;
+};
+
+export type WarehouseGatewaysDiscoverError =
+  WarehouseGatewaysDiscoverErrors[keyof WarehouseGatewaysDiscoverErrors];
+
+export type WarehouseGatewaysDiscoverResponses = {
+  /**
+   * OK
+   */
+  200: Array<GatewayDatagram>;
+};
+
+export type WarehouseGatewaysDiscoverResponse =
+  WarehouseGatewaysDiscoverResponses[keyof WarehouseGatewaysDiscoverResponses];
 
 export type AnalyticsGetChannelsSummaryData = {
   body?: never;

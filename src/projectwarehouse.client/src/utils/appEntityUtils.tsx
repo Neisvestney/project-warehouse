@@ -27,6 +27,7 @@ import BusinessIcon from "@mui/icons-material/Business";
 import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturing";
 import FactoryOutlinedIcon from "@mui/icons-material/FactoryOutlined";
 import ViewInArOutlinedIcon from "@mui/icons-material/ViewInArOutlined";
+import SettingsEthernetIcon from "@mui/icons-material/SettingsEthernet";
 import React from "react";
 import {Chip, Typography} from "@mui/material";
 import ReceiptStatusChip from "@/components/receipts/ReceiptStatusChip.tsx";
@@ -100,6 +101,11 @@ export const entitiesTypes: Record<AppEntityType, EntityTypeConfig> = {
     linkTemplate: "/print-planning/printers",
     typeName: "3D-принтер",
     icon: <PrecisionManufacturingIcon />,
+  },
+  warehouseGateway: {
+    linkTemplate: "no-link",
+    typeName: "Шлюз склада",
+    icon: <SettingsEthernetIcon />,
   },
   printPart: {
     linkTemplate: "/print-planning/library?tab=parts",

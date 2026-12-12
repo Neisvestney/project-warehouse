@@ -800,6 +800,24 @@ import type {
   UsersUpdateData,
   UsersUpdateErrors,
   UsersUpdateResponses,
+  WarehouseGatewaysDetailData,
+  WarehouseGatewaysDetailErrors,
+  WarehouseGatewaysDetailResponses,
+  WarehouseGatewaysDiscoverData,
+  WarehouseGatewaysDiscoverErrors,
+  WarehouseGatewaysDiscoverResponses,
+  WarehouseGatewaysGetAllData,
+  WarehouseGatewaysGetAllErrors,
+  WarehouseGatewaysGetAllResponses,
+  WarehouseGatewaysRegisterData,
+  WarehouseGatewaysRegisterErrors,
+  WarehouseGatewaysRegisterResponses,
+  WarehouseGatewaysRevokeData,
+  WarehouseGatewaysRevokeErrors,
+  WarehouseGatewaysRevokeResponses,
+  WarehouseGatewaysUploadData,
+  WarehouseGatewaysUploadErrors,
+  WarehouseGatewaysUploadResponses,
   WarehousesCreateData,
   WarehousesCreateErrors,
   WarehousesCreateResponses,
@@ -1769,6 +1787,123 @@ export const printSchedulesAccept = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * List registered devices and their connection status.
+ *
+ * All gateway management operations require `print_planning.manage` or
+ * `print_planning.manage_assigned` for the target warehouse.
+ */
+export const warehouseGatewaysGetAll = <ThrowOnError extends boolean = false>(
+  options: Options<WarehouseGatewaysGetAllData, ThrowOnError>,
+): RequestResult<WarehouseGatewaysGetAllResponses, WarehouseGatewaysGetAllErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    WarehouseGatewaysGetAllResponses,
+    WarehouseGatewaysGetAllErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/warehouses/{warehouseId}/gateways", ...options});
+
+/**
+ * Register a device and issue a token displayed only in this response.
+ *
+ * Returns 404 `warehouseNotFound` for an unknown warehouse.
+ */
+export const warehouseGatewaysRegister = <ThrowOnError extends boolean = false>(
+  options: Options<WarehouseGatewaysRegisterData, ThrowOnError>,
+): RequestResult<
+  WarehouseGatewaysRegisterResponses,
+  WarehouseGatewaysRegisterErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    WarehouseGatewaysRegisterResponses,
+    WarehouseGatewaysRegisterErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/warehouses/{warehouseId}/gateways",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Revoke the device token and disconnect the gateway.
+ *
+ * Returns 404 `warehouseGatewayNotFound` for an unknown device in this warehouse.
+ */
+export const warehouseGatewaysRevoke = <ThrowOnError extends boolean = false>(
+  options: Options<WarehouseGatewaysRevokeData, ThrowOnError>,
+): RequestResult<WarehouseGatewaysRevokeResponses, WarehouseGatewaysRevokeErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    WarehouseGatewaysRevokeResponses,
+    WarehouseGatewaysRevokeErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/warehouses/{warehouseId}/gateways/{id}", ...options});
+
+/**
+ * Read the Adventurer 5M status via a registered gateway.
+ *
+ * Returns the printer's HTTP response with base64 body. Returns 409 `warehouseGatewayBusy` while busy,
+ * 503 `warehouseGatewayOffline` before dispatch, 504 `warehouseGatewayTimeout` on a timeout or
+ * 502 `warehouseGatewayDisconnected` or `warehouseGatewayTransportError` during exchange.
+ */
+export const warehouseGatewaysDetail = <ThrowOnError extends boolean = false>(
+  options: Options<WarehouseGatewaysDetailData, ThrowOnError>,
+): RequestResult<WarehouseGatewaysDetailResponses, WarehouseGatewaysDetailErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    WarehouseGatewaysDetailResponses,
+    WarehouseGatewaysDetailErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/warehouses/{warehouseId}/gateways/{id}/detail",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Upload a G-code file to the Adventurer 5M with auto-start disabled.
+ *
+ * Returns the printer's HTTP response with base64 body. Gateway errors match the detail endpoint.
+ */
+export const warehouseGatewaysUpload = <ThrowOnError extends boolean = false>(
+  options: Options<WarehouseGatewaysUploadData, ThrowOnError>,
+): RequestResult<WarehouseGatewaysUploadResponses, WarehouseGatewaysUploadErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    WarehouseGatewaysUploadResponses,
+    WarehouseGatewaysUploadErrors,
+    ThrowOnError
+  >({
+    ...formDataBodySerializer,
+    url: "/api/print-planning/warehouses/{warehouseId}/gateways/{id}/upload",
+    ...options,
+    headers: {
+      "Content-Type": null,
+      ...options.headers,
+    },
+  });
+
+/**
+ * Collect FlashForge discovery replies on the local network of a gateway.
+ *
+ * Each datagram includes its sender address, port and base64 payload. Gateway errors match the detail endpoint.
+ */
+export const warehouseGatewaysDiscover = <ThrowOnError extends boolean = false>(
+  options: Options<WarehouseGatewaysDiscoverData, ThrowOnError>,
+): RequestResult<
+  WarehouseGatewaysDiscoverResponses,
+  WarehouseGatewaysDiscoverErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    WarehouseGatewaysDiscoverResponses,
+    WarehouseGatewaysDiscoverErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/warehouses/{warehouseId}/gateways/{id}/discover", ...options});
 
 /**
  * Per-channel summary: orders, units, cancellations, returns, revenue, discount and shares.
@@ -6812,7 +6947,8 @@ export const warehousesGetForSelect = <ThrowOnError extends boolean = false>(
  * Delete a warehouse and all its storage places.
  *
  * Returns 409 `warehouseHasItems` if the warehouse contains any stored items, or
- * `warehouseHasPrinters` if a printer is registered at this warehouse, `warehouseHasPrintRuns`
+ * `warehouseHasPrinters` if a printer is registered at this warehouse, `warehouseHasGateways`
+ * if a gateway is registered there, `warehouseHasPrintRuns`
  * if it has print run history, `warehouseHasPrintOutput` if it has print output history,
  * or `warehouseHasPrintDemand` if it has print demand history.
  * Requires `warehouses.edit` or `warehouses.edit_assigned` (assigned warehouses only).

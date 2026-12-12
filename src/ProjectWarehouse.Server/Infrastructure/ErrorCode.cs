@@ -259,4 +259,11 @@ public enum ErrorCode
     PrintPlateHasVersions = 214,
     PrintProductRecipeHasOpenDemands = 215,
     PrinterInUse = 216,
+    WarehouseHasGateways = 217,
+    WarehouseGatewayNotFound = 218,
+    WarehouseGatewayOffline = 219,
+    WarehouseGatewayBusy = 220,
+    WarehouseGatewayTimeout = 221,
+    WarehouseGatewayDisconnected = 222,
+    WarehouseGatewayTransportError = 223,
 }

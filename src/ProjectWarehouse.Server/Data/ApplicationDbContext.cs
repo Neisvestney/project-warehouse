@@ -49,6 +49,7 @@ public class ApplicationDbContext : IdentityDbContext<
 
     public DbSet<Warehouse> Warehouses => Set<Warehouse>();
     public DbSet<Printer> PrintPrinters => Set<Printer>();
+    public DbSet<WarehouseGateway> WarehouseGateways => Set<WarehouseGateway>();
     public DbSet<PrintPart> PrintParts => Set<PrintPart>();
     public DbSet<PrintProductRecipe> PrintProductRecipes => Set<PrintProductRecipe>();
     public DbSet<PrintPlate> PrintPlates => Set<PrintPlate>();
@@ -111,6 +112,7 @@ public class ApplicationDbContext : IdentityDbContext<
     {
         base.OnModelCreating(builder);
         builder.ApplyConfiguration(new PrinterConfiguration());
+        builder.ApplyConfiguration(new WarehouseGatewayConfiguration());
         var printLibrary = new PrintLibraryConfiguration();
         builder.ApplyConfiguration<PrintPart>(printLibrary);
         builder.ApplyConfiguration<PrintProductRecipe>(printLibrary);

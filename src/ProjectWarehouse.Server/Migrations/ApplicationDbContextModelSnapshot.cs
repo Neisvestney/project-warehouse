@@ -3008,6 +3008,35 @@ namespace ProjectWarehouse.Server.Migrations
                     b.ToTable("PrintPrinters");
                 });
 
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.WarehouseGateway", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("WarehouseId");
+
+                    b.ToTable("WarehouseGateways");
+                });
+
             modelBuilder.Entity("ReceiptTagLinks", b =>
                 {
                     b.Property<Guid>("ReceiptsId")
@@ -4489,6 +4518,15 @@ namespace ProjectWarehouse.Server.Migrations
                         .IsRequired();
 
                     b.Navigation("Warehouse");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.WarehouseGateway", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Domain.Warehouse", null)
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ReceiptTagLinks", b =>
