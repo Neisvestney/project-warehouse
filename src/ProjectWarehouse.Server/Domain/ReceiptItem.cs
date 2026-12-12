@@ -19,6 +19,7 @@ public class ReceiptItem : IHasIdentity
 
     /// <summary>Actual count verified during the Processing phase.</summary>
     public int? ReceivedCount { get; set; }
+    public bool IsProductionOutput { get; set; }
 
     public string? Notes { get; set; }
 

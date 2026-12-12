@@ -4,6 +4,7 @@ using AutoMapper.QueryableExtensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Infrastructure;
@@ -346,6 +347,7 @@ public class CatalogController(
     ///   <item>422 <c>dataFileNotFound</c> (fields <c>mainImageFileId</c>, <c>images</c>,
     ///         <c>children.mainImageFileId</c>, <c>children.images</c>) — a referenced upload no longer exists</item>
     ///   <item>409 <c>catalogItemIsInUse</c> — a child removed from <c>children</c> is still stored in a warehouse</item>
+    ///   <item>409 <c>catalogItemHasHistory</c> — a removed child has print demand history</item>
     /// </list>
     /// </remarks>
     [HttpPut("{id:guid}")]
@@ -353,6 +355,7 @@ public class CatalogController(
     [ProducesResponseType<CatalogItemDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Update(Guid id, [FromBody] UpdateCatalogItemRequest request, CancellationToken ct = default)
     {
         var item = await db.CatalogItems
@@ -439,7 +442,14 @@ public class CatalogController(
         var cycleErr = await EnsureNoBundleOrVariationCycle(item, request, ct);
         if (cycleErr is not null) return cycleErr;
 
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException error) when (IsPrintDemandReference(error))
+        {
+            return Conflict(ErrorCode.CatalogItemHasHistory, "A removed item has print demand history.");
+        }
 
         // tracked collections keep their in-memory order; a fresh load applies the include ordering
         db.ChangeTracker.Clear();
@@ -539,7 +549,14 @@ public class CatalogController(
             db.CatalogItems.Remove(child);
 
         db.CatalogItems.Remove(item);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException error) when (IsPrintDemandReference(error))
+        {
+            return Conflict(ErrorCode.CatalogItemHasHistory, "A removed item has print demand history.");
+        }
 
         await changeLog.CompareAndSaveToChangelog(dto, null);
 
@@ -610,11 +627,19 @@ public class CatalogController(
         ?? await fileBinding.BindListAsync(request.Images, child.Images, db.CatalogItemImages,
             setOwner: img => img.CatalogItemId = child.Id, field: "children.images", ct);
 
+    private static bool IsPrintDemandReference(DbUpdateException error) => error.InnerException is PostgresException
+    {
+        SqlState: PostgresErrorCodes.ForeignKeyViolation,
+        ConstraintName: "FK_PrintDemands_CatalogItems_CatalogItemId",
+    };
+
     // An emptied node group is history too: its row stays at Count 0 and still holds the Restrict FK
     private async Task<bool> HasHistoryAsync(List<Guid> ids, CancellationToken ct) =>
         await db.StockMovements.AnyAsync(m => ids.Contains(m.CatalogItemId), ct)
         || await db.StoragePlacesNodesItemsGroups.AnyAsync(g => ids.Contains(g.CatalogItemId), ct)
         || await db.ReceiptItems.AnyAsync(i => ids.Contains(i.CatalogItemId), ct)
+        || await db.PrintAssemblyReleases.AnyAsync(release => ids.Contains(release.CatalogItemId), ct)
+        || await db.PrintDemands.AnyAsync(demand => ids.Contains(demand.CatalogItemId), ct)
         || await db.WriteoffItems.AnyAsync(i => i.CatalogItemId != null && ids.Contains(i.CatalogItemId.Value), ct)
         || await db.StocktakeItems.AnyAsync(i => ids.Contains(i.CatalogItemId), ct)
         || await db.OrderBoxComponents.AnyAsync(c => ids.Contains(c.CatalogItemId), ct)
@@ -792,6 +817,8 @@ public class CatalogController(
             if (inUseInGroup || inUseInInventory)
                 return Conflict(ErrorCode.CatalogItemIsInUse,
                     "One or more children cannot be removed because they are stored in a warehouse.");
+            if (await db.PrintDemands.AnyAsync(demand => deleteIds.Contains(demand.CatalogItemId), ct))
+                return Conflict(ErrorCode.CatalogItemHasHistory, "A removed child has print demand history.");
         }
 
         // Validate article/barcode/GTIN uniqueness

@@ -34,6 +34,7 @@ export function parseJwtUser(): JwtUser | null {
       // The token carries no warehouse assignment; the real list arrives with /me, so warehouse-scoped UI
       // stays closed until then.
       assignedWarehouseIds: [],
+      features: {printPlanning: false},
       permissions: Array.isArray(perm)
         ? perm.filter((p): p is string => typeof p === "string")
         : typeof perm === "string"

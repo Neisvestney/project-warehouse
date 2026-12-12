@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using Microsoft.EntityFrameworkCore.Storage;
 using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Data;
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 using ProjectWarehouse.Server.Infrastructure;
 
 namespace ProjectWarehouse.Server.Data;
@@ -46,6 +48,16 @@ public class ApplicationDbContext : IdentityDbContext<
     public DbSet<InventoryItem> InventoryItems => Set<InventoryItem>();
 
     public DbSet<Warehouse> Warehouses => Set<Warehouse>();
+    public DbSet<Printer> PrintPrinters => Set<Printer>();
+    public DbSet<PrintPart> PrintParts => Set<PrintPart>();
+    public DbSet<PrintProductRecipe> PrintProductRecipes => Set<PrintProductRecipe>();
+    public DbSet<PrintPlate> PrintPlates => Set<PrintPlate>();
+    public DbSet<PrintPlateVersion> PrintPlateVersions => Set<PrintPlateVersion>();
+    public DbSet<PrintRun> PrintRuns => Set<PrintRun>();
+    public DbSet<PrintDemand> PrintDemands => Set<PrintDemand>();
+    public DbSet<PrintPartStock> PrintPartStocks => Set<PrintPartStock>();
+    public DbSet<PrintAssemblyRelease> PrintAssemblyReleases => Set<PrintAssemblyRelease>();
+    public DbSet<PrintDailyReceipt> PrintDailyReceipts => Set<PrintDailyReceipt>();
     public DbSet<StoragePlace> StoragePlaces => Set<StoragePlace>();
     public DbSet<StoragePlaceNode> StoragePlacesNodes => Set<StoragePlaceNode>();
     public DbSet<StoragePlaceNodeItemsGroup> StoragePlacesNodesItemsGroups => Set<StoragePlaceNodeItemsGroup>();
@@ -98,6 +110,23 @@ public class ApplicationDbContext : IdentityDbContext<
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.ApplyConfiguration(new PrinterConfiguration());
+        var printLibrary = new PrintLibraryConfiguration();
+        builder.ApplyConfiguration<PrintPart>(printLibrary);
+        builder.ApplyConfiguration<PrintProductRecipe>(printLibrary);
+        builder.ApplyConfiguration<PrintProductComponent>(printLibrary);
+        builder.ApplyConfiguration<PrintPlate>(printLibrary);
+        builder.ApplyConfiguration<PrintPlateVersion>(printLibrary);
+        builder.ApplyConfiguration<PrintPlateOutput>(printLibrary);
+        builder.ApplyConfiguration<PrintPlatePrinter>(printLibrary);
+        builder.ApplyConfiguration(new PrintRunConfiguration());
+        builder.ApplyConfiguration(new PrintDemandConfiguration());
+        var printOutput = new PrintOutputConfiguration();
+        builder.ApplyConfiguration<PrintRunOutput>(printOutput);
+        builder.ApplyConfiguration<PrintPartStock>(printOutput);
+        builder.ApplyConfiguration<PrintAssemblyRelease>(printOutput);
+        builder.ApplyConfiguration<PrintAssemblyComponent>(printOutput);
+        builder.ApplyConfiguration<PrintDailyReceipt>(printOutput);
 
         builder.HasPostgresExtension("pg_trgm");
 
@@ -492,6 +521,7 @@ public class ApplicationDbContext : IdentityDbContext<
         builder.Entity<ReceiptItem>(e =>
         {
             e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.ReceiptId, x.CatalogItemId }).IsUnique().HasFilter("\"IsProductionOutput\"");
 
             e.HasOne(x => x.Receipt)
                 .WithMany(x => x.Items)

@@ -224,6 +224,16 @@ export type AbcTimelineRowDto = {
   cells: Array<AbcTimelineCellDto>;
 };
 
+export type AcceptPrintDemandPlanRequest = {
+  proposalToken: string;
+};
+
+export type AcceptPrintScheduleRequest = {
+  move?: null | MovePrintScheduleRunRequest;
+  asOf: string;
+  token: string;
+};
+
 export type AccountReturnsDto = {
   marketplaceAccountId: string;
   marketplaceType: MarketplaceType;
@@ -406,7 +416,16 @@ export type AppEntityType =
   | "tags"
   | "orderAssembly"
   | "analyticsSettings"
-  | "organization";
+  | "organization"
+  | "printer"
+  | "printPart"
+  | "printProductRecipe"
+  | "printPlate"
+  | "printPlateVersion"
+  | "printRun"
+  | "printPartStock"
+  | "printAssemblyRelease"
+  | "printDemand";
 
 export type AppFieldError = {
   code: ErrorCode;
@@ -570,6 +589,10 @@ export type AssemblyTaskStatus = "pending" | "inProgress" | "done";
 export type AssemblyVariantStepDto = {
   id: string;
   type: CatalogItemType;
+};
+
+export type AuthFeatures = {
+  printPlanning: boolean;
 };
 
 export type AutoMapCardChangeDto = {
@@ -812,6 +835,10 @@ export type CancellationTypeCountDto = {
    */
   type: MarketplaceCancellationType;
   count: number;
+};
+
+export type CancelPrintRunsRequest = {
+  ids: Array<string>;
 };
 
 export type CancelReasonCountDto = {
@@ -1217,6 +1244,12 @@ export type CompensationCountDto = {
   count: number;
 };
 
+export type ConfirmPrintAssemblyRequest = {
+  requestId: string;
+  catalogItemId: string;
+  quantity: number;
+};
+
 export type ContentTypeStatDto = {
   contentType: string;
   count: number;
@@ -1282,6 +1315,23 @@ export type CreateOrderBoxRequest = {
 
 export type CreateOrderTagRequest = {
   name: string;
+};
+
+export type CreatePrintDemandRequest = {
+  catalogItemId: string;
+  quantity: number;
+  dueDate: string;
+  priority: PrintDemandPriority;
+};
+
+export type CreatePrintPlateRequest = {
+  name: string;
+};
+
+export type CreatePrintRunRequest = {
+  warehouseId: string;
+  printerId: string;
+  plateVersionId: string;
 };
 
 export type CreateReceiptRequest = {
@@ -1649,7 +1699,49 @@ export type ErrorCode =
   | "marketplaceSupplyNotFound"
   | "orderNotDirect"
   | "marketplaceCampaignDuplicate"
-  | "marketplaceAccrualsPaused";
+  | "marketplaceAccrualsPaused"
+  | "printerNotFound"
+  | "printerNotAssignedToWarehouse"
+  | "warehouseHasPrinters"
+  | "printPartNotFound"
+  | "printPlateNotFound"
+  | "printPlateVersionNotFound"
+  | "printPlateVersionPublished"
+  | "printPlateVersionIncomplete"
+  | "printPlateVersionNotPublished"
+  | "printPrinterUnavailable"
+  | "printPrinterIncompatible"
+  | "printRunNotFound"
+  | "printRunNotAssignedToWarehouse"
+  | "printRunInvalidState"
+  | "printPrinterBedOccupied"
+  | "warehouseHasPrintRuns"
+  | "printProductRecipeNotFound"
+  | "printOutputNotAssignedToWarehouse"
+  | "printOutputAlreadyInspected"
+  | "printAssemblyInsufficientParts"
+  | "printAssemblyRequestConflict"
+  | "printAssemblyReleaseNotFound"
+  | "printReleaseReceiptUnavailable"
+  | "printReleaseAlreadyTransferred"
+  | "receiptProductionOutputLocked"
+  | "printPartStockLimit"
+  | "warehouseHasPrintOutput"
+  | "printPartStockChanged"
+  | "printerNameUnavailable"
+  | "printDemandNotAssignedToWarehouse"
+  | "printDemandNotFound"
+  | "printDemandClosed"
+  | "printDemandProductUnavailable"
+  | "printDemandPlanChanged"
+  | "warehouseHasPrintDemand"
+  | "printScheduleChanged"
+  | "printScheduleSlotUnavailable"
+  | "printPlateVersionRetired"
+  | "printPartInUse"
+  | "printPlateHasVersions"
+  | "printProductRecipeHasOpenDemands"
+  | "printerInUse";
 
 export type EventDto = {
   appEntity: AppEntity;
@@ -1664,6 +1756,17 @@ export type ExecuteTransferRequest = {
 };
 
 export type IFormFile = Blob | File;
+
+export type InspectPrintPartRequest = {
+  partId: string;
+  goodCount: number;
+  rejectedCount: number;
+};
+
+export type InspectPrintRunRequest = {
+  allGood: boolean;
+  parts: Array<InspectPrintPartRequest>;
+};
 
 export type InventoryItemSortBy = "name" | "fullName" | "article" | "type" | "count";
 
@@ -2297,11 +2400,19 @@ export type MeResponse = {
    * Warehouses this user is assigned to — what every `_assigned` permission is scoped by.
    */
   assignedWarehouseIds: Array<string>;
+  features: AuthFeatures;
 };
 
 export type MoneyAmountDto = {
   currencyCode: string;
   amount: number;
+};
+
+export type MovePrintScheduleRunRequest = {
+  runId: string;
+  printerId: string;
+  startAt: null | string;
+  isPinned: boolean;
 };
 
 /**
@@ -2814,6 +2925,106 @@ export type PaginatedOfPayoutsPostingDto = {
   hasPreviousPage: boolean;
 };
 
+export type PaginatedOfPrintAssemblyOptionDto = {
+  items: Array<PrintAssemblyOptionDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+export type PaginatedOfPrintAssemblyReleaseDto = {
+  items: Array<PrintAssemblyReleaseDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+export type PaginatedOfPrinterDto = {
+  items: Array<PrinterDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+export type PaginatedOfPrintPartBalanceDto = {
+  items: Array<PrintPartBalanceDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+export type PaginatedOfPrintPartDto = {
+  items: Array<PrintPartDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+export type PaginatedOfPrintPlateDto = {
+  items: Array<PrintPlateDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+export type PaginatedOfPrintPlateVersionDto = {
+  items: Array<PrintPlateVersionDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+export type PaginatedOfPrintProductRecipeDto = {
+  items: Array<PrintProductRecipeDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+export type PaginatedOfPrintReceiptOptionDto = {
+  items: Array<PrintReceiptOptionDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+export type PaginatedOfPrintVersionOption = {
+  items: Array<PrintVersionOption>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
 export type PaginatedOfStockForecastRowDto = {
   items: Array<StockForecastRowDto>;
   total: number;
@@ -2884,6 +3095,20 @@ export type PaginatedWithMetaOfCatalogItemSummaryDtoAndCatalogListMetaDto = {
 export type PaginatedWithMetaOfOrderSummaryDtoAndOrderListMetaDto = {
   meta: OrderListMetaDto;
   items: Array<OrderSummaryDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+/**
+ * A page plus aggregates computed over the whole filtered set, not just the page.
+ */
+export type PaginatedWithMetaOfPrintRunDtoAndPrintRunListMeta = {
+  meta: PrintRunListMeta;
+  items: Array<PrintRunDto>;
   total: number;
   page: number;
   pageSize: number;
@@ -3153,6 +3378,12 @@ export type PermissionName =
   | "receipts.view_assigned"
   | "receipts.edit_assigned"
   | "receipts.process_assigned"
+  | "print_planning.view"
+  | "print_planning.view_assigned"
+  | "print_planning.manage"
+  | "print_planning.manage_assigned"
+  | "print_planning.confirm_output"
+  | "print_planning.confirm_output_assigned"
   | "orders.view"
   | "orders.edit"
   | "orders.view_assigned"
@@ -3168,6 +3399,357 @@ export type PermissionName =
   | "organizations.edit"
   | "analytics.view"
   | "analytics.settings";
+
+export type PreviewPrintScheduleRequest = {
+  move?: null | MovePrintScheduleRunRequest;
+};
+
+export type PrintAssemblyOptionDto = {
+  id: string;
+  catalogItemName: string;
+  availableCount: number;
+  components: Array<PrintPartQuantityDto>;
+};
+
+export type PrintAssemblyReleaseDto = {
+  id: string;
+  warehouseId: string;
+  catalogItemId: string;
+  catalogItemName: string;
+  quantity: number;
+  assembledAt: string;
+  localDate: string;
+  transferredCount: number;
+  placedCount: number;
+  receiptId: null | string;
+  receiptNumber: null | number;
+  transferredAt: null | string;
+  components: Array<PrintPartQuantityDto>;
+};
+
+export type PrintDemandCoverage = {
+  demand: PrintDemandDto;
+  stockQuantity: number;
+  inboundQuantity: number;
+  assembledQuantity: number;
+  goodPartsQuantity: number;
+  assignedQuantity: number;
+  lateAssignedQuantity: number;
+  unscheduledAssignedQuantity: number;
+  shortfallByDue: number;
+  remainingQuantity: number;
+  proposedQuantity: number;
+  missingParts: Array<PrintDemandMissingPart>;
+};
+
+export type PrintDemandDefaults = {
+  catalogItemId: string;
+  catalogItemName: string;
+  quantity: null | number;
+  dueDate: string;
+};
+
+export type PrintDemandDto = {
+  id: string;
+  warehouseId: string;
+  catalogItemId: string;
+  catalogItemName: string;
+  quantity: number;
+  dueDate: string;
+  priority: PrintDemandPriority;
+  createdAt: string;
+  closedAt: null | string;
+};
+
+export type PrintDemandMissingPart = {
+  partId: string;
+  partName: string;
+  quantity: number;
+};
+
+export type PrintDemandPlan = {
+  demands: Array<PrintDemandCoverage>;
+  batches: Array<PrintProposedBatch>;
+  proposalToken: string;
+  batchLimitReached: boolean;
+};
+
+export type PrintDemandPlanAcceptance = {
+  runIds: Array<string>;
+};
+
+export type PrintDemandPriority = "normal" | "urgent";
+
+export type PrinterDto = {
+  id: string;
+  warehouseId: string;
+  warehouseName: string;
+  name: string;
+  type: PrinterType;
+  model?: null | string;
+  isActive: boolean;
+};
+
+export type PrinterType = "unmanaged" | "flashForgeAdventurer5M";
+
+export type PrintOperatorTask = {
+  kind: PrintOperatorTaskKind;
+  id: string;
+  subject: string;
+  expectedAt: null | string;
+  isReady: boolean;
+  canAct: boolean;
+  quantity?: null | number;
+};
+
+export type PrintOperatorTaskKind =
+  "start" | "recordOutcome" | "releaseBed" | "inspect" | "assemble" | "finishReceipt";
+
+export type PrintPartBalanceDto = {
+  id: string;
+  partName: string;
+  quantity: number;
+  stockId: null | string;
+};
+
+export type PrintPartDto = {
+  id: string;
+  name: string;
+};
+
+export type PrintPartQuantityDto = {
+  partId: string;
+  partName: string;
+  quantity: number;
+};
+
+export type PrintPartQuantityRequest = {
+  partId: string;
+  quantity: number;
+};
+
+export type PrintPartStockDto = {
+  id: string;
+  warehouseId: string;
+  partId: string;
+  partName: string;
+  quantity: number;
+};
+
+export type PrintPlateDto = {
+  id: string;
+  name: string;
+};
+
+export type PrintPlateVersionDto = {
+  id: string;
+  plateId: string;
+  plateName: string;
+  number: number;
+  fileName: string;
+  sha256: string;
+  durationMinutes: null | number;
+  publishedAt: null | string;
+  retiredAt: null | string;
+  anyPrinter: boolean;
+  outputs: Array<PrintPartQuantityDto>;
+  compatiblePrinters: Array<PrintPrinterOption>;
+};
+
+export type PrintPrinterOption = {
+  id: string;
+  name: string;
+  type: PrinterType;
+};
+
+export type PrintProductRecipeDto = {
+  id: string;
+  catalogItemName: string;
+  components: Array<PrintPartQuantityDto>;
+};
+
+export type PrintProposedBatch = {
+  demandId: string;
+  plateVersionId: string;
+  plateName: string;
+  versionNumber: number;
+  printerId: string;
+  printerName: string;
+  runCount: number;
+  durationMinutes: number;
+  output: Array<PrintPartQuantityDto>;
+};
+
+export type PrintReceiptOptionDto = {
+  id: string;
+  number: number;
+  name: null | string;
+  createdAt: string;
+};
+
+export type PrintRunDto = {
+  id: string;
+  warehouseId: string;
+  warehouseName: string;
+  printerId: string;
+  printerName: string;
+  printerType: PrinterType;
+  plateId: string;
+  plateVersionId: string;
+  plateName: string;
+  plateVersionNumber: number;
+  durationMinutes: number;
+  fileName: string;
+  expectedOutputs: Array<PrintPartQuantityDto>;
+  createdAt: string;
+  plannedStartAt: null | string;
+  isSchedulePinned: boolean;
+  startedAt: null | string;
+  outcome: null | PrintRunOutcome;
+  endedAt: null | string;
+  bedReleasedAt: null | string;
+  inspectedAt: null | string;
+  status: PrintRunStatus;
+  actualOutputs: Array<PrintRunOutputDto>;
+};
+
+export type PrintRunListMeta = {
+  printers: Array<PrintRunPrinterOption>;
+  assignedCount: number;
+  printingCount: number;
+  awaitingBedCount: number;
+  awaitingInspectionCount: number;
+};
+
+export type PrintRunOutcome = "completed" | "canceled" | "failed";
+
+export type PrintRunOutputDto = {
+  partId: string;
+  partName: string;
+  goodCount: number;
+  rejectedCount: number;
+};
+
+export type PrintRunPrinterOption = {
+  id: string;
+  name: string;
+  warehouseNames: Array<string>;
+};
+
+export type PrintRunStatus =
+  | "assigned"
+  | "printing"
+  | "awaitingRemoval"
+  | "awaitingCleanup"
+  | "completed"
+  | "canceled"
+  | "failed";
+
+export type PrintScheduleAllocation = {
+  demandId: string;
+  productName: string;
+  priority: PrintDemandPriority;
+  dueDate: string;
+  partId: string;
+  partName: string;
+  quantity: number;
+  isLate: boolean;
+};
+
+export type PrintScheduleBoard = {
+  timeZoneId: string;
+  startsAt: string;
+  endsAt: string;
+  asOf: string;
+  isWorkScheduleConfigured: boolean;
+  allowsUnattendedPrinting: boolean;
+  dayBoundaries: Array<string>;
+  workPeriods: Array<PrintSchedulePeriod>;
+  printers: Array<PrintSchedulePrinter>;
+  runs: Array<PrintScheduleRun>;
+  demands: Array<PrintScheduleDemand>;
+  tasks: Array<PrintOperatorTask>;
+};
+
+export type PrintScheduleDemand = {
+  demand: PrintDemandDto;
+  uncoveredQuantity: number;
+  lateQuantity: number;
+  availableAt: null | string;
+};
+
+export type PrintScheduleImpact = {
+  demand: PrintDemandDto;
+  beforeAvailableAt: null | string;
+  afterAvailableAt: null | string;
+  beforeUncoveredQuantity: number;
+  afterUncoveredQuantity: number;
+  beforeLateQuantity: number;
+  afterLateQuantity: number;
+  isNewOrIncreasedDelay: boolean;
+};
+
+export type PrintScheduleIssue =
+  "noSlot" | "printerUnavailable" | "outsideWorkHours" | "overlappingBedUse" | "startOverdue";
+
+export type PrintSchedulePeriod = {
+  start: string;
+  end: string;
+};
+
+export type PrintSchedulePreview = {
+  schedule: PrintScheduleBoard;
+  impacts: Array<PrintScheduleImpact>;
+  token: string;
+};
+
+export type PrintSchedulePrinter = {
+  id: string;
+  name: string;
+  type: PrinterType;
+  isActive: boolean;
+};
+
+export type PrintScheduleRun = {
+  run: PrintRunDto;
+  slot: null | PrintScheduleSlot;
+  isPinned: boolean;
+  compatiblePrinterIds: Array<string>;
+  issues: Array<PrintScheduleIssue>;
+  allocations: Array<PrintScheduleAllocation>;
+};
+
+export type PrintScheduleSlot = {
+  printerId: string;
+  startAt: string;
+  printEndAt: string;
+  releaseAt: null | string;
+  availableAt: null | string;
+  reason: PrintSlotReason;
+};
+
+export type PrintSlotReason =
+  | "duringShift"
+  | "nextShiftRemoval"
+  | "combinedRemoval"
+  | "pinned"
+  | "manual"
+  | "inProgress"
+  | "awaitingRemoval";
+
+export type PrintVersionOption = {
+  id: string;
+  plateName: string;
+  number: number;
+  durationMinutes: number;
+  fileName: string;
+  outputs: Array<PrintPartQuantityDto>;
+};
+
+export type PrintWarehouseOption = {
+  id: string;
+  name: string;
+};
 
 export type ProductGroupChildRequest = {
   id?: null | string;
@@ -3496,6 +4078,7 @@ export type ReceiptDto = {
   name?: null | string;
   reason: ReceiptReason;
   status: ReceiptStatus;
+  isUnplanned: boolean;
   notes?: null | string;
   plannedDeliveryDate?: null | string;
   createdAt: string;
@@ -3517,6 +4100,7 @@ export type ReceiptItemDto = {
   catalogItem: CatalogItemSummaryDto;
   plannedCount: number;
   receivedCount?: null | number;
+  isProductionOutput: boolean;
   notes?: null | string;
   placements: Array<ReceiptItemPlacementDto>;
 };
@@ -3625,6 +4209,35 @@ export type SaveOrganizationRequest = {
   ownershipForm?: null | string;
 };
 
+export type SavePrintDemandRequest = {
+  quantity: number;
+  dueDate: string;
+  priority: PrintDemandPriority;
+};
+
+export type SavePrinterRequest = {
+  warehouseId: string;
+  name: string;
+  type?: null | PrinterType;
+  model?: null | string;
+  isActive: boolean;
+};
+
+export type SavePrintPartRequest = {
+  name: string;
+};
+
+export type SavePrintPlateVersionRequest = {
+  durationMinutes: number;
+  outputs: Array<PrintPartQuantityRequest>;
+  anyPrinter: boolean;
+  compatiblePrinterIds: Array<string>;
+};
+
+export type SavePrintProductRecipeRequest = {
+  components: Array<PrintPartQuantityRequest>;
+};
+
 export type SaveStockMovementReportPresetRequest = {
   name: string;
   /**
@@ -3652,6 +4265,15 @@ export type SetAccountOrganizationRequest = {
 export type SetCardMappingRequest = {
   catalogItemId?: null | string;
   isMarkedArchived: boolean;
+};
+
+export type SetPrintPartStockRequest = {
+  previousQuantity: number;
+  quantity: number;
+};
+
+export type SetPrintRunOutcomeRequest = {
+  outcome: PrintRunOutcome;
 };
 
 export type SetStockWarningOverrideRequest = {
@@ -4657,6 +5279,10 @@ export type TransferItemRequest = {
   unitItemId?: null | string;
 };
 
+export type TransferPrintReleaseRequest = {
+  receiptId: string;
+};
+
 export type TransitionAssemblyTaskStatusRequest = {
   targetStatus: AssemblyTaskStatus;
 };
@@ -4772,6 +5398,11 @@ export type UpdateOrderBoxRequest = {
 export type UpdateOrderRequest = {
   notes?: null | string;
   plannedShipmentAt?: null | string;
+};
+
+export type UpdatePrintRunAssignmentRequest = {
+  printerId: string;
+  plateVersionId: string;
 };
 
 export type UpdateReceiptRequest = {
@@ -5076,6 +5707,1965 @@ export type GetHealthResponses = {
    */
   200: unknown;
 };
+
+export type PrintDemandsGetPlanData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/demands/{warehouseId}/plan";
+};
+
+export type PrintDemandsGetPlanErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintDemandsGetPlanError = PrintDemandsGetPlanErrors[keyof PrintDemandsGetPlanErrors];
+
+export type PrintDemandsGetPlanResponses = {
+  /**
+   * OK
+   */
+  200: PrintDemandPlan;
+};
+
+export type PrintDemandsGetPlanResponse =
+  PrintDemandsGetPlanResponses[keyof PrintDemandsGetPlanResponses];
+
+export type PrintDemandsGetEligibleData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+  };
+  query?: {
+    catalogItemIds?: Array<string>;
+  };
+  url: "/api/print-planning/demands/{warehouseId}/eligible";
+};
+
+export type PrintDemandsGetEligibleErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintDemandsGetEligibleError =
+  PrintDemandsGetEligibleErrors[keyof PrintDemandsGetEligibleErrors];
+
+export type PrintDemandsGetEligibleResponses = {
+  /**
+   * OK
+   */
+  200: Array<string>;
+};
+
+export type PrintDemandsGetEligibleResponse =
+  PrintDemandsGetEligibleResponses[keyof PrintDemandsGetEligibleResponses];
+
+export type PrintDemandsGetDefaultsData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+    catalogItemId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/demands/{warehouseId}/defaults/{catalogItemId}";
+};
+
+export type PrintDemandsGetDefaultsErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintDemandsGetDefaultsError =
+  PrintDemandsGetDefaultsErrors[keyof PrintDemandsGetDefaultsErrors];
+
+export type PrintDemandsGetDefaultsResponses = {
+  /**
+   * OK
+   */
+  200: PrintDemandDefaults;
+};
+
+export type PrintDemandsGetDefaultsResponse =
+  PrintDemandsGetDefaultsResponses[keyof PrintDemandsGetDefaultsResponses];
+
+export type PrintDemandsCreateData = {
+  body: CreatePrintDemandRequest;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/demands/{warehouseId}";
+};
+
+export type PrintDemandsCreateErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintDemandsCreateError = PrintDemandsCreateErrors[keyof PrintDemandsCreateErrors];
+
+export type PrintDemandsCreateResponses = {
+  /**
+   * Created
+   */
+  201: PrintDemandDto;
+};
+
+export type PrintDemandsCreateResponse =
+  PrintDemandsCreateResponses[keyof PrintDemandsCreateResponses];
+
+export type PrintDemandsUpdateData = {
+  body: SavePrintDemandRequest;
+  path: {
+    warehouseId: string;
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/demands/{warehouseId}/{id}";
+};
+
+export type PrintDemandsUpdateErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintDemandsUpdateError = PrintDemandsUpdateErrors[keyof PrintDemandsUpdateErrors];
+
+export type PrintDemandsUpdateResponses = {
+  /**
+   * OK
+   */
+  200: PrintDemandDto;
+};
+
+export type PrintDemandsUpdateResponse =
+  PrintDemandsUpdateResponses[keyof PrintDemandsUpdateResponses];
+
+export type PrintDemandsCloseData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/demands/{warehouseId}/{id}/close";
+};
+
+export type PrintDemandsCloseErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintDemandsCloseError = PrintDemandsCloseErrors[keyof PrintDemandsCloseErrors];
+
+export type PrintDemandsCloseResponses = {
+  /**
+   * OK
+   */
+  200: PrintDemandDto;
+};
+
+export type PrintDemandsCloseResponse =
+  PrintDemandsCloseResponses[keyof PrintDemandsCloseResponses];
+
+export type PrintDemandsAcceptData = {
+  body: AcceptPrintDemandPlanRequest;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/demands/{warehouseId}/plan/accept";
+};
+
+export type PrintDemandsAcceptErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintDemandsAcceptError = PrintDemandsAcceptErrors[keyof PrintDemandsAcceptErrors];
+
+export type PrintDemandsAcceptResponses = {
+  /**
+   * OK
+   */
+  200: PrintDemandPlanAcceptance;
+};
+
+export type PrintDemandsAcceptResponse =
+  PrintDemandsAcceptResponses[keyof PrintDemandsAcceptResponses];
+
+export type PrintersGetAllData = {
+  body?: never;
+  path?: never;
+  query?: {
+    warehouseId?: string;
+    isActive?: boolean;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/printers";
+};
+
+export type PrintersGetAllErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintersGetAllError = PrintersGetAllErrors[keyof PrintersGetAllErrors];
+
+export type PrintersGetAllResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedOfPrinterDto;
+};
+
+export type PrintersGetAllResponse = PrintersGetAllResponses[keyof PrintersGetAllResponses];
+
+export type PrintersCreateData = {
+  body: SavePrinterRequest;
+  path?: never;
+  query?: {
+    reuseByName?: boolean;
+  };
+  url: "/api/print-planning/printers";
+};
+
+export type PrintersCreateErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintersCreateError = PrintersCreateErrors[keyof PrintersCreateErrors];
+
+export type PrintersCreateResponses = {
+  /**
+   * OK
+   */
+  200: PrinterDto;
+  /**
+   * Created
+   */
+  201: PrinterDto;
+};
+
+export type PrintersCreateResponse = PrintersCreateResponses[keyof PrintersCreateResponses];
+
+export type PrintersGetWarehousesData = {
+  body?: never;
+  path?: never;
+  query?: {
+    forEdit?: boolean;
+  };
+  url: "/api/print-planning/printers/warehouses";
+};
+
+export type PrintersGetWarehousesErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintersGetWarehousesError =
+  PrintersGetWarehousesErrors[keyof PrintersGetWarehousesErrors];
+
+export type PrintersGetWarehousesResponses = {
+  /**
+   * OK
+   */
+  200: Array<PrintWarehouseOption>;
+};
+
+export type PrintersGetWarehousesResponse =
+  PrintersGetWarehousesResponses[keyof PrintersGetWarehousesResponses];
+
+export type PrintersDeleteData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/printers/{id}";
+};
+
+export type PrintersDeleteErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintersDeleteError = PrintersDeleteErrors[keyof PrintersDeleteErrors];
+
+export type PrintersDeleteResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type PrintersDeleteResponse = PrintersDeleteResponses[keyof PrintersDeleteResponses];
+
+export type PrintersGetByIdData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/printers/{id}";
+};
+
+export type PrintersGetByIdErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintersGetByIdError = PrintersGetByIdErrors[keyof PrintersGetByIdErrors];
+
+export type PrintersGetByIdResponses = {
+  /**
+   * OK
+   */
+  200: PrinterDto;
+};
+
+export type PrintersGetByIdResponse = PrintersGetByIdResponses[keyof PrintersGetByIdResponses];
+
+export type PrintersUpdateData = {
+  body: SavePrinterRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/printers/{id}";
+};
+
+export type PrintersUpdateErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintersUpdateError = PrintersUpdateErrors[keyof PrintersUpdateErrors];
+
+export type PrintersUpdateResponses = {
+  /**
+   * OK
+   */
+  200: PrinterDto;
+};
+
+export type PrintersUpdateResponse = PrintersUpdateResponses[keyof PrintersUpdateResponses];
+
+export type PrintOutputGetPartsData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+  };
+  query?: {
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/output/{warehouseId}/parts";
+};
+
+export type PrintOutputGetPartsErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintOutputGetPartsError = PrintOutputGetPartsErrors[keyof PrintOutputGetPartsErrors];
+
+export type PrintOutputGetPartsResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedOfPrintPartBalanceDto;
+};
+
+export type PrintOutputGetPartsResponse =
+  PrintOutputGetPartsResponses[keyof PrintOutputGetPartsResponses];
+
+export type PrintOutputSetPartData = {
+  body: SetPrintPartStockRequest;
+  path: {
+    warehouseId: string;
+    partId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/output/{warehouseId}/parts/{partId}";
+};
+
+export type PrintOutputSetPartErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintOutputSetPartError = PrintOutputSetPartErrors[keyof PrintOutputSetPartErrors];
+
+export type PrintOutputSetPartResponses = {
+  /**
+   * OK
+   */
+  200: PrintPartStockDto;
+};
+
+export type PrintOutputSetPartResponse =
+  PrintOutputSetPartResponses[keyof PrintOutputSetPartResponses];
+
+export type PrintOutputGetAssemblyOptionsData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+  };
+  query?: {
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/output/{warehouseId}/assembly-options";
+};
+
+export type PrintOutputGetAssemblyOptionsErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintOutputGetAssemblyOptionsError =
+  PrintOutputGetAssemblyOptionsErrors[keyof PrintOutputGetAssemblyOptionsErrors];
+
+export type PrintOutputGetAssemblyOptionsResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedOfPrintAssemblyOptionDto;
+};
+
+export type PrintOutputGetAssemblyOptionsResponse =
+  PrintOutputGetAssemblyOptionsResponses[keyof PrintOutputGetAssemblyOptionsResponses];
+
+export type PrintOutputAssembleData = {
+  body: ConfirmPrintAssemblyRequest;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/output/{warehouseId}/assemble";
+};
+
+export type PrintOutputAssembleErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintOutputAssembleError = PrintOutputAssembleErrors[keyof PrintOutputAssembleErrors];
+
+export type PrintOutputAssembleResponses = {
+  /**
+   * OK
+   */
+  200: PrintAssemblyReleaseDto;
+};
+
+export type PrintOutputAssembleResponse =
+  PrintOutputAssembleResponses[keyof PrintOutputAssembleResponses];
+
+export type PrintOutputGetReleasesData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+  };
+  query?: {
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/output/{warehouseId}/releases";
+};
+
+export type PrintOutputGetReleasesErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintOutputGetReleasesError =
+  PrintOutputGetReleasesErrors[keyof PrintOutputGetReleasesErrors];
+
+export type PrintOutputGetReleasesResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedOfPrintAssemblyReleaseDto;
+};
+
+export type PrintOutputGetReleasesResponse =
+  PrintOutputGetReleasesResponses[keyof PrintOutputGetReleasesResponses];
+
+export type PrintOutputGetReceiptOptionsData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+  };
+  query?: {
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/output/{warehouseId}/receipt-options";
+};
+
+export type PrintOutputGetReceiptOptionsErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintOutputGetReceiptOptionsError =
+  PrintOutputGetReceiptOptionsErrors[keyof PrintOutputGetReceiptOptionsErrors];
+
+export type PrintOutputGetReceiptOptionsResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedOfPrintReceiptOptionDto;
+};
+
+export type PrintOutputGetReceiptOptionsResponse =
+  PrintOutputGetReceiptOptionsResponses[keyof PrintOutputGetReceiptOptionsResponses];
+
+export type PrintOutputTransferData = {
+  body: TransferPrintReleaseRequest;
+  path: {
+    warehouseId: string;
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/output/{warehouseId}/releases/{id}/transfer";
+};
+
+export type PrintOutputTransferErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintOutputTransferError = PrintOutputTransferErrors[keyof PrintOutputTransferErrors];
+
+export type PrintOutputTransferResponses = {
+  /**
+   * OK
+   */
+  200: PrintAssemblyReleaseDto;
+};
+
+export type PrintOutputTransferResponse =
+  PrintOutputTransferResponses[keyof PrintOutputTransferResponses];
+
+export type PrintPartsGetAllData = {
+  body?: never;
+  path?: never;
+  query?: {
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/parts";
+};
+
+export type PrintPartsGetAllErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintPartsGetAllError = PrintPartsGetAllErrors[keyof PrintPartsGetAllErrors];
+
+export type PrintPartsGetAllResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedOfPrintPartDto;
+};
+
+export type PrintPartsGetAllResponse = PrintPartsGetAllResponses[keyof PrintPartsGetAllResponses];
+
+export type PrintPartsCreateData = {
+  body: SavePrintPartRequest;
+  path?: never;
+  query?: never;
+  url: "/api/print-planning/parts";
+};
+
+export type PrintPartsCreateErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintPartsCreateError = PrintPartsCreateErrors[keyof PrintPartsCreateErrors];
+
+export type PrintPartsCreateResponses = {
+  /**
+   * OK
+   */
+  200: PrintPartDto;
+};
+
+export type PrintPartsCreateResponse = PrintPartsCreateResponses[keyof PrintPartsCreateResponses];
+
+export type PrintPartsDeleteData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/parts/{id}";
+};
+
+export type PrintPartsDeleteErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintPartsDeleteError = PrintPartsDeleteErrors[keyof PrintPartsDeleteErrors];
+
+export type PrintPartsDeleteResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type PrintPartsDeleteResponse = PrintPartsDeleteResponses[keyof PrintPartsDeleteResponses];
+
+export type PrintPartsUpdateData = {
+  body: SavePrintPartRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/parts/{id}";
+};
+
+export type PrintPartsUpdateErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintPartsUpdateError = PrintPartsUpdateErrors[keyof PrintPartsUpdateErrors];
+
+export type PrintPartsUpdateResponses = {
+  /**
+   * OK
+   */
+  200: PrintPartDto;
+};
+
+export type PrintPartsUpdateResponse = PrintPartsUpdateResponses[keyof PrintPartsUpdateResponses];
+
+export type PrintPlatesGetAllData = {
+  body?: never;
+  path?: never;
+  query?: {
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/plates";
+};
+
+export type PrintPlatesGetAllErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintPlatesGetAllError = PrintPlatesGetAllErrors[keyof PrintPlatesGetAllErrors];
+
+export type PrintPlatesGetAllResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedOfPrintPlateDto;
+};
+
+export type PrintPlatesGetAllResponse =
+  PrintPlatesGetAllResponses[keyof PrintPlatesGetAllResponses];
+
+export type PrintPlatesCreateData = {
+  body: CreatePrintPlateRequest;
+  path?: never;
+  query?: never;
+  url: "/api/print-planning/plates";
+};
+
+export type PrintPlatesCreateErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintPlatesCreateError = PrintPlatesCreateErrors[keyof PrintPlatesCreateErrors];
+
+export type PrintPlatesCreateResponses = {
+  /**
+   * OK
+   */
+  200: PrintPlateDto;
+};
+
+export type PrintPlatesCreateResponse =
+  PrintPlatesCreateResponses[keyof PrintPlatesCreateResponses];
+
+export type PrintPlatesDeleteData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/{id}";
+};
+
+export type PrintPlatesDeleteErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintPlatesDeleteError = PrintPlatesDeleteErrors[keyof PrintPlatesDeleteErrors];
+
+export type PrintPlatesDeleteResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type PrintPlatesDeleteResponse =
+  PrintPlatesDeleteResponses[keyof PrintPlatesDeleteResponses];
+
+export type PrintPlatesGetByIdData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/{id}";
+};
+
+export type PrintPlatesGetByIdErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintPlatesGetByIdError = PrintPlatesGetByIdErrors[keyof PrintPlatesGetByIdErrors];
+
+export type PrintPlatesGetByIdResponses = {
+  /**
+   * OK
+   */
+  200: PrintPlateDto;
+};
+
+export type PrintPlatesGetByIdResponse =
+  PrintPlatesGetByIdResponses[keyof PrintPlatesGetByIdResponses];
+
+export type PrintPlatesGetVersionsData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: {
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/plates/{id}/versions";
+};
+
+export type PrintPlatesGetVersionsErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintPlatesGetVersionsError =
+  PrintPlatesGetVersionsErrors[keyof PrintPlatesGetVersionsErrors];
+
+export type PrintPlatesGetVersionsResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedOfPrintPlateVersionDto;
+};
+
+export type PrintPlatesGetVersionsResponse =
+  PrintPlatesGetVersionsResponses[keyof PrintPlatesGetVersionsResponses];
+
+export type PrintPlatesUploadVersionData = {
+  body: {
+    file?: IFormFile;
+  };
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/{id}/versions";
+};
+
+export type PrintPlatesUploadVersionErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintPlatesUploadVersionError =
+  PrintPlatesUploadVersionErrors[keyof PrintPlatesUploadVersionErrors];
+
+export type PrintPlatesUploadVersionResponses = {
+  /**
+   * OK
+   */
+  200: PrintPlateVersionDto;
+};
+
+export type PrintPlatesUploadVersionResponse =
+  PrintPlatesUploadVersionResponses[keyof PrintPlatesUploadVersionResponses];
+
+export type PrintPlatesDeleteVersionData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/versions/{id}";
+};
+
+export type PrintPlatesDeleteVersionErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintPlatesDeleteVersionError =
+  PrintPlatesDeleteVersionErrors[keyof PrintPlatesDeleteVersionErrors];
+
+export type PrintPlatesDeleteVersionResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type PrintPlatesDeleteVersionResponse =
+  PrintPlatesDeleteVersionResponses[keyof PrintPlatesDeleteVersionResponses];
+
+export type PrintPlatesUpdateVersionData = {
+  body: SavePrintPlateVersionRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/versions/{id}";
+};
+
+export type PrintPlatesUpdateVersionErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintPlatesUpdateVersionError =
+  PrintPlatesUpdateVersionErrors[keyof PrintPlatesUpdateVersionErrors];
+
+export type PrintPlatesUpdateVersionResponses = {
+  /**
+   * OK
+   */
+  200: PrintPlateVersionDto;
+};
+
+export type PrintPlatesUpdateVersionResponse =
+  PrintPlatesUpdateVersionResponses[keyof PrintPlatesUpdateVersionResponses];
+
+export type PrintPlatesPublishVersionData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/versions/{id}/publish";
+};
+
+export type PrintPlatesPublishVersionErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintPlatesPublishVersionError =
+  PrintPlatesPublishVersionErrors[keyof PrintPlatesPublishVersionErrors];
+
+export type PrintPlatesPublishVersionResponses = {
+  /**
+   * OK
+   */
+  200: PrintPlateVersionDto;
+};
+
+export type PrintPlatesPublishVersionResponse =
+  PrintPlatesPublishVersionResponses[keyof PrintPlatesPublishVersionResponses];
+
+export type PrintPlatesDownloadGCodeData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/versions/{id}/g-code";
+};
+
+export type PrintPlatesDownloadGCodeErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintPlatesDownloadGCodeError =
+  PrintPlatesDownloadGCodeErrors[keyof PrintPlatesDownloadGCodeErrors];
+
+export type PrintPlatesDownloadGCodeResponses = {
+  /**
+   * OK
+   */
+  200: unknown;
+};
+
+export type PrintProductRecipesGetAllData = {
+  body?: never;
+  path?: never;
+  query?: {
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/recipes";
+};
+
+export type PrintProductRecipesGetAllErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintProductRecipesGetAllError =
+  PrintProductRecipesGetAllErrors[keyof PrintProductRecipesGetAllErrors];
+
+export type PrintProductRecipesGetAllResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedOfPrintProductRecipeDto;
+};
+
+export type PrintProductRecipesGetAllResponse =
+  PrintProductRecipesGetAllResponses[keyof PrintProductRecipesGetAllResponses];
+
+export type PrintProductRecipesDeleteData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/recipes/{id}";
+};
+
+export type PrintProductRecipesDeleteErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintProductRecipesDeleteError =
+  PrintProductRecipesDeleteErrors[keyof PrintProductRecipesDeleteErrors];
+
+export type PrintProductRecipesDeleteResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type PrintProductRecipesDeleteResponse =
+  PrintProductRecipesDeleteResponses[keyof PrintProductRecipesDeleteResponses];
+
+export type PrintProductRecipesGetByIdData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/recipes/{id}";
+};
+
+export type PrintProductRecipesGetByIdErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintProductRecipesGetByIdError =
+  PrintProductRecipesGetByIdErrors[keyof PrintProductRecipesGetByIdErrors];
+
+export type PrintProductRecipesGetByIdResponses = {
+  /**
+   * OK
+   */
+  200: PrintProductRecipeDto;
+};
+
+export type PrintProductRecipesGetByIdResponse =
+  PrintProductRecipesGetByIdResponses[keyof PrintProductRecipesGetByIdResponses];
+
+export type PrintProductRecipesSaveData = {
+  body: SavePrintProductRecipeRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/recipes/{id}";
+};
+
+export type PrintProductRecipesSaveErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintProductRecipesSaveError =
+  PrintProductRecipesSaveErrors[keyof PrintProductRecipesSaveErrors];
+
+export type PrintProductRecipesSaveResponses = {
+  /**
+   * OK
+   */
+  200: PrintProductRecipeDto;
+};
+
+export type PrintProductRecipesSaveResponse =
+  PrintProductRecipesSaveResponses[keyof PrintProductRecipesSaveResponses];
+
+export type PrintRunsGetAllData = {
+  body?: never;
+  path?: never;
+  query?: {
+    warehouseId?: string;
+    printerId?: string;
+    status?: PrintRunStatus;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/runs";
+};
+
+export type PrintRunsGetAllErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintRunsGetAllError = PrintRunsGetAllErrors[keyof PrintRunsGetAllErrors];
+
+export type PrintRunsGetAllResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedWithMetaOfPrintRunDtoAndPrintRunListMeta;
+};
+
+export type PrintRunsGetAllResponse = PrintRunsGetAllResponses[keyof PrintRunsGetAllResponses];
+
+export type PrintRunsCreateData = {
+  body: CreatePrintRunRequest;
+  path?: never;
+  query?: never;
+  url: "/api/print-planning/runs";
+};
+
+export type PrintRunsCreateErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintRunsCreateError = PrintRunsCreateErrors[keyof PrintRunsCreateErrors];
+
+export type PrintRunsCreateResponses = {
+  /**
+   * Created
+   */
+  201: PrintRunDto;
+};
+
+export type PrintRunsCreateResponse = PrintRunsCreateResponses[keyof PrintRunsCreateResponses];
+
+export type PrintRunsGetByIdData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/runs/{id}";
+};
+
+export type PrintRunsGetByIdErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintRunsGetByIdError = PrintRunsGetByIdErrors[keyof PrintRunsGetByIdErrors];
+
+export type PrintRunsGetByIdResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunDto;
+};
+
+export type PrintRunsGetByIdResponse = PrintRunsGetByIdResponses[keyof PrintRunsGetByIdResponses];
+
+export type PrintRunsGetVersionOptionsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    warehouseId?: string;
+    printerId?: string;
+    plateId?: string;
+    runId?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  };
+  url: "/api/print-planning/runs/version-options";
+};
+
+export type PrintRunsGetVersionOptionsErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintRunsGetVersionOptionsError =
+  PrintRunsGetVersionOptionsErrors[keyof PrintRunsGetVersionOptionsErrors];
+
+export type PrintRunsGetVersionOptionsResponses = {
+  /**
+   * OK
+   */
+  200: PaginatedOfPrintVersionOption;
+};
+
+export type PrintRunsGetVersionOptionsResponse =
+  PrintRunsGetVersionOptionsResponses[keyof PrintRunsGetVersionOptionsResponses];
+
+export type PrintRunsUpdateAssignmentData = {
+  body: UpdatePrintRunAssignmentRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/runs/{id}/assignment";
+};
+
+export type PrintRunsUpdateAssignmentErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintRunsUpdateAssignmentError =
+  PrintRunsUpdateAssignmentErrors[keyof PrintRunsUpdateAssignmentErrors];
+
+export type PrintRunsUpdateAssignmentResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunDto;
+};
+
+export type PrintRunsUpdateAssignmentResponse =
+  PrintRunsUpdateAssignmentResponses[keyof PrintRunsUpdateAssignmentResponses];
+
+export type PrintRunsStartData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/runs/{id}/start";
+};
+
+export type PrintRunsStartErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintRunsStartError = PrintRunsStartErrors[keyof PrintRunsStartErrors];
+
+export type PrintRunsStartResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunDto;
+};
+
+export type PrintRunsStartResponse = PrintRunsStartResponses[keyof PrintRunsStartResponses];
+
+export type PrintRunsSetOutcomeData = {
+  body: SetPrintRunOutcomeRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/runs/{id}/outcome";
+};
+
+export type PrintRunsSetOutcomeErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintRunsSetOutcomeError = PrintRunsSetOutcomeErrors[keyof PrintRunsSetOutcomeErrors];
+
+export type PrintRunsSetOutcomeResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunDto;
+};
+
+export type PrintRunsSetOutcomeResponse =
+  PrintRunsSetOutcomeResponses[keyof PrintRunsSetOutcomeResponses];
+
+export type PrintRunsBatchCancelData = {
+  body: CancelPrintRunsRequest;
+  path?: never;
+  query?: never;
+  url: "/api/print-planning/runs/batch-cancel";
+};
+
+export type PrintRunsBatchCancelErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintRunsBatchCancelError =
+  PrintRunsBatchCancelErrors[keyof PrintRunsBatchCancelErrors];
+
+export type PrintRunsBatchCancelResponses = {
+  /**
+   * OK
+   */
+  200: DocumentBatchTransitionResponse;
+};
+
+export type PrintRunsBatchCancelResponse =
+  PrintRunsBatchCancelResponses[keyof PrintRunsBatchCancelResponses];
+
+export type PrintRunsReleaseBedData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/runs/{id}/release-bed";
+};
+
+export type PrintRunsReleaseBedErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintRunsReleaseBedError = PrintRunsReleaseBedErrors[keyof PrintRunsReleaseBedErrors];
+
+export type PrintRunsReleaseBedResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunDto;
+};
+
+export type PrintRunsReleaseBedResponse =
+  PrintRunsReleaseBedResponses[keyof PrintRunsReleaseBedResponses];
+
+export type PrintRunsInspectData = {
+  body: InspectPrintRunRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/runs/{id}/inspection";
+};
+
+export type PrintRunsInspectErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintRunsInspectError = PrintRunsInspectErrors[keyof PrintRunsInspectErrors];
+
+export type PrintRunsInspectResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunDto;
+};
+
+export type PrintRunsInspectResponse = PrintRunsInspectResponses[keyof PrintRunsInspectResponses];
+
+export type PrintSchedulesGetData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/schedule/{warehouseId}";
+};
+
+export type PrintSchedulesGetErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintSchedulesGetError = PrintSchedulesGetErrors[keyof PrintSchedulesGetErrors];
+
+export type PrintSchedulesGetResponses = {
+  /**
+   * OK
+   */
+  200: PrintScheduleBoard;
+};
+
+export type PrintSchedulesGetResponse =
+  PrintSchedulesGetResponses[keyof PrintSchedulesGetResponses];
+
+export type PrintSchedulesPreviewData = {
+  body: PreviewPrintScheduleRequest;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/schedule/{warehouseId}/preview";
+};
+
+export type PrintSchedulesPreviewErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintSchedulesPreviewError =
+  PrintSchedulesPreviewErrors[keyof PrintSchedulesPreviewErrors];
+
+export type PrintSchedulesPreviewResponses = {
+  /**
+   * OK
+   */
+  200: PrintSchedulePreview;
+};
+
+export type PrintSchedulesPreviewResponse =
+  PrintSchedulesPreviewResponses[keyof PrintSchedulesPreviewResponses];
+
+export type PrintSchedulesAcceptData = {
+  body: AcceptPrintScheduleRequest;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/schedule/{warehouseId}/accept";
+};
+
+export type PrintSchedulesAcceptErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintSchedulesAcceptError =
+  PrintSchedulesAcceptErrors[keyof PrintSchedulesAcceptErrors];
+
+export type PrintSchedulesAcceptResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type PrintSchedulesAcceptResponse =
+  PrintSchedulesAcceptResponses[keyof PrintSchedulesAcceptResponses];
 
 export type AnalyticsGetChannelsSummaryData = {
   body?: never;
@@ -6281,6 +8871,10 @@ export type CatalogUpdateErrors = {
    * Not Found
    */
   404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
   /**
    * Unprocessable Entity
    */

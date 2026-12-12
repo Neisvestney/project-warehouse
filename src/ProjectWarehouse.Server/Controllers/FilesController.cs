@@ -106,7 +106,7 @@ public class FilesController(
         DataFile dataFile;
         try
         {
-            dataFile = await dataFiles.CreateAsync(content, declaredType, SanitizeFileName(file.FileName),
+            dataFile = await dataFiles.CreateAsync(content, declaredType, DataFileNames.Sanitize(file.FileName),
                 file.Length, GetCurrentUserId(), imageWidth, imageHeight, ct);
         }
         catch (DataFileStorageException)
@@ -130,7 +130,7 @@ public class FilesController(
     public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
     {
         var dto = await db.DataFiles
-            .Where(f => f.Id == id)
+            .Where(f => f.Id == id && f.ContentType != DataFile.PrintGCodeContentType)
             .ProjectTo<DataFileDto>(mapper.ConfigurationProvider)
             .FirstOrDefaultAsync(ct);
 
@@ -154,7 +154,8 @@ public class FilesController(
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetContent(Guid id, CancellationToken ct)
     {
-        var file = await db.DataFiles.FirstOrDefaultAsync(f => f.Id == id, ct);
+        var file = await db.DataFiles.FirstOrDefaultAsync(
+            f => f.Id == id && f.ContentType != DataFile.PrintGCodeContentType, ct);
         if (file is null) return NotFound(ErrorCode.DataFileNotFound, "File not found.");
 
         var content = await fileContent.OpenOriginalAsync(file, ct);
@@ -189,7 +190,8 @@ public class FilesController(
                 "Requested preview width is not allowed.",
                 new Dictionary<string, object> { ["allowed"] = string.Join(", ", Options.ThumbnailWidths) });
 
-        var file = await db.DataFiles.FirstOrDefaultAsync(f => f.Id == id, ct);
+        var file = await db.DataFiles.FirstOrDefaultAsync(
+            f => f.Id == id && f.ContentType != DataFile.PrintGCodeContentType, ct);
         if (file is null) return NotFound(ErrorCode.DataFileNotFound, "File not found.");
 
         DataFileContent? content;
@@ -212,17 +214,4 @@ public class FilesController(
             "File type is not allowed.",
             new Dictionary<string, object> { ["allowed"] = string.Join(", ", Options.AllowedContentTypes) });
 
-    private static string SanitizeFileName(string? raw)
-    {
-        var name = Path.GetFileName(raw ?? "").Trim();
-        name = new string(name.Where(c => !char.IsControl(c)).ToArray());
-
-        if (name.Length == 0) return "file";
-        if (name.Length <= 256) return name;
-
-        // keep the extension readable when truncating an absurdly long name
-        var ext = Path.GetExtension(name);
-        if (ext.Length > 16) ext = "";
-        return name[..(256 - ext.Length)] + ext;
-    }
 }

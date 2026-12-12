@@ -1,0 +1,19 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+
+namespace ProjectWarehouse.Server.Features.PrintPlanning.Data;
+
+public sealed class PrintRunConfiguration : IEntityTypeConfiguration<PrintRun>
+{
+    public void Configure(EntityTypeBuilder<PrintRun> builder)
+    {
+        builder.HasOne(run => run.Warehouse).WithMany().OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(run => run.Printer).WithMany().OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(run => run.PlateVersion).WithMany().OnDelete(DeleteBehavior.Restrict);
+        builder.HasMany(run => run.ActualOutputs).WithOne().HasForeignKey(output => output.RunId);
+        builder.HasIndex(run => run.PrinterId, "IX_PrintRuns_OccupiedPrinter").IsUnique()
+            .HasFilter("\"StartedAt\" IS NOT NULL AND \"BedReleasedAt\" IS NULL");
+        builder.HasIndex(run => new { run.WarehouseId, run.CreatedAt });
+    }
+}

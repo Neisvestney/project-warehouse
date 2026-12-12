@@ -1,0 +1,126 @@
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Models;
+using ProjectWarehouse.Server.Features.PrintPlanning.Services;
+
+namespace ProjectWarehouse.Server.Tests.Features.PrintPlanning;
+
+public class PrintScheduleTests
+{
+    private static readonly Guid Printer = Guid.NewGuid();
+    private static readonly Guid Alternative = Guid.NewGuid();
+    private static readonly Guid Warehouse = Guid.NewGuid();
+
+    [Fact]
+    public void OvernightPrintOccupiesBedUntilOperatorReturns()
+    {
+        var first = Input(Printer, duration: 180, priority: PrintDemandPriority.Urgent);
+        var second = Input(Printer, duration: 30);
+        var planner = Planner(At(1, 16), true,
+            new(At(1, 9), At(1, 17)), new(At(2, 9), At(2, 17)));
+
+        var plan = planner.Build([second, first], [], true);
+
+        Assert.Equal(At(1, 19), plan[0].Slot!.PrintEndAt);
+        Assert.Equal(At(2, 9, 5), plan[0].Slot!.ReleaseAt);
+        Assert.Equal(At(2, 9, 20), plan[0].Slot!.AvailableAt);
+        Assert.Equal(At(2, 9, 5), plan[1].Slot!.StartAt);
+        Assert.Equal(PrintSlotReason.NextShiftRemoval, plan[0].Slot!.Reason);
+    }
+
+    [Fact]
+    public void UnattendedDisabledWaitsForShiftThatCanFitEntireRun()
+    {
+        var planner = Planner(At(1, 16), false,
+            new(At(1, 9), At(1, 17)), new(At(2, 9), At(2, 17)));
+
+        var row = Assert.Single(planner.Build([Input(Printer, duration: 180)], [], true));
+
+        Assert.Equal(At(2, 9), row.Slot!.StartAt);
+        Assert.Equal(At(2, 12, 5), row.Slot.ReleaseAt);
+    }
+
+    [Fact]
+    public void RecalculationRetainsStartedAndPinnedRuns()
+    {
+        var active = Input(Printer, duration: 80, startedAt: At(1, 9));
+        var pinned = Input(Printer, duration: 20, plannedAt: At(1, 11), pinned: true);
+        var loose = Input(Printer, duration: 120, priority: PrintDemandPriority.Urgent,
+            compatible: [Printer, Alternative]);
+        var planner = Planner(At(1, 9, 15), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+
+        var plan = planner.Build([pinned, loose, active], [], true).ToDictionary(row => row.Input.Run.Id);
+
+        Assert.Equal(At(1, 9), plan[active.Run.Id].Slot!.StartAt);
+        Assert.Equal(At(1, 11), plan[pinned.Run.Id].Slot!.StartAt);
+        Assert.True(plan[pinned.Run.Id].IsPinned);
+        Assert.Equal(Alternative, plan[loose.Run.Id].Slot!.PrinterId);
+    }
+
+    [Fact]
+    public void NearRemovalsCanShareAnOperatorVisitAcrossPrinters()
+    {
+        var early = Input(Printer, duration: 30, priority: PrintDemandPriority.Urgent);
+        var late = Input(Alternative, duration: 37);
+        var planner = Planner(At(1, 9), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+
+        var plan = planner.Build([early, late], [], true).ToDictionary(row => row.Input.Run.Id);
+
+        Assert.Equal(At(1, 9, 42), plan[early.Run.Id].Slot!.ReleaseAt);
+        Assert.Equal(plan[late.Run.Id].Slot!.ReleaseAt, plan[early.Run.Id].Slot!.ReleaseAt);
+        Assert.Equal(PrintSlotReason.CombinedRemoval, plan[early.Run.Id].Slot!.Reason);
+    }
+
+    [Fact]
+    public void ConfirmedRunWithoutSlotCannotCoverSchedule()
+    {
+        var planner = Planner(At(1, 9), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+        var row = Assert.Single(planner.Build([Input(Printer, duration: 60)], [], false));
+
+        Assert.Null(row.Slot);
+        Assert.Contains(PrintScheduleIssue.NoSlot, row.Issues);
+    }
+
+    [Fact]
+    public void ForwardClockShiftClipsMissingTimeAndFallBackUsesBothOccurrences()
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
+        var spring = PrintSchedulePlanner.ToUtc(new DateOnly(2026, 3, 29), TimeSpan.FromMinutes(150), zone);
+        var fallStart = PrintSchedulePlanner.ToUtc(new DateOnly(2026, 10, 25), TimeSpan.FromHours(2), zone);
+        var fallEnd = PrintSchedulePlanner.ToUtc(new DateOnly(2026, 10, 25), TimeSpan.FromHours(2.5), zone, true);
+
+        Assert.Equal(new DateTime(2026, 3, 29, 1, 0, 0, DateTimeKind.Utc), spring);
+        Assert.Equal(TimeSpan.FromMinutes(90), fallEnd - fallStart);
+    }
+
+    [Fact]
+    public void PreviewWarnsWhenUncoveredDemandIsAssignedAfterItsDeadline()
+    {
+        var demand = new PrintDemandDto(Guid.NewGuid(), Warehouse, Guid.NewGuid(), "Product", 2,
+            new(2026, 12, 1), PrintDemandPriority.Urgent, At(1, 9), null);
+        var before = new PrintScheduleDemand(demand, 2, 0, null);
+        var after = new PrintScheduleDemand(demand, 0, 2, At(2, 11));
+
+        var impact = Assert.Single(PrintScheduleService.BuildImpacts([before], [after]));
+
+        Assert.True(impact.IsNewOrIncreasedDelay);
+        Assert.Equal(0, impact.BeforeLateQuantity);
+        Assert.Equal(2, impact.AfterLateQuantity);
+    }
+
+    private static PrintSchedulePlanner Planner(DateTime now, bool unattended, params PrintSchedulePeriod[] periods) =>
+        new(periods, TimeZoneInfo.Utc, now, At(10, 0), unattended);
+
+    private static PrintScheduleRunInput Input(Guid id, int duration, DateTime? startedAt = null,
+        DateTime? plannedAt = null, bool pinned = false, PrintDemandPriority priority = PrintDemandPriority.Normal,
+        IReadOnlyList<Guid>? compatible = null)
+    {
+        var run = new PrintRunDto(Guid.NewGuid(), Warehouse, "Warehouse", id, "Printer", PrinterType.Unmanaged,
+            Guid.NewGuid(), Guid.NewGuid(), "Plate", 1, duration, "test.gcode", [], At(1, 8), plannedAt, pinned,
+            startedAt, null, null, null, null,
+            startedAt == null ? PrintRunStatus.Assigned : PrintRunStatus.Printing, []);
+        return new(run, compatible ?? [id], priority, null, plannedAt);
+    }
+
+    private static DateTime At(int day, int hour, int minute = 0) =>
+        new(2026, 12, day, hour, minute, 0, DateTimeKind.Utc);
+}

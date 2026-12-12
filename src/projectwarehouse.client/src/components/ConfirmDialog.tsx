@@ -35,7 +35,7 @@ function ConfirmDialog({
   confirmDisabled = false,
   maxWidth = "xs",
 }: ConfirmDialogProps) {
-  useBackClosable(open && !isPending, onClose);
+  useBackClosable(open, onClose, {blockBack: isPending});
 
   return (
     <Dialog open={open} onClose={isPending ? undefined : onClose} maxWidth={maxWidth} fullWidth>

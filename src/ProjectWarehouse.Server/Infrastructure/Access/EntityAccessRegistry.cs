@@ -1,5 +1,7 @@
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Services;
 using ProjectWarehouse.Server.Infrastructure.Access.Rules;
 
 namespace ProjectWarehouse.Server.Infrastructure.Access;
@@ -36,6 +38,28 @@ public class EntityAccessRegistry
                 "You are not assigned to the warehouse of this storage place."),
 
             new ReceiptAccessRule(db, scope),
+            new PrinterAccessRule(db, scope),
+            new PrintRunAccessRule(db, scope),
+            new WarehouseScopedRule<PrintDemand>(db, scope, AppEntityType.PrintDemand,
+                PrintPlanningAccess.ViewAll, PrintPlanningAccess.ViewAssigned,
+                PrintPlanningAccess.EditAll, PrintPlanningAccess.EditAssigned,
+                demand => demand.WarehouseId, ErrorCode.PrintDemandNotAssignedToWarehouse,
+                "You are not assigned to the warehouse of this print demand."),
+            new WarehouseScopedRule<PrintPartStock>(db, scope, AppEntityType.PrintPartStock,
+                PrintPlanningAccess.ViewAll, PrintPlanningAccess.ViewAssigned,
+                PrintPlanningAccess.ConfirmAll, PrintPlanningAccess.ConfirmAssigned,
+                stock => stock.WarehouseId, ErrorCode.PrintOutputNotAssignedToWarehouse,
+                "You are not assigned to the warehouse of this print output."),
+            new WarehouseScopedRule<PrintAssemblyRelease>(db, scope, AppEntityType.PrintAssemblyRelease,
+                PrintPlanningAccess.ViewAll, PrintPlanningAccess.ViewAssigned,
+                PrintPlanningAccess.ConfirmAll, PrintPlanningAccess.ConfirmAssigned,
+                release => release.WarehouseId, ErrorCode.PrintOutputNotAssignedToWarehouse,
+                "You are not assigned to the warehouse of this print output."),
+            new PrintLibraryAccessRule<PrintPart>(db, scope, AppEntityType.PrintPart),
+            new PrintLibraryAccessRule<PrintProductRecipe>(db, scope, AppEntityType.PrintProductRecipe),
+            new PrintLibraryAccessRule<PrintPlate>(db, scope, AppEntityType.PrintPlate),
+            new SimpleAccessRule<PrintPlateVersion>(db, AppEntityType.PrintPlateVersion,
+                Permissions.PrintPlanning.Manage, Permissions.PrintPlanning.Manage),
 
             new WarehouseScopedRule<Writeoff>(db, scope, AppEntityType.Writeoff,
                 viewAll: [Permissions.Writeoffs.View],

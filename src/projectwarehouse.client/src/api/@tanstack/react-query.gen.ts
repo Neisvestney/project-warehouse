@@ -130,6 +130,57 @@ import {
   organizationsGetShort,
   organizationsUpdate,
   permissionsGetAll,
+  printDemandsAccept,
+  printDemandsClose,
+  printDemandsCreate,
+  printDemandsGetDefaults,
+  printDemandsGetEligible,
+  printDemandsGetPlan,
+  printDemandsUpdate,
+  printersCreate,
+  printersDelete,
+  printersGetAll,
+  printersGetById,
+  printersGetWarehouses,
+  printersUpdate,
+  printOutputAssemble,
+  printOutputGetAssemblyOptions,
+  printOutputGetParts,
+  printOutputGetReceiptOptions,
+  printOutputGetReleases,
+  printOutputSetPart,
+  printOutputTransfer,
+  printPartsCreate,
+  printPartsDelete,
+  printPartsGetAll,
+  printPartsUpdate,
+  printPlatesCreate,
+  printPlatesDelete,
+  printPlatesDeleteVersion,
+  printPlatesDownloadGCode,
+  printPlatesGetAll,
+  printPlatesGetById,
+  printPlatesGetVersions,
+  printPlatesPublishVersion,
+  printPlatesUpdateVersion,
+  printPlatesUploadVersion,
+  printProductRecipesDelete,
+  printProductRecipesGetAll,
+  printProductRecipesGetById,
+  printProductRecipesSave,
+  printRunsBatchCancel,
+  printRunsCreate,
+  printRunsGetAll,
+  printRunsGetById,
+  printRunsGetVersionOptions,
+  printRunsInspect,
+  printRunsReleaseBed,
+  printRunsSetOutcome,
+  printRunsStart,
+  printRunsUpdateAssignment,
+  printSchedulesAccept,
+  printSchedulesGet,
+  printSchedulesPreview,
   realtimeAcquireLock,
   realtimeHeartbeat,
   realtimeReleaseLock,
@@ -600,6 +651,158 @@ import type {
   PermissionsGetAllData,
   PermissionsGetAllError,
   PermissionsGetAllResponse,
+  PrintDemandsAcceptData,
+  PrintDemandsAcceptError,
+  PrintDemandsAcceptResponse,
+  PrintDemandsCloseData,
+  PrintDemandsCloseError,
+  PrintDemandsCloseResponse,
+  PrintDemandsCreateData,
+  PrintDemandsCreateError,
+  PrintDemandsCreateResponse,
+  PrintDemandsGetDefaultsData,
+  PrintDemandsGetDefaultsError,
+  PrintDemandsGetDefaultsResponse,
+  PrintDemandsGetEligibleData,
+  PrintDemandsGetEligibleError,
+  PrintDemandsGetEligibleResponse,
+  PrintDemandsGetPlanData,
+  PrintDemandsGetPlanError,
+  PrintDemandsGetPlanResponse,
+  PrintDemandsUpdateData,
+  PrintDemandsUpdateError,
+  PrintDemandsUpdateResponse,
+  PrintersCreateData,
+  PrintersCreateError,
+  PrintersCreateResponse,
+  PrintersDeleteData,
+  PrintersDeleteError,
+  PrintersDeleteResponse,
+  PrintersGetAllData,
+  PrintersGetAllError,
+  PrintersGetAllResponse,
+  PrintersGetByIdData,
+  PrintersGetByIdError,
+  PrintersGetByIdResponse,
+  PrintersGetWarehousesData,
+  PrintersGetWarehousesError,
+  PrintersGetWarehousesResponse,
+  PrintersUpdateData,
+  PrintersUpdateError,
+  PrintersUpdateResponse,
+  PrintOutputAssembleData,
+  PrintOutputAssembleError,
+  PrintOutputAssembleResponse,
+  PrintOutputGetAssemblyOptionsData,
+  PrintOutputGetAssemblyOptionsError,
+  PrintOutputGetAssemblyOptionsResponse,
+  PrintOutputGetPartsData,
+  PrintOutputGetPartsError,
+  PrintOutputGetPartsResponse,
+  PrintOutputGetReceiptOptionsData,
+  PrintOutputGetReceiptOptionsError,
+  PrintOutputGetReceiptOptionsResponse,
+  PrintOutputGetReleasesData,
+  PrintOutputGetReleasesError,
+  PrintOutputGetReleasesResponse,
+  PrintOutputSetPartData,
+  PrintOutputSetPartError,
+  PrintOutputSetPartResponse,
+  PrintOutputTransferData,
+  PrintOutputTransferError,
+  PrintOutputTransferResponse,
+  PrintPartsCreateData,
+  PrintPartsCreateError,
+  PrintPartsCreateResponse,
+  PrintPartsDeleteData,
+  PrintPartsDeleteError,
+  PrintPartsDeleteResponse,
+  PrintPartsGetAllData,
+  PrintPartsGetAllError,
+  PrintPartsGetAllResponse,
+  PrintPartsUpdateData,
+  PrintPartsUpdateError,
+  PrintPartsUpdateResponse,
+  PrintPlatesCreateData,
+  PrintPlatesCreateError,
+  PrintPlatesCreateResponse,
+  PrintPlatesDeleteData,
+  PrintPlatesDeleteError,
+  PrintPlatesDeleteResponse,
+  PrintPlatesDeleteVersionData,
+  PrintPlatesDeleteVersionError,
+  PrintPlatesDeleteVersionResponse,
+  PrintPlatesDownloadGCodeData,
+  PrintPlatesDownloadGCodeError,
+  PrintPlatesGetAllData,
+  PrintPlatesGetAllError,
+  PrintPlatesGetAllResponse,
+  PrintPlatesGetByIdData,
+  PrintPlatesGetByIdError,
+  PrintPlatesGetByIdResponse,
+  PrintPlatesGetVersionsData,
+  PrintPlatesGetVersionsError,
+  PrintPlatesGetVersionsResponse,
+  PrintPlatesPublishVersionData,
+  PrintPlatesPublishVersionError,
+  PrintPlatesPublishVersionResponse,
+  PrintPlatesUpdateVersionData,
+  PrintPlatesUpdateVersionError,
+  PrintPlatesUpdateVersionResponse,
+  PrintPlatesUploadVersionData,
+  PrintPlatesUploadVersionError,
+  PrintPlatesUploadVersionResponse,
+  PrintProductRecipesDeleteData,
+  PrintProductRecipesDeleteError,
+  PrintProductRecipesDeleteResponse,
+  PrintProductRecipesGetAllData,
+  PrintProductRecipesGetAllError,
+  PrintProductRecipesGetAllResponse,
+  PrintProductRecipesGetByIdData,
+  PrintProductRecipesGetByIdError,
+  PrintProductRecipesGetByIdResponse,
+  PrintProductRecipesSaveData,
+  PrintProductRecipesSaveError,
+  PrintProductRecipesSaveResponse,
+  PrintRunsBatchCancelData,
+  PrintRunsBatchCancelError,
+  PrintRunsBatchCancelResponse,
+  PrintRunsCreateData,
+  PrintRunsCreateError,
+  PrintRunsCreateResponse,
+  PrintRunsGetAllData,
+  PrintRunsGetAllError,
+  PrintRunsGetAllResponse,
+  PrintRunsGetByIdData,
+  PrintRunsGetByIdError,
+  PrintRunsGetByIdResponse,
+  PrintRunsGetVersionOptionsData,
+  PrintRunsGetVersionOptionsError,
+  PrintRunsGetVersionOptionsResponse,
+  PrintRunsInspectData,
+  PrintRunsInspectError,
+  PrintRunsInspectResponse,
+  PrintRunsReleaseBedData,
+  PrintRunsReleaseBedError,
+  PrintRunsReleaseBedResponse,
+  PrintRunsSetOutcomeData,
+  PrintRunsSetOutcomeError,
+  PrintRunsSetOutcomeResponse,
+  PrintRunsStartData,
+  PrintRunsStartError,
+  PrintRunsStartResponse,
+  PrintRunsUpdateAssignmentData,
+  PrintRunsUpdateAssignmentError,
+  PrintRunsUpdateAssignmentResponse,
+  PrintSchedulesAcceptData,
+  PrintSchedulesAcceptError,
+  PrintSchedulesAcceptResponse,
+  PrintSchedulesGetData,
+  PrintSchedulesGetError,
+  PrintSchedulesGetResponse,
+  PrintSchedulesPreviewData,
+  PrintSchedulesPreviewError,
+  PrintSchedulesPreviewResponse,
   RealtimeAcquireLockData,
   RealtimeAcquireLockError,
   RealtimeAcquireLockResponse,
@@ -1002,6 +1205,2032 @@ export const getHealthOptions = (options?: Options<GetHealthData>) =>
     },
     queryKey: getHealthQueryKey(options),
   });
+
+export const printDemandsGetPlanQueryKey = (options: Options<PrintDemandsGetPlanData>) =>
+  createQueryKey("printDemandsGetPlan", options);
+
+/**
+ * Show open warehouse demands, their coverage and the additional runs proposed.
+ */
+export const printDemandsGetPlanOptions = (options: Options<PrintDemandsGetPlanData>) =>
+  queryOptions<
+    PrintDemandsGetPlanResponse,
+    PrintDemandsGetPlanError,
+    PrintDemandsGetPlanResponse,
+    ReturnType<typeof printDemandsGetPlanQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printDemandsGetPlan({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printDemandsGetPlanQueryKey(options),
+  });
+
+export const printDemandsGetEligibleQueryKey = (options: Options<PrintDemandsGetEligibleData>) =>
+  createQueryKey("printDemandsGetEligible", options);
+
+/**
+ * Filter forecast rows to products with a recipe and compatible published plate coverage.
+ *
+ * Accepts up to 100 catalog item IDs. Requires print planning management rights in the warehouse.
+ */
+export const printDemandsGetEligibleOptions = (options: Options<PrintDemandsGetEligibleData>) =>
+  queryOptions<
+    PrintDemandsGetEligibleResponse,
+    PrintDemandsGetEligibleError,
+    PrintDemandsGetEligibleResponse,
+    ReturnType<typeof printDemandsGetEligibleQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printDemandsGetEligible({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printDemandsGetEligibleQueryKey(options),
+  });
+
+export const printDemandsGetDefaultsQueryKey = (options: Options<PrintDemandsGetDefaultsData>) =>
+  createQueryKey("printDemandsGetDefaults", options);
+
+/**
+ * Suggest the initial deadline and quantity from the warehouse stock forecast.
+ *
+ * Requires permission to manage print demands and view the stock forecast of the warehouse.
+ */
+export const printDemandsGetDefaultsOptions = (options: Options<PrintDemandsGetDefaultsData>) =>
+  queryOptions<
+    PrintDemandsGetDefaultsResponse,
+    PrintDemandsGetDefaultsError,
+    PrintDemandsGetDefaultsResponse,
+    ReturnType<typeof printDemandsGetDefaultsQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printDemandsGetDefaults({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printDemandsGetDefaultsQueryKey(options),
+  });
+
+/**
+ * Create a warehouse demand for an active product with compatible plate coverage.
+ */
+export const printDemandsCreateMutation = (
+  options?: Partial<Options<PrintDemandsCreateData>>,
+): UseMutationOptions<
+  PrintDemandsCreateResponse,
+  PrintDemandsCreateError,
+  Options<PrintDemandsCreateData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintDemandsCreateResponse,
+    PrintDemandsCreateError,
+    Options<PrintDemandsCreateData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printDemandsCreate({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Change an open demand's quantity, deadline or priority.
+ */
+export const printDemandsUpdateMutation = (
+  options?: Partial<Options<PrintDemandsUpdateData>>,
+): UseMutationOptions<
+  PrintDemandsUpdateResponse,
+  PrintDemandsUpdateError,
+  Options<PrintDemandsUpdateData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintDemandsUpdateResponse,
+    PrintDemandsUpdateError,
+    Options<PrintDemandsUpdateData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printDemandsUpdate({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Close a demand and release its projected supplies for the remaining open demands.
+ */
+export const printDemandsCloseMutation = (
+  options?: Partial<Options<PrintDemandsCloseData>>,
+): UseMutationOptions<
+  PrintDemandsCloseResponse,
+  PrintDemandsCloseError,
+  Options<PrintDemandsCloseData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintDemandsCloseResponse,
+    PrintDemandsCloseError,
+    Options<PrintDemandsCloseData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printDemandsClose({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Accept the current proposed additional runs into the manual print queue.
+ *
+ * A stale or already accepted proposal returns 409 `printDemandPlanChanged`.
+ */
+export const printDemandsAcceptMutation = (
+  options?: Partial<Options<PrintDemandsAcceptData>>,
+): UseMutationOptions<
+  PrintDemandsAcceptResponse,
+  PrintDemandsAcceptError,
+  Options<PrintDemandsAcceptData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintDemandsAcceptResponse,
+    PrintDemandsAcceptError,
+    Options<PrintDemandsAcceptData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printDemandsAccept({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printersGetAllQueryKey = (options?: Options<PrintersGetAllData>) =>
+  createQueryKey("printersGetAll", options);
+
+/**
+ * List printers in warehouses available to the caller.
+ *
+ * Requires `print_planning.view`, `print_planning.manage`, `print_planning.confirm_output`,
+ * or their warehouse-scoped variants. Returns 404 when print planning is disabled.
+ */
+export const printersGetAllOptions = (options?: Options<PrintersGetAllData>) =>
+  queryOptions<
+    PrintersGetAllResponse,
+    PrintersGetAllError,
+    PrintersGetAllResponse,
+    ReturnType<typeof printersGetAllQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printersGetAll({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printersGetAllQueryKey(options),
+  });
+
+const createInfiniteParams = <
+  K extends Pick<QueryKey<Options>[0], "body" | "headers" | "path" | "query">,
+>(
+  queryKey: QueryKey<Options>,
+  page: K,
+) => {
+  const params = {...queryKey[0]};
+  if (page.body) {
+    params.body = {
+      ...(queryKey[0].body as any),
+      ...(page.body as any),
+    };
+  }
+  if (page.headers) {
+    params.headers = {
+      ...queryKey[0].headers,
+      ...page.headers,
+    };
+  }
+  if (page.path) {
+    params.path = {
+      ...(queryKey[0].path as any),
+      ...(page.path as any),
+    };
+  }
+  if (page.query) {
+    params.query = {
+      ...(queryKey[0].query as any),
+      ...(page.query as any),
+    };
+  }
+  return params as unknown as typeof page;
+};
+
+export const printersGetAllInfiniteQueryKey = (
+  options?: Options<PrintersGetAllData>,
+): QueryKey<Options<PrintersGetAllData>> => createQueryKey("printersGetAll", options, true);
+
+/**
+ * List printers in warehouses available to the caller.
+ *
+ * Requires `print_planning.view`, `print_planning.manage`, `print_planning.confirm_output`,
+ * or their warehouse-scoped variants. Returns 404 when print planning is disabled.
+ */
+export const printersGetAllInfiniteOptions = (options?: Options<PrintersGetAllData>) => {
+  const opts = infiniteQueryOptions<
+    PrintersGetAllResponse,
+    PrintersGetAllError,
+    InfiniteData<PrintersGetAllResponse>,
+    QueryKey<Options<PrintersGetAllData>>,
+    number | Pick<QueryKey<Options<PrintersGetAllData>>[0], "body" | "headers" | "path" | "query">
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintersGetAllData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printersGetAll({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printersGetAllInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Register a printer at a warehouse.
+ *
+ * Requires `print_planning.manage` or `print_planning.manage_assigned` for the target warehouse.
+ * Returns 403 `printerNotAssignedToWarehouse` outside the caller's scope and 422 `warehouseNotFound`
+ * for an unknown warehouse.
+ * With `reuseByName=true`, an active unmanaged registration can reuse a single active printer with
+ * the same name on the warehouse (200). Returns 409 `printerNameUnavailable` if the name matches
+ * only inactive printers or matches multiple active printers.
+ */
+export const printersCreateMutation = (
+  options?: Partial<Options<PrintersCreateData>>,
+): UseMutationOptions<PrintersCreateResponse, PrintersCreateError, Options<PrintersCreateData>> => {
+  const mutationOptions: UseMutationOptions<
+    PrintersCreateResponse,
+    PrintersCreateError,
+    Options<PrintersCreateData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printersCreate({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printersGetWarehousesQueryKey = (options?: Options<PrintersGetWarehousesData>) =>
+  createQueryKey("printersGetWarehouses", options);
+
+/**
+ * List warehouse choices in the print planning module.
+ *
+ * By default returns warehouses the caller can view in print planning. With `forEdit=true`, returns
+ * warehouses the caller can manage through `print_planning.manage` or `print_planning.manage_assigned`.
+ */
+export const printersGetWarehousesOptions = (options?: Options<PrintersGetWarehousesData>) =>
+  queryOptions<
+    PrintersGetWarehousesResponse,
+    PrintersGetWarehousesError,
+    PrintersGetWarehousesResponse,
+    ReturnType<typeof printersGetWarehousesQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printersGetWarehouses({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printersGetWarehousesQueryKey(options),
+  });
+
+/**
+ * Delete a printer without print runs or plate compatibility links.
+ *
+ * Requires management access to the printer's warehouse. Returns 409 `printerInUse` while a print
+ * run or plate version references the printer.
+ */
+export const printersDeleteMutation = (
+  options?: Partial<Options<PrintersDeleteData>>,
+): UseMutationOptions<PrintersDeleteResponse, PrintersDeleteError, Options<PrintersDeleteData>> => {
+  const mutationOptions: UseMutationOptions<
+    PrintersDeleteResponse,
+    PrintersDeleteError,
+    Options<PrintersDeleteData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printersDelete({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printersGetByIdQueryKey = (options: Options<PrintersGetByIdData>) =>
+  createQueryKey("printersGetById", options);
+
+/**
+ * Get a printer by ID.
+ *
+ * Requires the same permissions as Task&lt;IActionResult&gt; PrintersController.GetAll(Guid? warehouseId, bool? isActive, string? search, int page = 1, int pageSize = 20, CancellationToken ct = default(CancellationToken)). Returns 403 `printerNotAssignedToWarehouse`
+ * when access is scoped to assigned warehouses and the printer belongs to another warehouse.
+ * Returns 404 `printerNotFound` for an unknown printer.
+ */
+export const printersGetByIdOptions = (options: Options<PrintersGetByIdData>) =>
+  queryOptions<
+    PrintersGetByIdResponse,
+    PrintersGetByIdError,
+    PrintersGetByIdResponse,
+    ReturnType<typeof printersGetByIdQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printersGetById({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printersGetByIdQueryKey(options),
+  });
+
+/**
+ * Update a printer, including its warehouse and availability.
+ *
+ * Requires `print_planning.manage` or `print_planning.manage_assigned` for both warehouses.
+ * Returns 403 `printerNotAssignedToWarehouse` outside the caller's scope, 404 `printerNotFound`
+ * for an unknown printer and 422 `warehouseNotFound` for an unknown target warehouse.
+ * An omitted type retains the registered printer type.
+ */
+export const printersUpdateMutation = (
+  options?: Partial<Options<PrintersUpdateData>>,
+): UseMutationOptions<PrintersUpdateResponse, PrintersUpdateError, Options<PrintersUpdateData>> => {
+  const mutationOptions: UseMutationOptions<
+    PrintersUpdateResponse,
+    PrintersUpdateError,
+    Options<PrintersUpdateData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printersUpdate({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printOutputGetPartsQueryKey = (options: Options<PrintOutputGetPartsData>) =>
+  createQueryKey("printOutputGetParts", options);
+
+/**
+ * List good parts held at the printers of the selected warehouse.
+ */
+export const printOutputGetPartsOptions = (options: Options<PrintOutputGetPartsData>) =>
+  queryOptions<
+    PrintOutputGetPartsResponse,
+    PrintOutputGetPartsError,
+    PrintOutputGetPartsResponse,
+    ReturnType<typeof printOutputGetPartsQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printOutputGetParts({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printOutputGetPartsQueryKey(options),
+  });
+
+export const printOutputGetPartsInfiniteQueryKey = (
+  options: Options<PrintOutputGetPartsData>,
+): QueryKey<Options<PrintOutputGetPartsData>> =>
+  createQueryKey("printOutputGetParts", options, true);
+
+/**
+ * List good parts held at the printers of the selected warehouse.
+ */
+export const printOutputGetPartsInfiniteOptions = (options: Options<PrintOutputGetPartsData>) => {
+  const opts = infiniteQueryOptions<
+    PrintOutputGetPartsResponse,
+    PrintOutputGetPartsError,
+    InfiniteData<PrintOutputGetPartsResponse>,
+    QueryKey<Options<PrintOutputGetPartsData>>,
+    | number
+    | Pick<QueryKey<Options<PrintOutputGetPartsData>>[0], "body" | "headers" | "path" | "query">
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintOutputGetPartsData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printOutputGetParts({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printOutputGetPartsInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Record the counted quantity of a good part, including zero.
+ *
+ * Returns 409 `printPartStockChanged` if the counted balance was stale.
+ */
+export const printOutputSetPartMutation = (
+  options?: Partial<Options<PrintOutputSetPartData>>,
+): UseMutationOptions<
+  PrintOutputSetPartResponse,
+  PrintOutputSetPartError,
+  Options<PrintOutputSetPartData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintOutputSetPartResponse,
+    PrintOutputSetPartError,
+    Options<PrintOutputSetPartData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printOutputSetPart({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printOutputGetAssemblyOptionsQueryKey = (
+  options: Options<PrintOutputGetAssemblyOptionsData>,
+) => createQueryKey("printOutputGetAssemblyOptions", options);
+
+/**
+ * List printed products with their assembly capacity from the current good-part balances.
+ */
+export const printOutputGetAssemblyOptionsOptions = (
+  options: Options<PrintOutputGetAssemblyOptionsData>,
+) =>
+  queryOptions<
+    PrintOutputGetAssemblyOptionsResponse,
+    PrintOutputGetAssemblyOptionsError,
+    PrintOutputGetAssemblyOptionsResponse,
+    ReturnType<typeof printOutputGetAssemblyOptionsQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printOutputGetAssemblyOptions({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printOutputGetAssemblyOptionsQueryKey(options),
+  });
+
+export const printOutputGetAssemblyOptionsInfiniteQueryKey = (
+  options: Options<PrintOutputGetAssemblyOptionsData>,
+): QueryKey<Options<PrintOutputGetAssemblyOptionsData>> =>
+  createQueryKey("printOutputGetAssemblyOptions", options, true);
+
+/**
+ * List printed products with their assembly capacity from the current good-part balances.
+ */
+export const printOutputGetAssemblyOptionsInfiniteOptions = (
+  options: Options<PrintOutputGetAssemblyOptionsData>,
+) => {
+  const opts = infiniteQueryOptions<
+    PrintOutputGetAssemblyOptionsResponse,
+    PrintOutputGetAssemblyOptionsError,
+    InfiniteData<PrintOutputGetAssemblyOptionsResponse>,
+    QueryKey<Options<PrintOutputGetAssemblyOptionsData>>,
+    | number
+    | Pick<
+        QueryKey<Options<PrintOutputGetAssemblyOptionsData>>[0],
+        "body" | "headers" | "path" | "query"
+      >
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintOutputGetAssemblyOptionsData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printOutputGetAssemblyOptions({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printOutputGetAssemblyOptionsInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Confirm assembly, consume good parts and transfer the release to the daily receipt when open.
+ *
+ * A repeated `requestId` with the same product and quantity returns the original release.
+ * Returns 409 `printAssemblyInsufficientParts` if the parts have already been used.
+ */
+export const printOutputAssembleMutation = (
+  options?: Partial<Options<PrintOutputAssembleData>>,
+): UseMutationOptions<
+  PrintOutputAssembleResponse,
+  PrintOutputAssembleError,
+  Options<PrintOutputAssembleData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintOutputAssembleResponse,
+    PrintOutputAssembleError,
+    Options<PrintOutputAssembleData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printOutputAssemble({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printOutputGetReleasesQueryKey = (options: Options<PrintOutputGetReleasesData>) =>
+  createQueryKey("printOutputGetReleases", options);
+
+/**
+ * List confirmed releases with their transferred and placed quantities.
+ */
+export const printOutputGetReleasesOptions = (options: Options<PrintOutputGetReleasesData>) =>
+  queryOptions<
+    PrintOutputGetReleasesResponse,
+    PrintOutputGetReleasesError,
+    PrintOutputGetReleasesResponse,
+    ReturnType<typeof printOutputGetReleasesQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printOutputGetReleases({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printOutputGetReleasesQueryKey(options),
+  });
+
+export const printOutputGetReleasesInfiniteQueryKey = (
+  options: Options<PrintOutputGetReleasesData>,
+): QueryKey<Options<PrintOutputGetReleasesData>> =>
+  createQueryKey("printOutputGetReleases", options, true);
+
+/**
+ * List confirmed releases with their transferred and placed quantities.
+ */
+export const printOutputGetReleasesInfiniteOptions = (
+  options: Options<PrintOutputGetReleasesData>,
+) => {
+  const opts = infiniteQueryOptions<
+    PrintOutputGetReleasesResponse,
+    PrintOutputGetReleasesError,
+    InfiniteData<PrintOutputGetReleasesResponse>,
+    QueryKey<Options<PrintOutputGetReleasesData>>,
+    | number
+    | Pick<QueryKey<Options<PrintOutputGetReleasesData>>[0], "body" | "headers" | "path" | "query">
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintOutputGetReleasesData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printOutputGetReleases({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printOutputGetReleasesInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+export const printOutputGetReceiptOptionsQueryKey = (
+  options: Options<PrintOutputGetReceiptOptionsData>,
+) => createQueryKey("printOutputGetReceiptOptions", options);
+
+/**
+ * List open unplanned receipts eligible for a manual transfer.
+ *
+ * Requires print output confirmation and permission to process receipts in the warehouse.
+ */
+export const printOutputGetReceiptOptionsOptions = (
+  options: Options<PrintOutputGetReceiptOptionsData>,
+) =>
+  queryOptions<
+    PrintOutputGetReceiptOptionsResponse,
+    PrintOutputGetReceiptOptionsError,
+    PrintOutputGetReceiptOptionsResponse,
+    ReturnType<typeof printOutputGetReceiptOptionsQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printOutputGetReceiptOptions({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printOutputGetReceiptOptionsQueryKey(options),
+  });
+
+export const printOutputGetReceiptOptionsInfiniteQueryKey = (
+  options: Options<PrintOutputGetReceiptOptionsData>,
+): QueryKey<Options<PrintOutputGetReceiptOptionsData>> =>
+  createQueryKey("printOutputGetReceiptOptions", options, true);
+
+/**
+ * List open unplanned receipts eligible for a manual transfer.
+ *
+ * Requires print output confirmation and permission to process receipts in the warehouse.
+ */
+export const printOutputGetReceiptOptionsInfiniteOptions = (
+  options: Options<PrintOutputGetReceiptOptionsData>,
+) => {
+  const opts = infiniteQueryOptions<
+    PrintOutputGetReceiptOptionsResponse,
+    PrintOutputGetReceiptOptionsError,
+    InfiniteData<PrintOutputGetReceiptOptionsResponse>,
+    QueryKey<Options<PrintOutputGetReceiptOptionsData>>,
+    | number
+    | Pick<
+        QueryKey<Options<PrintOutputGetReceiptOptionsData>>[0],
+        "body" | "headers" | "path" | "query"
+      >
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintOutputGetReceiptOptionsData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printOutputGetReceiptOptions({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printOutputGetReceiptOptionsInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Assign a waiting release to an eligible receipt in the same warehouse.
+ *
+ * Returns 409 if the receipt is closed or the release has already been sent to another active receipt.
+ */
+export const printOutputTransferMutation = (
+  options?: Partial<Options<PrintOutputTransferData>>,
+): UseMutationOptions<
+  PrintOutputTransferResponse,
+  PrintOutputTransferError,
+  Options<PrintOutputTransferData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintOutputTransferResponse,
+    PrintOutputTransferError,
+    Options<PrintOutputTransferData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printOutputTransfer({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printPartsGetAllQueryKey = (options?: Options<PrintPartsGetAllData>) =>
+  createQueryKey("printPartsGetAll", options);
+
+/**
+ * List the shared part directory.
+ */
+export const printPartsGetAllOptions = (options?: Options<PrintPartsGetAllData>) =>
+  queryOptions<
+    PrintPartsGetAllResponse,
+    PrintPartsGetAllError,
+    PrintPartsGetAllResponse,
+    ReturnType<typeof printPartsGetAllQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printPartsGetAll({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printPartsGetAllQueryKey(options),
+  });
+
+export const printPartsGetAllInfiniteQueryKey = (
+  options?: Options<PrintPartsGetAllData>,
+): QueryKey<Options<PrintPartsGetAllData>> => createQueryKey("printPartsGetAll", options, true);
+
+/**
+ * List the shared part directory.
+ */
+export const printPartsGetAllInfiniteOptions = (options?: Options<PrintPartsGetAllData>) => {
+  const opts = infiniteQueryOptions<
+    PrintPartsGetAllResponse,
+    PrintPartsGetAllError,
+    InfiniteData<PrintPartsGetAllResponse>,
+    QueryKey<Options<PrintPartsGetAllData>>,
+    number | Pick<QueryKey<Options<PrintPartsGetAllData>>[0], "body" | "headers" | "path" | "query">
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintPartsGetAllData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printPartsGetAll({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printPartsGetAllInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Create a shared print part.
+ *
+ * Requires unscoped `print_planning.manage`.
+ */
+export const printPartsCreateMutation = (
+  options?: Partial<Options<PrintPartsCreateData>>,
+): UseMutationOptions<
+  PrintPartsCreateResponse,
+  PrintPartsCreateError,
+  Options<PrintPartsCreateData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPartsCreateResponse,
+    PrintPartsCreateError,
+    Options<PrintPartsCreateData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPartsCreate({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Delete an unused shared print part.
+ *
+ * Returns 409 `printPartInUse` when a recipe, plate version, stock balance or print history references the part.
+ */
+export const printPartsDeleteMutation = (
+  options?: Partial<Options<PrintPartsDeleteData>>,
+): UseMutationOptions<
+  PrintPartsDeleteResponse,
+  PrintPartsDeleteError,
+  Options<PrintPartsDeleteData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPartsDeleteResponse,
+    PrintPartsDeleteError,
+    Options<PrintPartsDeleteData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPartsDelete({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Rename a shared print part.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPartNotFound` for an unknown part.
+ */
+export const printPartsUpdateMutation = (
+  options?: Partial<Options<PrintPartsUpdateData>>,
+): UseMutationOptions<
+  PrintPartsUpdateResponse,
+  PrintPartsUpdateError,
+  Options<PrintPartsUpdateData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPartsUpdateResponse,
+    PrintPartsUpdateError,
+    Options<PrintPartsUpdateData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPartsUpdate({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printPlatesGetAllQueryKey = (options?: Options<PrintPlatesGetAllData>) =>
+  createQueryKey("printPlatesGetAll", options);
+
+/**
+ * List print plates. Draft-only plates are visible to users who manage the shared library.
+ */
+export const printPlatesGetAllOptions = (options?: Options<PrintPlatesGetAllData>) =>
+  queryOptions<
+    PrintPlatesGetAllResponse,
+    PrintPlatesGetAllError,
+    PrintPlatesGetAllResponse,
+    ReturnType<typeof printPlatesGetAllQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printPlatesGetAll({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printPlatesGetAllQueryKey(options),
+  });
+
+export const printPlatesGetAllInfiniteQueryKey = (
+  options?: Options<PrintPlatesGetAllData>,
+): QueryKey<Options<PrintPlatesGetAllData>> => createQueryKey("printPlatesGetAll", options, true);
+
+/**
+ * List print plates. Draft-only plates are visible to users who manage the shared library.
+ */
+export const printPlatesGetAllInfiniteOptions = (options?: Options<PrintPlatesGetAllData>) => {
+  const opts = infiniteQueryOptions<
+    PrintPlatesGetAllResponse,
+    PrintPlatesGetAllError,
+    InfiniteData<PrintPlatesGetAllResponse>,
+    QueryKey<Options<PrintPlatesGetAllData>>,
+    | number
+    | Pick<QueryKey<Options<PrintPlatesGetAllData>>[0], "body" | "headers" | "path" | "query">
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintPlatesGetAllData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printPlatesGetAll({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printPlatesGetAllInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Create a shared print plate.
+ *
+ * Requires unscoped `print_planning.manage`. A plate has a stable name and hosts successive versions.
+ */
+export const printPlatesCreateMutation = (
+  options?: Partial<Options<PrintPlatesCreateData>>,
+): UseMutationOptions<
+  PrintPlatesCreateResponse,
+  PrintPlatesCreateError,
+  Options<PrintPlatesCreateData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesCreateResponse,
+    PrintPlatesCreateError,
+    Options<PrintPlatesCreateData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesCreate({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Delete a shared print plate with no versions.
+ *
+ * Returns 409 `printPlateHasVersions` while the plate has any draft or published version.
+ */
+export const printPlatesDeleteMutation = (
+  options?: Partial<Options<PrintPlatesDeleteData>>,
+): UseMutationOptions<
+  PrintPlatesDeleteResponse,
+  PrintPlatesDeleteError,
+  Options<PrintPlatesDeleteData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesDeleteResponse,
+    PrintPlatesDeleteError,
+    Options<PrintPlatesDeleteData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesDelete({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printPlatesGetByIdQueryKey = (options: Options<PrintPlatesGetByIdData>) =>
+  createQueryKey("printPlatesGetById", options);
+
+/**
+ * Get a print plate by ID.
+ *
+ * Returns 404 `printPlateNotFound` for an unknown or inaccessible plate.
+ */
+export const printPlatesGetByIdOptions = (options: Options<PrintPlatesGetByIdData>) =>
+  queryOptions<
+    PrintPlatesGetByIdResponse,
+    PrintPlatesGetByIdError,
+    PrintPlatesGetByIdResponse,
+    ReturnType<typeof printPlatesGetByIdQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printPlatesGetById({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printPlatesGetByIdQueryKey(options),
+  });
+
+export const printPlatesGetVersionsQueryKey = (options: Options<PrintPlatesGetVersionsData>) =>
+  createQueryKey("printPlatesGetVersions", options);
+
+/**
+ * List versions of a plate in descending version order.
+ *
+ * Drafts are visible to library managers. Compatibility names and IDs respect the caller's printer scope.
+ */
+export const printPlatesGetVersionsOptions = (options: Options<PrintPlatesGetVersionsData>) =>
+  queryOptions<
+    PrintPlatesGetVersionsResponse,
+    PrintPlatesGetVersionsError,
+    PrintPlatesGetVersionsResponse,
+    ReturnType<typeof printPlatesGetVersionsQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printPlatesGetVersions({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printPlatesGetVersionsQueryKey(options),
+  });
+
+export const printPlatesGetVersionsInfiniteQueryKey = (
+  options: Options<PrintPlatesGetVersionsData>,
+): QueryKey<Options<PrintPlatesGetVersionsData>> =>
+  createQueryKey("printPlatesGetVersions", options, true);
+
+/**
+ * List versions of a plate in descending version order.
+ *
+ * Drafts are visible to library managers. Compatibility names and IDs respect the caller's printer scope.
+ */
+export const printPlatesGetVersionsInfiniteOptions = (
+  options: Options<PrintPlatesGetVersionsData>,
+) => {
+  const opts = infiniteQueryOptions<
+    PrintPlatesGetVersionsResponse,
+    PrintPlatesGetVersionsError,
+    InfiniteData<PrintPlatesGetVersionsResponse>,
+    QueryKey<Options<PrintPlatesGetVersionsData>>,
+    | number
+    | Pick<QueryKey<Options<PrintPlatesGetVersionsData>>[0], "body" | "headers" | "path" | "query">
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintPlatesGetVersionsData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printPlatesGetVersions({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printPlatesGetVersionsInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Upload a G-code file as a new draft version of a plate.
+ *
+ * Requires unscoped `print_planning.manage`. Send `file` as multipart/form-data.
+ * The upload is stored unchanged with a SHA-256 digest. Accepts text .gcode and .gco files
+ * within the configured file size limit and a 32 MiB request limit.
+ * Returns 404 `printPlateNotFound` for an unknown plate, or 422 `dataFileEmpty`,
+ * `dataFileTooLarge`, `dataFileTypeNotAllowed` or `dataFileStorageError` for rejected uploads.
+ */
+export const printPlatesUploadVersionMutation = (
+  options?: Partial<Options<PrintPlatesUploadVersionData>>,
+): UseMutationOptions<
+  PrintPlatesUploadVersionResponse,
+  PrintPlatesUploadVersionError,
+  Options<PrintPlatesUploadVersionData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesUploadVersionResponse,
+    PrintPlatesUploadVersionError,
+    Options<PrintPlatesUploadVersionData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesUploadVersion({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Delete a draft plate version.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
+ * version and 409 `printPlateVersionPublished` if the version was published.
+ */
+export const printPlatesDeleteVersionMutation = (
+  options?: Partial<Options<PrintPlatesDeleteVersionData>>,
+): UseMutationOptions<
+  PrintPlatesDeleteVersionResponse,
+  PrintPlatesDeleteVersionError,
+  Options<PrintPlatesDeleteVersionData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesDeleteVersionResponse,
+    PrintPlatesDeleteVersionError,
+    Options<PrintPlatesDeleteVersionData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesDeleteVersion({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Set the duration, expected output and printer compatibility of a draft version.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
+ * version, 409 `printPlateVersionPublished` for a published version, and 422 `printPartNotFound` or
+ * `printerNotFound` for unknown references.
+ */
+export const printPlatesUpdateVersionMutation = (
+  options?: Partial<Options<PrintPlatesUpdateVersionData>>,
+): UseMutationOptions<
+  PrintPlatesUpdateVersionResponse,
+  PrintPlatesUpdateVersionError,
+  Options<PrintPlatesUpdateVersionData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesUpdateVersionResponse,
+    PrintPlatesUpdateVersionError,
+    Options<PrintPlatesUpdateVersionData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesUpdateVersion({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Publish a complete version and retire the previously active version of this plate.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
+ * version and 409 `printPlateVersionIncomplete` when draft parameters are missing.
+ */
+export const printPlatesPublishVersionMutation = (
+  options?: Partial<Options<PrintPlatesPublishVersionData>>,
+): UseMutationOptions<
+  PrintPlatesPublishVersionResponse,
+  PrintPlatesPublishVersionError,
+  Options<PrintPlatesPublishVersionData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesPublishVersionResponse,
+    PrintPlatesPublishVersionError,
+    Options<PrintPlatesPublishVersionData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesPublishVersion({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printPlatesDownloadGCodeQueryKey = (options: Options<PrintPlatesDownloadGCodeData>) =>
+  createQueryKey("printPlatesDownloadGCode", options);
+
+/**
+ * Download the immutable G-code bytes for manual transfer to a printer.
+ *
+ * Draft files are visible to library managers. Returns 404 for an unavailable version or missing file.
+ */
+export const printPlatesDownloadGCodeOptions = (options: Options<PrintPlatesDownloadGCodeData>) =>
+  queryOptions<
+    unknown,
+    PrintPlatesDownloadGCodeError,
+    unknown,
+    ReturnType<typeof printPlatesDownloadGCodeQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printPlatesDownloadGCode({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printPlatesDownloadGCodeQueryKey(options),
+  });
+
+export const printProductRecipesGetAllQueryKey = (
+  options?: Options<PrintProductRecipesGetAllData>,
+) => createQueryKey("printProductRecipesGetAll", options);
+
+/**
+ * List the shared product compositions.
+ */
+export const printProductRecipesGetAllOptions = (
+  options?: Options<PrintProductRecipesGetAllData>,
+) =>
+  queryOptions<
+    PrintProductRecipesGetAllResponse,
+    PrintProductRecipesGetAllError,
+    PrintProductRecipesGetAllResponse,
+    ReturnType<typeof printProductRecipesGetAllQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printProductRecipesGetAll({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printProductRecipesGetAllQueryKey(options),
+  });
+
+export const printProductRecipesGetAllInfiniteQueryKey = (
+  options?: Options<PrintProductRecipesGetAllData>,
+): QueryKey<Options<PrintProductRecipesGetAllData>> =>
+  createQueryKey("printProductRecipesGetAll", options, true);
+
+/**
+ * List the shared product compositions.
+ */
+export const printProductRecipesGetAllInfiniteOptions = (
+  options?: Options<PrintProductRecipesGetAllData>,
+) => {
+  const opts = infiniteQueryOptions<
+    PrintProductRecipesGetAllResponse,
+    PrintProductRecipesGetAllError,
+    InfiniteData<PrintProductRecipesGetAllResponse>,
+    QueryKey<Options<PrintProductRecipesGetAllData>>,
+    | number
+    | Pick<
+        QueryKey<Options<PrintProductRecipesGetAllData>>[0],
+        "body" | "headers" | "path" | "query"
+      >
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintProductRecipesGetAllData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printProductRecipesGetAll({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printProductRecipesGetAllInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Delete the print composition of a product without open print demands.
+ *
+ * Returns 409 `printProductRecipeHasOpenDemands` while any warehouse has an open demand for the product.
+ */
+export const printProductRecipesDeleteMutation = (
+  options?: Partial<Options<PrintProductRecipesDeleteData>>,
+): UseMutationOptions<
+  PrintProductRecipesDeleteResponse,
+  PrintProductRecipesDeleteError,
+  Options<PrintProductRecipesDeleteData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintProductRecipesDeleteResponse,
+    PrintProductRecipesDeleteError,
+    Options<PrintProductRecipesDeleteData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printProductRecipesDelete({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printProductRecipesGetByIdQueryKey = (
+  options: Options<PrintProductRecipesGetByIdData>,
+) => createQueryKey("printProductRecipesGetById", options);
+
+/**
+ * Get the print composition of a catalog product.
+ *
+ * Returns 404 `printProductRecipeNotFound` if the product has no composition.
+ */
+export const printProductRecipesGetByIdOptions = (
+  options: Options<PrintProductRecipesGetByIdData>,
+) =>
+  queryOptions<
+    PrintProductRecipesGetByIdResponse,
+    PrintProductRecipesGetByIdError,
+    PrintProductRecipesGetByIdResponse,
+    ReturnType<typeof printProductRecipesGetByIdQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printProductRecipesGetById({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printProductRecipesGetByIdQueryKey(options),
+  });
+
+/**
+ * Set the complete print composition of a catalog product.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `catalogItemNotFound` for an unknown
+ * product and 422 `printPartNotFound` for unknown parts. Components must be distinct.
+ */
+export const printProductRecipesSaveMutation = (
+  options?: Partial<Options<PrintProductRecipesSaveData>>,
+): UseMutationOptions<
+  PrintProductRecipesSaveResponse,
+  PrintProductRecipesSaveError,
+  Options<PrintProductRecipesSaveData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintProductRecipesSaveResponse,
+    PrintProductRecipesSaveError,
+    Options<PrintProductRecipesSaveData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printProductRecipesSave({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printRunsGetAllQueryKey = (options?: Options<PrintRunsGetAllData>) =>
+  createQueryKey("printRunsGetAll", options);
+
+/**
+ * List manual print runs in the caller's warehouses.
+ *
+ * Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.
+ */
+export const printRunsGetAllOptions = (options?: Options<PrintRunsGetAllData>) =>
+  queryOptions<
+    PrintRunsGetAllResponse,
+    PrintRunsGetAllError,
+    PrintRunsGetAllResponse,
+    ReturnType<typeof printRunsGetAllQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printRunsGetAll({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printRunsGetAllQueryKey(options),
+  });
+
+export const printRunsGetAllInfiniteQueryKey = (
+  options?: Options<PrintRunsGetAllData>,
+): QueryKey<Options<PrintRunsGetAllData>> => createQueryKey("printRunsGetAll", options, true);
+
+/**
+ * List manual print runs in the caller's warehouses.
+ *
+ * Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.
+ */
+export const printRunsGetAllInfiniteOptions = (options?: Options<PrintRunsGetAllData>) => {
+  const opts = infiniteQueryOptions<
+    PrintRunsGetAllResponse,
+    PrintRunsGetAllError,
+    InfiniteData<PrintRunsGetAllResponse>,
+    QueryKey<Options<PrintRunsGetAllData>>,
+    number | Pick<QueryKey<Options<PrintRunsGetAllData>>[0], "body" | "headers" | "path" | "query">
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintRunsGetAllData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printRunsGetAll({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printRunsGetAllInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Assign a published plate version to a printer in a warehouse.
+ *
+ * The warehouse is fixed on the run. Returns 422 `printPrinterUnavailable`,
+ * `printPrinterIncompatible`, `printPlateVersionNotPublished` or
+ * `printPlateVersionRetired` for an invalid assignment.
+ */
+export const printRunsCreateMutation = (
+  options?: Partial<Options<PrintRunsCreateData>>,
+): UseMutationOptions<
+  PrintRunsCreateResponse,
+  PrintRunsCreateError,
+  Options<PrintRunsCreateData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsCreateResponse,
+    PrintRunsCreateError,
+    Options<PrintRunsCreateData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsCreate({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printRunsGetByIdQueryKey = (options: Options<PrintRunsGetByIdData>) =>
+  createQueryKey("printRunsGetById", options);
+
+/**
+ * Get a print run and its version snapshot.
+ *
+ * Returns 404 `printRunNotFound` for an unknown run.
+ */
+export const printRunsGetByIdOptions = (options: Options<PrintRunsGetByIdData>) =>
+  queryOptions<
+    PrintRunsGetByIdResponse,
+    PrintRunsGetByIdError,
+    PrintRunsGetByIdResponse,
+    ReturnType<typeof printRunsGetByIdQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printRunsGetById({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printRunsGetByIdQueryKey(options),
+  });
+
+export const printRunsGetVersionOptionsQueryKey = (
+  options?: Options<PrintRunsGetVersionOptionsData>,
+) => createQueryKey("printRunsGetVersionOptions", options);
+
+/**
+ * Find active published plate versions compatible with a printer in this warehouse.
+ *
+ * An unavailable printer returns 422 `printPrinterUnavailable`. Use `plateId` to limit the choices
+ * to versions of a run's plate. Use `runId` to also include the version already assigned to that
+ * pending run, when compatible.
+ */
+export const printRunsGetVersionOptionsOptions = (
+  options?: Options<PrintRunsGetVersionOptionsData>,
+) =>
+  queryOptions<
+    PrintRunsGetVersionOptionsResponse,
+    PrintRunsGetVersionOptionsError,
+    PrintRunsGetVersionOptionsResponse,
+    ReturnType<typeof printRunsGetVersionOptionsQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printRunsGetVersionOptions({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printRunsGetVersionOptionsQueryKey(options),
+  });
+
+export const printRunsGetVersionOptionsInfiniteQueryKey = (
+  options?: Options<PrintRunsGetVersionOptionsData>,
+): QueryKey<Options<PrintRunsGetVersionOptionsData>> =>
+  createQueryKey("printRunsGetVersionOptions", options, true);
+
+/**
+ * Find active published plate versions compatible with a printer in this warehouse.
+ *
+ * An unavailable printer returns 422 `printPrinterUnavailable`. Use `plateId` to limit the choices
+ * to versions of a run's plate. Use `runId` to also include the version already assigned to that
+ * pending run, when compatible.
+ */
+export const printRunsGetVersionOptionsInfiniteOptions = (
+  options?: Options<PrintRunsGetVersionOptionsData>,
+) => {
+  const opts = infiniteQueryOptions<
+    PrintRunsGetVersionOptionsResponse,
+    PrintRunsGetVersionOptionsError,
+    InfiniteData<PrintRunsGetVersionOptionsResponse>,
+    QueryKey<Options<PrintRunsGetVersionOptionsData>>,
+    | number
+    | Pick<
+        QueryKey<Options<PrintRunsGetVersionOptionsData>>[0],
+        "body" | "headers" | "path" | "query"
+      >
+  >(
+    // @ts-ignore
+    {
+      queryFn: async ({pageParam, queryKey, signal}) => {
+        // @ts-ignore
+        const page: Pick<
+          QueryKey<Options<PrintRunsGetVersionOptionsData>>[0],
+          "body" | "headers" | "path" | "query"
+        > =
+          typeof pageParam === "object"
+            ? pageParam
+            : {
+                query: {
+                  page: pageParam,
+                },
+              };
+        const params = createInfiniteParams(queryKey, page);
+        const {data} = await printRunsGetVersionOptions({
+          ...options,
+          ...params,
+          signal,
+          throwOnError: true,
+        });
+        return data;
+      },
+      queryKey: printRunsGetVersionOptionsInfiniteQueryKey(options),
+    },
+  );
+  return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Change a pending run's printer or switch to another published version of the same plate.
+ *
+ * The warehouse stays fixed. Returns 409 `printRunInvalidState` once the run has started or ended,
+ * and 422 for an unavailable printer or an incompatible or unpublished version.
+ */
+export const printRunsUpdateAssignmentMutation = (
+  options?: Partial<Options<PrintRunsUpdateAssignmentData>>,
+): UseMutationOptions<
+  PrintRunsUpdateAssignmentResponse,
+  PrintRunsUpdateAssignmentError,
+  Options<PrintRunsUpdateAssignmentData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsUpdateAssignmentResponse,
+    PrintRunsUpdateAssignmentError,
+    Options<PrintRunsUpdateAssignmentData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsUpdateAssignment({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Record a manual start and reserve the printer bed.
+ *
+ * Returns 409 `printPrinterBedOccupied` until the previous run's bed has been released.
+ */
+export const printRunsStartMutation = (
+  options?: Partial<Options<PrintRunsStartData>>,
+): UseMutationOptions<PrintRunsStartResponse, PrintRunsStartError, Options<PrintRunsStartData>> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsStartResponse,
+    PrintRunsStartError,
+    Options<PrintRunsStartData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsStart({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Record completion, cancellation or failure. A started run keeps the bed occupied.
+ *
+ * Before start only cancellation is valid, and it does not occupy the bed.
+ * Returns 409 `printRunInvalidState` for an outcome unavailable in the current state.
+ */
+export const printRunsSetOutcomeMutation = (
+  options?: Partial<Options<PrintRunsSetOutcomeData>>,
+): UseMutationOptions<
+  PrintRunsSetOutcomeResponse,
+  PrintRunsSetOutcomeError,
+  Options<PrintRunsSetOutcomeData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsSetOutcomeResponse,
+    PrintRunsSetOutcomeError,
+    Options<PrintRunsSetOutcomeData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsSetOutcome({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Cancel pending print runs in one request.
+ *
+ * Returns the successful IDs and a separate error for each run that could not be canceled.
+ */
+export const printRunsBatchCancelMutation = (
+  options?: Partial<Options<PrintRunsBatchCancelData>>,
+): UseMutationOptions<
+  PrintRunsBatchCancelResponse,
+  PrintRunsBatchCancelError,
+  Options<PrintRunsBatchCancelData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsBatchCancelResponse,
+    PrintRunsBatchCancelError,
+    Options<PrintRunsBatchCancelData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsBatchCancel({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Confirm that the operator removed the parts or cleared the printer bed.
+ *
+ * Returns 409 `printRunInvalidState` if the run has no recorded start or outcome.
+ */
+export const printRunsReleaseBedMutation = (
+  options?: Partial<Options<PrintRunsReleaseBedData>>,
+): UseMutationOptions<
+  PrintRunsReleaseBedResponse,
+  PrintRunsReleaseBedError,
+  Options<PrintRunsReleaseBedData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsReleaseBedResponse,
+    PrintRunsReleaseBedError,
+    Options<PrintRunsReleaseBedData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsReleaseBed({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Confirm good and rejected parts after removing the finished or interrupted print.
+ *
+ * Requires `print_planning.confirm_output` or its assigned variant. A repeated identical
+ * inspection succeeds without adding stock again. Returns 409 `printOutputAlreadyInspected`
+ * for a conflicting repeat, or `printRunInvalidState` before the bed is released.
+ */
+export const printRunsInspectMutation = (
+  options?: Partial<Options<PrintRunsInspectData>>,
+): UseMutationOptions<
+  PrintRunsInspectResponse,
+  PrintRunsInspectError,
+  Options<PrintRunsInspectData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsInspectResponse,
+    PrintRunsInspectError,
+    Options<PrintRunsInspectData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsInspect({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printSchedulesGetQueryKey = (options: Options<PrintSchedulesGetData>) =>
+  createQueryKey("printSchedulesGet", options);
+
+/**
+ * Show the warehouse's accepted schedule, current bed occupancy and operator tasks.
+ */
+export const printSchedulesGetOptions = (options: Options<PrintSchedulesGetData>) =>
+  queryOptions<
+    PrintSchedulesGetResponse,
+    PrintSchedulesGetError,
+    PrintSchedulesGetResponse,
+    ReturnType<typeof printSchedulesGetQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printSchedulesGet({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printSchedulesGetQueryKey(options),
+  });
+
+/**
+ * Preview a recalculation or a manual move, including changed demand availability.
+ *
+ * Returns 422 `printScheduleSlotUnavailable` for an invalid explicit move.
+ */
+export const printSchedulesPreviewMutation = (
+  options?: Partial<Options<PrintSchedulesPreviewData>>,
+): UseMutationOptions<
+  PrintSchedulesPreviewResponse,
+  PrintSchedulesPreviewError,
+  Options<PrintSchedulesPreviewData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintSchedulesPreviewResponse,
+    PrintSchedulesPreviewError,
+    Options<PrintSchedulesPreviewData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printSchedulesPreview({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Apply a complete preview without modifying started or implicitly moving pinned runs.
+ *
+ * Returns 409 `printScheduleChanged` when the snapshot has changed or expired.
+ */
+export const printSchedulesAcceptMutation = (
+  options?: Partial<Options<PrintSchedulesAcceptData>>,
+): UseMutationOptions<
+  PrintSchedulesAcceptResponse,
+  PrintSchedulesAcceptError,
+  Options<PrintSchedulesAcceptData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintSchedulesAcceptResponse,
+    PrintSchedulesAcceptError,
+    Options<PrintSchedulesAcceptData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printSchedulesAccept({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
 
 export const analyticsGetChannelsSummaryQueryKey = (
   options?: Options<AnalyticsGetChannelsSummaryData>,
@@ -1711,6 +3940,7 @@ export const authMeQueryKey = (options?: Options<AuthMeData>) => createQueryKey(
  * unioned with direct ones — read from the database per call, not from the token's claims.
  * `assignedWarehouseIds` is what the `_assigned` permissions are scoped by, so the client can
  * gate warehouse-bound UI the same way the server gates the request.
+ * `features` carries the server's startup module switches.
  * Returns 401 `tokenInvalid` for a token with no usable `sub` claim, and 404
  * `userNotFound` if the user was deleted while the token was still valid.
  */
@@ -1821,40 +4051,6 @@ export const catalogGetAllOptions = (options?: Options<CatalogGetAllData>) =>
     },
     queryKey: catalogGetAllQueryKey(options),
   });
-
-const createInfiniteParams = <
-  K extends Pick<QueryKey<Options>[0], "body" | "headers" | "path" | "query">,
->(
-  queryKey: QueryKey<Options>,
-  page: K,
-) => {
-  const params = {...queryKey[0]};
-  if (page.body) {
-    params.body = {
-      ...(queryKey[0].body as any),
-      ...(page.body as any),
-    };
-  }
-  if (page.headers) {
-    params.headers = {
-      ...queryKey[0].headers,
-      ...page.headers,
-    };
-  }
-  if (page.path) {
-    params.path = {
-      ...(queryKey[0].path as any),
-      ...(page.path as any),
-    };
-  }
-  if (page.query) {
-    params.query = {
-      ...(queryKey[0].query as any),
-      ...(page.query as any),
-    };
-  }
-  return params as unknown as typeof page;
-};
 
 export const catalogGetAllInfiniteQueryKey = (
   options?: Options<CatalogGetAllData>,
@@ -2104,6 +4300,7 @@ export const catalogGetByIdOptions = (options: Options<CatalogGetByIdData>) =>
  * * 422 dataFileNotFound (fields mainImageFileId, images,
  * children.mainImageFileId, children.images) — a referenced upload no longer exists
  * * 409 catalogItemIsInUse — a child removed from children is still stored in a warehouse
+ * * 409 catalogItemHasHistory — a removed child has print demand history
  */
 export const catalogUpdateMutation = (
   options?: Partial<Options<CatalogUpdateData>>,
@@ -9174,7 +11371,10 @@ export const warehousesGetForSelectOptions = (options?: Options<WarehousesGetFor
 /**
  * Delete a warehouse and all its storage places.
  *
- * Returns 409 `warehouseHasItems` if the warehouse contains any stored items.
+ * Returns 409 `warehouseHasItems` if the warehouse contains any stored items, or
+ * `warehouseHasPrinters` if a printer is registered at this warehouse, `warehouseHasPrintRuns`
+ * if it has print run history, `warehouseHasPrintOutput` if it has print output history,
+ * or `warehouseHasPrintDemand` if it has print demand history.
  * Requires `warehouses.edit` or `warehouses.edit_assigned` (assigned warehouses only).
  */
 export const warehousesDeleteMutation = (

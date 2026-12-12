@@ -1,0 +1,55 @@
+using EntityFrameworkCore.Projectables;
+using ProjectWarehouse.Server.Domain;
+
+namespace ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+
+public sealed class PrintRun
+{
+    public Guid Id { get; set; }
+    public Guid WarehouseId { get; set; }
+    public Warehouse Warehouse { get; set; } = null!;
+    public Guid PrinterId { get; set; }
+    public Printer Printer { get; set; } = null!;
+    public Guid PlateVersionId { get; set; }
+    public PrintPlateVersion PlateVersion { get; set; } = null!;
+    public DateTime CreatedAt { get; set; }
+    public DateTime? PlannedStartAt { get; set; }
+    public bool IsSchedulePinned { get; set; }
+    public DateTime? ScheduleUpdatedAt { get; set; }
+    public DateTime? StartedAt { get; set; }
+    public PrintRunOutcome? Outcome { get; set; }
+    public DateTime? EndedAt { get; set; }
+    public DateTime? BedReleasedAt { get; set; }
+    public DateTime? InspectedAt { get; set; }
+    public List<PrintRunOutput> ActualOutputs { get; set; } = [];
+
+    [Projectable]
+    public PrintRunStatus Status => Outcome == null
+        ? StartedAt == null ? PrintRunStatus.Assigned : PrintRunStatus.Printing
+        : StartedAt != null && BedReleasedAt == null
+            ? Outcome == PrintRunOutcome.Completed ? PrintRunStatus.AwaitingRemoval : PrintRunStatus.AwaitingCleanup
+            : Outcome == PrintRunOutcome.Completed ? PrintRunStatus.Completed
+            : Outcome == PrintRunOutcome.Canceled ? PrintRunStatus.Canceled
+            : PrintRunStatus.Failed;
+
+    [Projectable]
+    public bool AwaitsInspection => BedReleasedAt != null && InspectedAt == null;
+}
+
+public enum PrintRunStatus
+{
+    Assigned = 0,
+    Printing = 1,
+    AwaitingRemoval = 2,
+    AwaitingCleanup = 3,
+    Completed = 4,
+    Canceled = 5,
+    Failed = 6,
+}
+
+public enum PrintRunOutcome
+{
+    Completed = 0,
+    Canceled = 1,
+    Failed = 2,
+}

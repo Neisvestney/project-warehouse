@@ -4,6 +4,8 @@ import EditIcon from "@mui/icons-material/Edit";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
 import PushPinIcon from "@mui/icons-material/PushPin";
+import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturing";
+import {Link} from "react-router";
 import type {StockForecastRowDto} from "@/api/types.gen";
 import {AbcChip, XyzChip} from "@/components/analytics/abc/ClassChips";
 import CatalogItemTypeChip from "@/components/catalog/CatalogItemTypeChip";
@@ -33,6 +35,7 @@ interface ForecastTableRowProps {
   canEditThreshold: boolean;
   onOpenItem: (catalogItemId: string) => void;
   onEditThreshold: (row: StockForecastRowDto) => void;
+  printLink?: string;
   /** Reserves the chevron's place; set on every row of a page that has any variation row. */
   withExpandSlot: boolean;
   /** Set on a variation row; a member row nested under it passes `isMember` instead. */
@@ -47,6 +50,7 @@ function ForecastTableRow({
   canEditThreshold,
   onOpenItem,
   onEditThreshold,
+  printLink,
   withExpandSlot,
   expanded,
   onToggleExpanded,
@@ -133,6 +137,18 @@ function ForecastTableRow({
             <Tooltip title="Изменить порог">
               <IconButton size="small" onClick={() => onEditThreshold(row)}>
                 <EditIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+          {printLink && (
+            <Tooltip title="Запланировать 3D-печать">
+              <IconButton
+                size="small"
+                component={Link}
+                to={printLink}
+                aria-label={`Запланировать 3D-печать: ${row.catalogItem.fullName}`}
+              >
+                <PrecisionManufacturingIcon fontSize="small" />
               </IconButton>
             </Tooltip>
           )}

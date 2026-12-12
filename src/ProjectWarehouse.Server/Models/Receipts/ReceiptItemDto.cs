@@ -9,6 +9,7 @@ public class ReceiptItemDto
     public CatalogItemSummaryDto CatalogItem { get; init; } = null!;
     public int PlannedCount { get; init; }
     public int? ReceivedCount { get; init; }
+    public bool IsProductionOutput { get; init; }
     public string? Notes { get; init; }
     public IReadOnlyList<ReceiptItemPlacementDto> Placements { get; init; } = [];
 }

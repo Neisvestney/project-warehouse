@@ -25,6 +25,7 @@ using Neisvestney.Marketplaces.YandexMarket;
 using PdfSharp.Fonts;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Access;
 using ProjectWarehouse.Server.Infrastructure.ChangeLog;
@@ -822,6 +823,7 @@ try
     builder.Services.AddScoped<IAnalyticsAbcService, AnalyticsAbcService>();
     builder.Services.AddScoped<IAnalyticsPayoutsService, AnalyticsPayoutsService>();
     builder.Services.AddScoped<IStocktakeDiffCalculator, StocktakeDiffCalculator>();
+    builder.Services.AddPrintPlanning(builder.Configuration);
     var app = builder.Build();
 
     using (var scope = app.Services.CreateScope())
@@ -859,6 +861,7 @@ try
 
     app.UseHttpsRedirection();
     app.UseCors("CapacitorPolicy");
+    app.UsePrintPlanning();
     app.UseRateLimiter();
     app.UseAuthentication();
     app.UseMiddleware<TelemetryEnrichmentMiddleware>();

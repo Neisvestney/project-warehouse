@@ -1,0 +1,105 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+
+namespace ProjectWarehouse.Server.Features.PrintPlanning.Models;
+
+public sealed record PrintSchedulePeriod(DateTime Start, DateTime End);
+
+public sealed record PrintSchedulePrinter(Guid Id, string Name, PrinterType Type, bool IsActive);
+
+public sealed record PrintScheduleDemand(
+    PrintDemandDto Demand, int UncoveredQuantity, int LateQuantity, DateTime? AvailableAt);
+
+public sealed record PrintScheduleAllocation(
+    Guid DemandId, string ProductName, PrintDemandPriority Priority, DateOnly DueDate,
+    Guid PartId, string PartName, long Quantity, bool IsLate);
+
+public enum PrintSlotReason
+{
+    DuringShift = 0,
+    NextShiftRemoval = 1,
+    CombinedRemoval = 2,
+    Pinned = 3,
+    Manual = 4,
+    InProgress = 5,
+    AwaitingRemoval = 6,
+}
+
+public enum PrintScheduleIssue
+{
+    NoSlot = 0,
+    PrinterUnavailable = 1,
+    OutsideWorkHours = 2,
+    OverlappingBedUse = 3,
+    StartOverdue = 4,
+}
+
+public sealed record PrintScheduleSlot(
+    Guid PrinterId, DateTime StartAt, DateTime PrintEndAt, DateTime? ReleaseAt, DateTime? AvailableAt,
+    PrintSlotReason Reason);
+
+public sealed record PrintScheduleRun(
+    PrintRunDto Run, PrintScheduleSlot? Slot, bool IsPinned, IReadOnlyList<Guid> CompatiblePrinterIds,
+    IReadOnlyList<PrintScheduleIssue> Issues, IReadOnlyList<PrintScheduleAllocation> Allocations);
+
+public enum PrintOperatorTaskKind
+{
+    Start = 0,
+    RecordOutcome = 1,
+    ReleaseBed = 2,
+    Inspect = 3,
+    Assemble = 4,
+    FinishReceipt = 5,
+}
+
+public sealed record PrintOperatorTask(
+    PrintOperatorTaskKind Kind, Guid Id, string Subject, DateTime? ExpectedAt,
+    bool IsReady, bool CanAct, int? Quantity = null);
+
+public sealed record PrintScheduleBoard(
+    string TimeZoneId, DateTime StartsAt, DateTime EndsAt, DateTime AsOf,
+    bool IsWorkScheduleConfigured, bool AllowsUnattendedPrinting,
+    IReadOnlyList<DateTime> DayBoundaries,
+    IReadOnlyList<PrintSchedulePeriod> WorkPeriods, IReadOnlyList<PrintSchedulePrinter> Printers,
+    IReadOnlyList<PrintScheduleRun> Runs, IReadOnlyList<PrintScheduleDemand> Demands,
+    IReadOnlyList<PrintOperatorTask> Tasks);
+
+public sealed class MovePrintScheduleRunRequest
+{
+    [JsonRequired]
+    public Guid RunId { get; init; }
+
+    [JsonRequired]
+    public Guid PrinterId { get; init; }
+
+    [JsonRequired]
+    public DateTimeOffset? StartAt { get; init; }
+
+    [JsonRequired]
+    public bool IsPinned { get; init; }
+}
+
+public sealed class PreviewPrintScheduleRequest
+{
+    public MovePrintScheduleRunRequest? Move { get; init; }
+}
+
+public sealed class AcceptPrintScheduleRequest
+{
+    public MovePrintScheduleRunRequest? Move { get; init; }
+
+    [JsonRequired]
+    public DateTimeOffset AsOf { get; init; }
+
+    [Required, JsonRequired, StringLength(64, MinimumLength = 64)]
+    public string Token { get; init; } = null!;
+}
+
+public sealed record PrintScheduleImpact(
+    PrintDemandDto Demand, DateTime? BeforeAvailableAt, DateTime? AfterAvailableAt,
+    int BeforeUncoveredQuantity, int AfterUncoveredQuantity, int BeforeLateQuantity, int AfterLateQuantity,
+    bool IsNewOrIncreasedDelay);
+
+public sealed record PrintSchedulePreview(
+    PrintScheduleBoard Schedule, IReadOnlyList<PrintScheduleImpact> Impacts, string Token);

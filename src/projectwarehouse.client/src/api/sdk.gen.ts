@@ -367,6 +367,159 @@ import type {
   PermissionsGetAllData,
   PermissionsGetAllErrors,
   PermissionsGetAllResponses,
+  PrintDemandsAcceptData,
+  PrintDemandsAcceptErrors,
+  PrintDemandsAcceptResponses,
+  PrintDemandsCloseData,
+  PrintDemandsCloseErrors,
+  PrintDemandsCloseResponses,
+  PrintDemandsCreateData,
+  PrintDemandsCreateErrors,
+  PrintDemandsCreateResponses,
+  PrintDemandsGetDefaultsData,
+  PrintDemandsGetDefaultsErrors,
+  PrintDemandsGetDefaultsResponses,
+  PrintDemandsGetEligibleData,
+  PrintDemandsGetEligibleErrors,
+  PrintDemandsGetEligibleResponses,
+  PrintDemandsGetPlanData,
+  PrintDemandsGetPlanErrors,
+  PrintDemandsGetPlanResponses,
+  PrintDemandsUpdateData,
+  PrintDemandsUpdateErrors,
+  PrintDemandsUpdateResponses,
+  PrintersCreateData,
+  PrintersCreateErrors,
+  PrintersCreateResponses,
+  PrintersDeleteData,
+  PrintersDeleteErrors,
+  PrintersDeleteResponses,
+  PrintersGetAllData,
+  PrintersGetAllErrors,
+  PrintersGetAllResponses,
+  PrintersGetByIdData,
+  PrintersGetByIdErrors,
+  PrintersGetByIdResponses,
+  PrintersGetWarehousesData,
+  PrintersGetWarehousesErrors,
+  PrintersGetWarehousesResponses,
+  PrintersUpdateData,
+  PrintersUpdateErrors,
+  PrintersUpdateResponses,
+  PrintOutputAssembleData,
+  PrintOutputAssembleErrors,
+  PrintOutputAssembleResponses,
+  PrintOutputGetAssemblyOptionsData,
+  PrintOutputGetAssemblyOptionsErrors,
+  PrintOutputGetAssemblyOptionsResponses,
+  PrintOutputGetPartsData,
+  PrintOutputGetPartsErrors,
+  PrintOutputGetPartsResponses,
+  PrintOutputGetReceiptOptionsData,
+  PrintOutputGetReceiptOptionsErrors,
+  PrintOutputGetReceiptOptionsResponses,
+  PrintOutputGetReleasesData,
+  PrintOutputGetReleasesErrors,
+  PrintOutputGetReleasesResponses,
+  PrintOutputSetPartData,
+  PrintOutputSetPartErrors,
+  PrintOutputSetPartResponses,
+  PrintOutputTransferData,
+  PrintOutputTransferErrors,
+  PrintOutputTransferResponses,
+  PrintPartsCreateData,
+  PrintPartsCreateErrors,
+  PrintPartsCreateResponses,
+  PrintPartsDeleteData,
+  PrintPartsDeleteErrors,
+  PrintPartsDeleteResponses,
+  PrintPartsGetAllData,
+  PrintPartsGetAllErrors,
+  PrintPartsGetAllResponses,
+  PrintPartsUpdateData,
+  PrintPartsUpdateErrors,
+  PrintPartsUpdateResponses,
+  PrintPlatesCreateData,
+  PrintPlatesCreateErrors,
+  PrintPlatesCreateResponses,
+  PrintPlatesDeleteData,
+  PrintPlatesDeleteErrors,
+  PrintPlatesDeleteResponses,
+  PrintPlatesDeleteVersionData,
+  PrintPlatesDeleteVersionErrors,
+  PrintPlatesDeleteVersionResponses,
+  PrintPlatesDownloadGCodeData,
+  PrintPlatesDownloadGCodeErrors,
+  PrintPlatesDownloadGCodeResponses,
+  PrintPlatesGetAllData,
+  PrintPlatesGetAllErrors,
+  PrintPlatesGetAllResponses,
+  PrintPlatesGetByIdData,
+  PrintPlatesGetByIdErrors,
+  PrintPlatesGetByIdResponses,
+  PrintPlatesGetVersionsData,
+  PrintPlatesGetVersionsErrors,
+  PrintPlatesGetVersionsResponses,
+  PrintPlatesPublishVersionData,
+  PrintPlatesPublishVersionErrors,
+  PrintPlatesPublishVersionResponses,
+  PrintPlatesUpdateVersionData,
+  PrintPlatesUpdateVersionErrors,
+  PrintPlatesUpdateVersionResponses,
+  PrintPlatesUploadVersionData,
+  PrintPlatesUploadVersionErrors,
+  PrintPlatesUploadVersionResponses,
+  PrintProductRecipesDeleteData,
+  PrintProductRecipesDeleteErrors,
+  PrintProductRecipesDeleteResponses,
+  PrintProductRecipesGetAllData,
+  PrintProductRecipesGetAllErrors,
+  PrintProductRecipesGetAllResponses,
+  PrintProductRecipesGetByIdData,
+  PrintProductRecipesGetByIdErrors,
+  PrintProductRecipesGetByIdResponses,
+  PrintProductRecipesSaveData,
+  PrintProductRecipesSaveErrors,
+  PrintProductRecipesSaveResponses,
+  PrintRunsBatchCancelData,
+  PrintRunsBatchCancelErrors,
+  PrintRunsBatchCancelResponses,
+  PrintRunsCreateData,
+  PrintRunsCreateErrors,
+  PrintRunsCreateResponses,
+  PrintRunsGetAllData,
+  PrintRunsGetAllErrors,
+  PrintRunsGetAllResponses,
+  PrintRunsGetByIdData,
+  PrintRunsGetByIdErrors,
+  PrintRunsGetByIdResponses,
+  PrintRunsGetVersionOptionsData,
+  PrintRunsGetVersionOptionsErrors,
+  PrintRunsGetVersionOptionsResponses,
+  PrintRunsInspectData,
+  PrintRunsInspectErrors,
+  PrintRunsInspectResponses,
+  PrintRunsReleaseBedData,
+  PrintRunsReleaseBedErrors,
+  PrintRunsReleaseBedResponses,
+  PrintRunsSetOutcomeData,
+  PrintRunsSetOutcomeErrors,
+  PrintRunsSetOutcomeResponses,
+  PrintRunsStartData,
+  PrintRunsStartErrors,
+  PrintRunsStartResponses,
+  PrintRunsUpdateAssignmentData,
+  PrintRunsUpdateAssignmentErrors,
+  PrintRunsUpdateAssignmentResponses,
+  PrintSchedulesAcceptData,
+  PrintSchedulesAcceptErrors,
+  PrintSchedulesAcceptResponses,
+  PrintSchedulesGetData,
+  PrintSchedulesGetErrors,
+  PrintSchedulesGetResponses,
+  PrintSchedulesPreviewData,
+  PrintSchedulesPreviewErrors,
+  PrintSchedulesPreviewResponses,
   RealtimeAcquireLockData,
   RealtimeAcquireLockErrors,
   RealtimeAcquireLockResponses,
@@ -745,6 +898,876 @@ export const getHealth = <ThrowOnError extends boolean = false>(
   (options?.client ?? client).get<GetHealthResponses, unknown, ThrowOnError>({
     url: "/health",
     ...options,
+  });
+
+/**
+ * Show open warehouse demands, their coverage and the additional runs proposed.
+ */
+export const printDemandsGetPlan = <ThrowOnError extends boolean = false>(
+  options: Options<PrintDemandsGetPlanData, ThrowOnError>,
+): RequestResult<PrintDemandsGetPlanResponses, PrintDemandsGetPlanErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintDemandsGetPlanResponses,
+    PrintDemandsGetPlanErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/demands/{warehouseId}/plan", ...options});
+
+/**
+ * Filter forecast rows to products with a recipe and compatible published plate coverage.
+ *
+ * Accepts up to 100 catalog item IDs. Requires print planning management rights in the warehouse.
+ */
+export const printDemandsGetEligible = <ThrowOnError extends boolean = false>(
+  options: Options<PrintDemandsGetEligibleData, ThrowOnError>,
+): RequestResult<PrintDemandsGetEligibleResponses, PrintDemandsGetEligibleErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintDemandsGetEligibleResponses,
+    PrintDemandsGetEligibleErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/demands/{warehouseId}/eligible", ...options});
+
+/**
+ * Suggest the initial deadline and quantity from the warehouse stock forecast.
+ *
+ * Requires permission to manage print demands and view the stock forecast of the warehouse.
+ */
+export const printDemandsGetDefaults = <ThrowOnError extends boolean = false>(
+  options: Options<PrintDemandsGetDefaultsData, ThrowOnError>,
+): RequestResult<PrintDemandsGetDefaultsResponses, PrintDemandsGetDefaultsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintDemandsGetDefaultsResponses,
+    PrintDemandsGetDefaultsErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/demands/{warehouseId}/defaults/{catalogItemId}", ...options});
+
+/**
+ * Create a warehouse demand for an active product with compatible plate coverage.
+ */
+export const printDemandsCreate = <ThrowOnError extends boolean = false>(
+  options: Options<PrintDemandsCreateData, ThrowOnError>,
+): RequestResult<PrintDemandsCreateResponses, PrintDemandsCreateErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintDemandsCreateResponses,
+    PrintDemandsCreateErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/demands/{warehouseId}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Change an open demand's quantity, deadline or priority.
+ */
+export const printDemandsUpdate = <ThrowOnError extends boolean = false>(
+  options: Options<PrintDemandsUpdateData, ThrowOnError>,
+): RequestResult<PrintDemandsUpdateResponses, PrintDemandsUpdateErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    PrintDemandsUpdateResponses,
+    PrintDemandsUpdateErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/demands/{warehouseId}/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Close a demand and release its projected supplies for the remaining open demands.
+ */
+export const printDemandsClose = <ThrowOnError extends boolean = false>(
+  options: Options<PrintDemandsCloseData, ThrowOnError>,
+): RequestResult<PrintDemandsCloseResponses, PrintDemandsCloseErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintDemandsCloseResponses,
+    PrintDemandsCloseErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/demands/{warehouseId}/{id}/close", ...options});
+
+/**
+ * Accept the current proposed additional runs into the manual print queue.
+ *
+ * A stale or already accepted proposal returns 409 `printDemandPlanChanged`.
+ */
+export const printDemandsAccept = <ThrowOnError extends boolean = false>(
+  options: Options<PrintDemandsAcceptData, ThrowOnError>,
+): RequestResult<PrintDemandsAcceptResponses, PrintDemandsAcceptErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintDemandsAcceptResponses,
+    PrintDemandsAcceptErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/demands/{warehouseId}/plan/accept",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * List printers in warehouses available to the caller.
+ *
+ * Requires `print_planning.view`, `print_planning.manage`, `print_planning.confirm_output`,
+ * or their warehouse-scoped variants. Returns 404 when print planning is disabled.
+ */
+export const printersGetAll = <ThrowOnError extends boolean = false>(
+  options?: Options<PrintersGetAllData, ThrowOnError>,
+): RequestResult<PrintersGetAllResponses, PrintersGetAllErrors, ThrowOnError> =>
+  (options?.client ?? client).get<PrintersGetAllResponses, PrintersGetAllErrors, ThrowOnError>({
+    url: "/api/print-planning/printers",
+    ...options,
+  });
+
+/**
+ * Register a printer at a warehouse.
+ *
+ * Requires `print_planning.manage` or `print_planning.manage_assigned` for the target warehouse.
+ * Returns 403 `printerNotAssignedToWarehouse` outside the caller's scope and 422 `warehouseNotFound`
+ * for an unknown warehouse.
+ * With `reuseByName=true`, an active unmanaged registration can reuse a single active printer with
+ * the same name on the warehouse (200). Returns 409 `printerNameUnavailable` if the name matches
+ * only inactive printers or matches multiple active printers.
+ */
+export const printersCreate = <ThrowOnError extends boolean = false>(
+  options: Options<PrintersCreateData, ThrowOnError>,
+): RequestResult<PrintersCreateResponses, PrintersCreateErrors, ThrowOnError> =>
+  (options.client ?? client).post<PrintersCreateResponses, PrintersCreateErrors, ThrowOnError>({
+    url: "/api/print-planning/printers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * List warehouse choices in the print planning module.
+ *
+ * By default returns warehouses the caller can view in print planning. With `forEdit=true`, returns
+ * warehouses the caller can manage through `print_planning.manage` or `print_planning.manage_assigned`.
+ */
+export const printersGetWarehouses = <ThrowOnError extends boolean = false>(
+  options?: Options<PrintersGetWarehousesData, ThrowOnError>,
+): RequestResult<PrintersGetWarehousesResponses, PrintersGetWarehousesErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    PrintersGetWarehousesResponses,
+    PrintersGetWarehousesErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/printers/warehouses", ...options});
+
+/**
+ * Delete a printer without print runs or plate compatibility links.
+ *
+ * Requires management access to the printer's warehouse. Returns 409 `printerInUse` while a print
+ * run or plate version references the printer.
+ */
+export const printersDelete = <ThrowOnError extends boolean = false>(
+  options: Options<PrintersDeleteData, ThrowOnError>,
+): RequestResult<PrintersDeleteResponses, PrintersDeleteErrors, ThrowOnError> =>
+  (options.client ?? client).delete<PrintersDeleteResponses, PrintersDeleteErrors, ThrowOnError>({
+    url: "/api/print-planning/printers/{id}",
+    ...options,
+  });
+
+/**
+ * Get a printer by ID.
+ *
+ * Requires the same permissions as Task&lt;IActionResult&gt; PrintersController.GetAll(Guid? warehouseId, bool? isActive, string? search, int page = 1, int pageSize = 20, CancellationToken ct = default(CancellationToken)). Returns 403 `printerNotAssignedToWarehouse`
+ * when access is scoped to assigned warehouses and the printer belongs to another warehouse.
+ * Returns 404 `printerNotFound` for an unknown printer.
+ */
+export const printersGetById = <ThrowOnError extends boolean = false>(
+  options: Options<PrintersGetByIdData, ThrowOnError>,
+): RequestResult<PrintersGetByIdResponses, PrintersGetByIdErrors, ThrowOnError> =>
+  (options.client ?? client).get<PrintersGetByIdResponses, PrintersGetByIdErrors, ThrowOnError>({
+    url: "/api/print-planning/printers/{id}",
+    ...options,
+  });
+
+/**
+ * Update a printer, including its warehouse and availability.
+ *
+ * Requires `print_planning.manage` or `print_planning.manage_assigned` for both warehouses.
+ * Returns 403 `printerNotAssignedToWarehouse` outside the caller's scope, 404 `printerNotFound`
+ * for an unknown printer and 422 `warehouseNotFound` for an unknown target warehouse.
+ * An omitted type retains the registered printer type.
+ */
+export const printersUpdate = <ThrowOnError extends boolean = false>(
+  options: Options<PrintersUpdateData, ThrowOnError>,
+): RequestResult<PrintersUpdateResponses, PrintersUpdateErrors, ThrowOnError> =>
+  (options.client ?? client).put<PrintersUpdateResponses, PrintersUpdateErrors, ThrowOnError>({
+    url: "/api/print-planning/printers/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * List good parts held at the printers of the selected warehouse.
+ */
+export const printOutputGetParts = <ThrowOnError extends boolean = false>(
+  options: Options<PrintOutputGetPartsData, ThrowOnError>,
+): RequestResult<PrintOutputGetPartsResponses, PrintOutputGetPartsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintOutputGetPartsResponses,
+    PrintOutputGetPartsErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/output/{warehouseId}/parts", ...options});
+
+/**
+ * Record the counted quantity of a good part, including zero.
+ *
+ * Returns 409 `printPartStockChanged` if the counted balance was stale.
+ */
+export const printOutputSetPart = <ThrowOnError extends boolean = false>(
+  options: Options<PrintOutputSetPartData, ThrowOnError>,
+): RequestResult<PrintOutputSetPartResponses, PrintOutputSetPartErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    PrintOutputSetPartResponses,
+    PrintOutputSetPartErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/output/{warehouseId}/parts/{partId}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * List printed products with their assembly capacity from the current good-part balances.
+ */
+export const printOutputGetAssemblyOptions = <ThrowOnError extends boolean = false>(
+  options: Options<PrintOutputGetAssemblyOptionsData, ThrowOnError>,
+): RequestResult<
+  PrintOutputGetAssemblyOptionsResponses,
+  PrintOutputGetAssemblyOptionsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    PrintOutputGetAssemblyOptionsResponses,
+    PrintOutputGetAssemblyOptionsErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/output/{warehouseId}/assembly-options", ...options});
+
+/**
+ * Confirm assembly, consume good parts and transfer the release to the daily receipt when open.
+ *
+ * A repeated `requestId` with the same product and quantity returns the original release.
+ * Returns 409 `printAssemblyInsufficientParts` if the parts have already been used.
+ */
+export const printOutputAssemble = <ThrowOnError extends boolean = false>(
+  options: Options<PrintOutputAssembleData, ThrowOnError>,
+): RequestResult<PrintOutputAssembleResponses, PrintOutputAssembleErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintOutputAssembleResponses,
+    PrintOutputAssembleErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/output/{warehouseId}/assemble",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * List confirmed releases with their transferred and placed quantities.
+ */
+export const printOutputGetReleases = <ThrowOnError extends boolean = false>(
+  options: Options<PrintOutputGetReleasesData, ThrowOnError>,
+): RequestResult<PrintOutputGetReleasesResponses, PrintOutputGetReleasesErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintOutputGetReleasesResponses,
+    PrintOutputGetReleasesErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/output/{warehouseId}/releases", ...options});
+
+/**
+ * List open unplanned receipts eligible for a manual transfer.
+ *
+ * Requires print output confirmation and permission to process receipts in the warehouse.
+ */
+export const printOutputGetReceiptOptions = <ThrowOnError extends boolean = false>(
+  options: Options<PrintOutputGetReceiptOptionsData, ThrowOnError>,
+): RequestResult<
+  PrintOutputGetReceiptOptionsResponses,
+  PrintOutputGetReceiptOptionsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    PrintOutputGetReceiptOptionsResponses,
+    PrintOutputGetReceiptOptionsErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/output/{warehouseId}/receipt-options", ...options});
+
+/**
+ * Assign a waiting release to an eligible receipt in the same warehouse.
+ *
+ * Returns 409 if the receipt is closed or the release has already been sent to another active receipt.
+ */
+export const printOutputTransfer = <ThrowOnError extends boolean = false>(
+  options: Options<PrintOutputTransferData, ThrowOnError>,
+): RequestResult<PrintOutputTransferResponses, PrintOutputTransferErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintOutputTransferResponses,
+    PrintOutputTransferErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/output/{warehouseId}/releases/{id}/transfer",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * List the shared part directory.
+ */
+export const printPartsGetAll = <ThrowOnError extends boolean = false>(
+  options?: Options<PrintPartsGetAllData, ThrowOnError>,
+): RequestResult<PrintPartsGetAllResponses, PrintPartsGetAllErrors, ThrowOnError> =>
+  (options?.client ?? client).get<PrintPartsGetAllResponses, PrintPartsGetAllErrors, ThrowOnError>({
+    url: "/api/print-planning/parts",
+    ...options,
+  });
+
+/**
+ * Create a shared print part.
+ *
+ * Requires unscoped `print_planning.manage`.
+ */
+export const printPartsCreate = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPartsCreateData, ThrowOnError>,
+): RequestResult<PrintPartsCreateResponses, PrintPartsCreateErrors, ThrowOnError> =>
+  (options.client ?? client).post<PrintPartsCreateResponses, PrintPartsCreateErrors, ThrowOnError>({
+    url: "/api/print-planning/parts",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Delete an unused shared print part.
+ *
+ * Returns 409 `printPartInUse` when a recipe, plate version, stock balance or print history references the part.
+ */
+export const printPartsDelete = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPartsDeleteData, ThrowOnError>,
+): RequestResult<PrintPartsDeleteResponses, PrintPartsDeleteErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    PrintPartsDeleteResponses,
+    PrintPartsDeleteErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/parts/{id}", ...options});
+
+/**
+ * Rename a shared print part.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPartNotFound` for an unknown part.
+ */
+export const printPartsUpdate = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPartsUpdateData, ThrowOnError>,
+): RequestResult<PrintPartsUpdateResponses, PrintPartsUpdateErrors, ThrowOnError> =>
+  (options.client ?? client).put<PrintPartsUpdateResponses, PrintPartsUpdateErrors, ThrowOnError>({
+    url: "/api/print-planning/parts/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * List print plates. Draft-only plates are visible to users who manage the shared library.
+ */
+export const printPlatesGetAll = <ThrowOnError extends boolean = false>(
+  options?: Options<PrintPlatesGetAllData, ThrowOnError>,
+): RequestResult<PrintPlatesGetAllResponses, PrintPlatesGetAllErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    PrintPlatesGetAllResponses,
+    PrintPlatesGetAllErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/plates", ...options});
+
+/**
+ * Create a shared print plate.
+ *
+ * Requires unscoped `print_planning.manage`. A plate has a stable name and hosts successive versions.
+ */
+export const printPlatesCreate = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesCreateData, ThrowOnError>,
+): RequestResult<PrintPlatesCreateResponses, PrintPlatesCreateErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintPlatesCreateResponses,
+    PrintPlatesCreateErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/plates",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Delete a shared print plate with no versions.
+ *
+ * Returns 409 `printPlateHasVersions` while the plate has any draft or published version.
+ */
+export const printPlatesDelete = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesDeleteData, ThrowOnError>,
+): RequestResult<PrintPlatesDeleteResponses, PrintPlatesDeleteErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    PrintPlatesDeleteResponses,
+    PrintPlatesDeleteErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/plates/{id}", ...options});
+
+/**
+ * Get a print plate by ID.
+ *
+ * Returns 404 `printPlateNotFound` for an unknown or inaccessible plate.
+ */
+export const printPlatesGetById = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesGetByIdData, ThrowOnError>,
+): RequestResult<PrintPlatesGetByIdResponses, PrintPlatesGetByIdErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintPlatesGetByIdResponses,
+    PrintPlatesGetByIdErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/plates/{id}", ...options});
+
+/**
+ * List versions of a plate in descending version order.
+ *
+ * Drafts are visible to library managers. Compatibility names and IDs respect the caller's printer scope.
+ */
+export const printPlatesGetVersions = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesGetVersionsData, ThrowOnError>,
+): RequestResult<PrintPlatesGetVersionsResponses, PrintPlatesGetVersionsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintPlatesGetVersionsResponses,
+    PrintPlatesGetVersionsErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/plates/{id}/versions", ...options});
+
+/**
+ * Upload a G-code file as a new draft version of a plate.
+ *
+ * Requires unscoped `print_planning.manage`. Send `file` as multipart/form-data.
+ * The upload is stored unchanged with a SHA-256 digest. Accepts text .gcode and .gco files
+ * within the configured file size limit and a 32 MiB request limit.
+ * Returns 404 `printPlateNotFound` for an unknown plate, or 422 `dataFileEmpty`,
+ * `dataFileTooLarge`, `dataFileTypeNotAllowed` or `dataFileStorageError` for rejected uploads.
+ */
+export const printPlatesUploadVersion = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesUploadVersionData, ThrowOnError>,
+): RequestResult<PrintPlatesUploadVersionResponses, PrintPlatesUploadVersionErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintPlatesUploadVersionResponses,
+    PrintPlatesUploadVersionErrors,
+    ThrowOnError
+  >({
+    ...formDataBodySerializer,
+    url: "/api/print-planning/plates/{id}/versions",
+    ...options,
+    headers: {
+      "Content-Type": null,
+      ...options.headers,
+    },
+  });
+
+/**
+ * Delete a draft plate version.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
+ * version and 409 `printPlateVersionPublished` if the version was published.
+ */
+export const printPlatesDeleteVersion = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesDeleteVersionData, ThrowOnError>,
+): RequestResult<PrintPlatesDeleteVersionResponses, PrintPlatesDeleteVersionErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    PrintPlatesDeleteVersionResponses,
+    PrintPlatesDeleteVersionErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/plates/versions/{id}", ...options});
+
+/**
+ * Set the duration, expected output and printer compatibility of a draft version.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
+ * version, 409 `printPlateVersionPublished` for a published version, and 422 `printPartNotFound` or
+ * `printerNotFound` for unknown references.
+ */
+export const printPlatesUpdateVersion = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesUpdateVersionData, ThrowOnError>,
+): RequestResult<PrintPlatesUpdateVersionResponses, PrintPlatesUpdateVersionErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    PrintPlatesUpdateVersionResponses,
+    PrintPlatesUpdateVersionErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/plates/versions/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Publish a complete version and retire the previously active version of this plate.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
+ * version and 409 `printPlateVersionIncomplete` when draft parameters are missing.
+ */
+export const printPlatesPublishVersion = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesPublishVersionData, ThrowOnError>,
+): RequestResult<
+  PrintPlatesPublishVersionResponses,
+  PrintPlatesPublishVersionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PrintPlatesPublishVersionResponses,
+    PrintPlatesPublishVersionErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/plates/versions/{id}/publish", ...options});
+
+/**
+ * Download the immutable G-code bytes for manual transfer to a printer.
+ *
+ * Draft files are visible to library managers. Returns 404 for an unavailable version or missing file.
+ */
+export const printPlatesDownloadGCode = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesDownloadGCodeData, ThrowOnError>,
+): RequestResult<PrintPlatesDownloadGCodeResponses, PrintPlatesDownloadGCodeErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintPlatesDownloadGCodeResponses,
+    PrintPlatesDownloadGCodeErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/plates/versions/{id}/g-code", ...options});
+
+/**
+ * List the shared product compositions.
+ */
+export const printProductRecipesGetAll = <ThrowOnError extends boolean = false>(
+  options?: Options<PrintProductRecipesGetAllData, ThrowOnError>,
+): RequestResult<
+  PrintProductRecipesGetAllResponses,
+  PrintProductRecipesGetAllErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    PrintProductRecipesGetAllResponses,
+    PrintProductRecipesGetAllErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/recipes", ...options});
+
+/**
+ * Delete the print composition of a product without open print demands.
+ *
+ * Returns 409 `printProductRecipeHasOpenDemands` while any warehouse has an open demand for the product.
+ */
+export const printProductRecipesDelete = <ThrowOnError extends boolean = false>(
+  options: Options<PrintProductRecipesDeleteData, ThrowOnError>,
+): RequestResult<
+  PrintProductRecipesDeleteResponses,
+  PrintProductRecipesDeleteErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    PrintProductRecipesDeleteResponses,
+    PrintProductRecipesDeleteErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/recipes/{id}", ...options});
+
+/**
+ * Get the print composition of a catalog product.
+ *
+ * Returns 404 `printProductRecipeNotFound` if the product has no composition.
+ */
+export const printProductRecipesGetById = <ThrowOnError extends boolean = false>(
+  options: Options<PrintProductRecipesGetByIdData, ThrowOnError>,
+): RequestResult<
+  PrintProductRecipesGetByIdResponses,
+  PrintProductRecipesGetByIdErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    PrintProductRecipesGetByIdResponses,
+    PrintProductRecipesGetByIdErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/recipes/{id}", ...options});
+
+/**
+ * Set the complete print composition of a catalog product.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `catalogItemNotFound` for an unknown
+ * product and 422 `printPartNotFound` for unknown parts. Components must be distinct.
+ */
+export const printProductRecipesSave = <ThrowOnError extends boolean = false>(
+  options: Options<PrintProductRecipesSaveData, ThrowOnError>,
+): RequestResult<PrintProductRecipesSaveResponses, PrintProductRecipesSaveErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    PrintProductRecipesSaveResponses,
+    PrintProductRecipesSaveErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/recipes/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * List manual print runs in the caller's warehouses.
+ *
+ * Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.
+ */
+export const printRunsGetAll = <ThrowOnError extends boolean = false>(
+  options?: Options<PrintRunsGetAllData, ThrowOnError>,
+): RequestResult<PrintRunsGetAllResponses, PrintRunsGetAllErrors, ThrowOnError> =>
+  (options?.client ?? client).get<PrintRunsGetAllResponses, PrintRunsGetAllErrors, ThrowOnError>({
+    url: "/api/print-planning/runs",
+    ...options,
+  });
+
+/**
+ * Assign a published plate version to a printer in a warehouse.
+ *
+ * The warehouse is fixed on the run. Returns 422 `printPrinterUnavailable`,
+ * `printPrinterIncompatible`, `printPlateVersionNotPublished` or
+ * `printPlateVersionRetired` for an invalid assignment.
+ */
+export const printRunsCreate = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsCreateData, ThrowOnError>,
+): RequestResult<PrintRunsCreateResponses, PrintRunsCreateErrors, ThrowOnError> =>
+  (options.client ?? client).post<PrintRunsCreateResponses, PrintRunsCreateErrors, ThrowOnError>({
+    url: "/api/print-planning/runs",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Get a print run and its version snapshot.
+ *
+ * Returns 404 `printRunNotFound` for an unknown run.
+ */
+export const printRunsGetById = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsGetByIdData, ThrowOnError>,
+): RequestResult<PrintRunsGetByIdResponses, PrintRunsGetByIdErrors, ThrowOnError> =>
+  (options.client ?? client).get<PrintRunsGetByIdResponses, PrintRunsGetByIdErrors, ThrowOnError>({
+    url: "/api/print-planning/runs/{id}",
+    ...options,
+  });
+
+/**
+ * Find active published plate versions compatible with a printer in this warehouse.
+ *
+ * An unavailable printer returns 422 `printPrinterUnavailable`. Use `plateId` to limit the choices
+ * to versions of a run's plate. Use `runId` to also include the version already assigned to that
+ * pending run, when compatible.
+ */
+export const printRunsGetVersionOptions = <ThrowOnError extends boolean = false>(
+  options?: Options<PrintRunsGetVersionOptionsData, ThrowOnError>,
+): RequestResult<
+  PrintRunsGetVersionOptionsResponses,
+  PrintRunsGetVersionOptionsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    PrintRunsGetVersionOptionsResponses,
+    PrintRunsGetVersionOptionsErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/runs/version-options", ...options});
+
+/**
+ * Change a pending run's printer or switch to another published version of the same plate.
+ *
+ * The warehouse stays fixed. Returns 409 `printRunInvalidState` once the run has started or ended,
+ * and 422 for an unavailable printer or an incompatible or unpublished version.
+ */
+export const printRunsUpdateAssignment = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsUpdateAssignmentData, ThrowOnError>,
+): RequestResult<
+  PrintRunsUpdateAssignmentResponses,
+  PrintRunsUpdateAssignmentErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    PrintRunsUpdateAssignmentResponses,
+    PrintRunsUpdateAssignmentErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/runs/{id}/assignment",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Record a manual start and reserve the printer bed.
+ *
+ * Returns 409 `printPrinterBedOccupied` until the previous run's bed has been released.
+ */
+export const printRunsStart = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsStartData, ThrowOnError>,
+): RequestResult<PrintRunsStartResponses, PrintRunsStartErrors, ThrowOnError> =>
+  (options.client ?? client).post<PrintRunsStartResponses, PrintRunsStartErrors, ThrowOnError>({
+    url: "/api/print-planning/runs/{id}/start",
+    ...options,
+  });
+
+/**
+ * Record completion, cancellation or failure. A started run keeps the bed occupied.
+ *
+ * Before start only cancellation is valid, and it does not occupy the bed.
+ * Returns 409 `printRunInvalidState` for an outcome unavailable in the current state.
+ */
+export const printRunsSetOutcome = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsSetOutcomeData, ThrowOnError>,
+): RequestResult<PrintRunsSetOutcomeResponses, PrintRunsSetOutcomeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintRunsSetOutcomeResponses,
+    PrintRunsSetOutcomeErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/runs/{id}/outcome",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Cancel pending print runs in one request.
+ *
+ * Returns the successful IDs and a separate error for each run that could not be canceled.
+ */
+export const printRunsBatchCancel = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsBatchCancelData, ThrowOnError>,
+): RequestResult<PrintRunsBatchCancelResponses, PrintRunsBatchCancelErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintRunsBatchCancelResponses,
+    PrintRunsBatchCancelErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/runs/batch-cancel",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Confirm that the operator removed the parts or cleared the printer bed.
+ *
+ * Returns 409 `printRunInvalidState` if the run has no recorded start or outcome.
+ */
+export const printRunsReleaseBed = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsReleaseBedData, ThrowOnError>,
+): RequestResult<PrintRunsReleaseBedResponses, PrintRunsReleaseBedErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintRunsReleaseBedResponses,
+    PrintRunsReleaseBedErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/runs/{id}/release-bed", ...options});
+
+/**
+ * Confirm good and rejected parts after removing the finished or interrupted print.
+ *
+ * Requires `print_planning.confirm_output` or its assigned variant. A repeated identical
+ * inspection succeeds without adding stock again. Returns 409 `printOutputAlreadyInspected`
+ * for a conflicting repeat, or `printRunInvalidState` before the bed is released.
+ */
+export const printRunsInspect = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsInspectData, ThrowOnError>,
+): RequestResult<PrintRunsInspectResponses, PrintRunsInspectErrors, ThrowOnError> =>
+  (options.client ?? client).post<PrintRunsInspectResponses, PrintRunsInspectErrors, ThrowOnError>({
+    url: "/api/print-planning/runs/{id}/inspection",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Show the warehouse's accepted schedule, current bed occupancy and operator tasks.
+ */
+export const printSchedulesGet = <ThrowOnError extends boolean = false>(
+  options: Options<PrintSchedulesGetData, ThrowOnError>,
+): RequestResult<PrintSchedulesGetResponses, PrintSchedulesGetErrors, ThrowOnError> =>
+  (options.client ?? client).get<PrintSchedulesGetResponses, PrintSchedulesGetErrors, ThrowOnError>(
+    {url: "/api/print-planning/schedule/{warehouseId}", ...options},
+  );
+
+/**
+ * Preview a recalculation or a manual move, including changed demand availability.
+ *
+ * Returns 422 `printScheduleSlotUnavailable` for an invalid explicit move.
+ */
+export const printSchedulesPreview = <ThrowOnError extends boolean = false>(
+  options: Options<PrintSchedulesPreviewData, ThrowOnError>,
+): RequestResult<PrintSchedulesPreviewResponses, PrintSchedulesPreviewErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintSchedulesPreviewResponses,
+    PrintSchedulesPreviewErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/schedule/{warehouseId}/preview",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Apply a complete preview without modifying started or implicitly moving pinned runs.
+ *
+ * Returns 409 `printScheduleChanged` when the snapshot has changed or expired.
+ */
+export const printSchedulesAccept = <ThrowOnError extends boolean = false>(
+  options: Options<PrintSchedulesAcceptData, ThrowOnError>,
+): RequestResult<PrintSchedulesAcceptResponses, PrintSchedulesAcceptErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintSchedulesAcceptResponses,
+    PrintSchedulesAcceptErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/schedule/{warehouseId}/accept",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
   });
 
 /**
@@ -1240,6 +2263,7 @@ export const authChangeOwnPassword = <ThrowOnError extends boolean = false>(
  * unioned with direct ones — read from the database per call, not from the token's claims.
  * `assignedWarehouseIds` is what the `_assigned` permissions are scoped by, so the client can
  * gate warehouse-bound UI the same way the server gates the request.
+ * `features` carries the server's startup module switches.
  * Returns 401 `tokenInvalid` for a token with no usable `sub` claim, and 404
  * `userNotFound` if the user was deleted while the token was still valid.
  */
@@ -1444,6 +2468,7 @@ export const catalogGetById = <ThrowOnError extends boolean = false>(
  * * 422 dataFileNotFound (fields mainImageFileId, images,
  * children.mainImageFileId, children.images) — a referenced upload no longer exists
  * * 409 catalogItemIsInUse — a child removed from children is still stored in a warehouse
+ * * 409 catalogItemHasHistory — a removed child has print demand history
  */
 export const catalogUpdate = <ThrowOnError extends boolean = false>(
   options: Options<CatalogUpdateData, ThrowOnError>,
@@ -5786,7 +6811,10 @@ export const warehousesGetForSelect = <ThrowOnError extends boolean = false>(
 /**
  * Delete a warehouse and all its storage places.
  *
- * Returns 409 `warehouseHasItems` if the warehouse contains any stored items.
+ * Returns 409 `warehouseHasItems` if the warehouse contains any stored items, or
+ * `warehouseHasPrinters` if a printer is registered at this warehouse, `warehouseHasPrintRuns`
+ * if it has print run history, `warehouseHasPrintOutput` if it has print output history,
+ * or `warehouseHasPrintDemand` if it has print demand history.
  * Requires `warehouses.edit` or `warehouses.edit_assigned` (assigned warehouses only).
  */
 export const warehousesDelete = <ThrowOnError extends boolean = false>(

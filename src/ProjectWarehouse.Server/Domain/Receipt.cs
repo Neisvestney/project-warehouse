@@ -14,6 +14,7 @@ public class Receipt : ITaggedWarehouseDocument<ReceiptTag>
     public string? Name { get; set; }
     public ReceiptReason Reason { get; set; }
     public ReceiptStatus Status { get; set; } = ReceiptStatus.Draft;
+    public bool IsUnplanned { get; set; }
     public string? Notes { get; set; }
     public DateOnly? PlannedDeliveryDate { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

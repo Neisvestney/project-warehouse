@@ -24,6 +24,9 @@ import Inventory2Icon from "@mui/icons-material/Inventory2";
 import SwapVertIcon from "@mui/icons-material/SwapVert";
 import InsightsIcon from "@mui/icons-material/Insights";
 import BusinessIcon from "@mui/icons-material/Business";
+import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturing";
+import FactoryOutlinedIcon from "@mui/icons-material/FactoryOutlined";
+import ViewInArOutlinedIcon from "@mui/icons-material/ViewInArOutlined";
 import React from "react";
 import {Chip, Typography} from "@mui/material";
 import ReceiptStatusChip from "@/components/receipts/ReceiptStatusChip.tsx";
@@ -92,6 +95,51 @@ export const entitiesTypes: Record<AppEntityType, EntityTypeConfig> = {
         <Typography>Товаров: {(e.additionalFields?.totalItemsCount as number) || "—"}</Typography>
       </>
     ),
+  },
+  printer: {
+    linkTemplate: "/print-planning/printers",
+    typeName: "3D-принтер",
+    icon: <PrecisionManufacturingIcon />,
+  },
+  printPart: {
+    linkTemplate: "/print-planning/library?tab=parts",
+    typeName: "Деталь печати",
+    icon: <ViewInArOutlinedIcon />,
+  },
+  printProductRecipe: {
+    linkTemplate: "/print-planning/library?tab=recipes",
+    typeName: "Состав товара для печати",
+    icon: <InventoryIcon />,
+  },
+  printPlate: {
+    linkTemplate: "/print-planning/library/plates/{id}",
+    typeName: "Печатная плата",
+    icon: <ViewInArOutlinedIcon />,
+  },
+  printPlateVersion: {
+    linkTemplate: "/print-planning/library",
+    typeName: "Версия печатной платы",
+    icon: <ViewInArOutlinedIcon />,
+  },
+  printRun: {
+    linkTemplate: "/print-planning/runs",
+    typeName: "Прогон печати",
+    icon: <FactoryOutlinedIcon />,
+  },
+  printPartStock: {
+    linkTemplate: "/print-planning/output",
+    typeName: "Остаток детали у принтеров",
+    icon: <InventoryIcon />,
+  },
+  printAssemblyRelease: {
+    linkTemplate: "/print-planning/output?tab=releases",
+    typeName: "Выпуск печати",
+    icon: <Inventory2Icon />,
+  },
+  printDemand: {
+    linkTemplate: "/print-planning/demands",
+    typeName: "Потребность в печати",
+    icon: <FactoryOutlinedIcon />,
   },
   storagePlaceNode: {
     linkTemplate: "no-link",

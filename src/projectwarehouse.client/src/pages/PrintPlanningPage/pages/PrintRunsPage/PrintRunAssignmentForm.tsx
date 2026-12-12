@@ -1,0 +1,324 @@
+import {useState} from "react";
+import {
+  Alert,
+  Autocomplete,
+  Button,
+  DialogActions,
+  DialogContent,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+import {useQuery} from "@tanstack/react-query";
+import {Controller, useForm, useWatch} from "react-hook-form";
+import {
+  printRunsGetVersionOptionsOptions,
+  printersGetAllOptions,
+  printersGetWarehousesOptions,
+} from "@/api/@tanstack/react-query.gen";
+import type {
+  CreatePrintRunRequest,
+  PrintPrinterOption,
+  PrintRunDto,
+  PrintVersionOption,
+} from "@/api/types.gen";
+import {
+  printPlanningManage,
+  printPlanningManageAssigned,
+} from "@/features/printPlanning/permissions";
+import {printerOptionLabel} from "@/features/printPlanning/printerTypes";
+import {useDebounce} from "@/hooks/useDebounce";
+import {useHasWarehousePermission} from "@/hooks/usePermission";
+import {useRhfApiErrors} from "@/hooks/useRhfApiErrors";
+import {extractErrorMessage} from "@/utils/errorUtils";
+
+type Props = {
+  run: PrintRunDto | null;
+  selectedWarehouseId: string | null;
+  busy: boolean;
+  onClose: () => void;
+  onCreatePrinter: (
+    warehouseId: string,
+    name: string,
+    onSuccess: (printer: PrintPrinterOption) => void,
+    onError: (error: unknown) => void,
+  ) => void;
+  onSave: (request: CreatePrintRunRequest, onError: (error: unknown) => void) => void;
+};
+
+type PrinterChoice = PrintPrinterOption | {createName: string};
+
+function versionLabel(version: PrintVersionOption): string {
+  return `${version.plateName} · версия ${version.number}`;
+}
+
+export default function PrintRunAssignmentForm({
+  run,
+  selectedWarehouseId,
+  busy,
+  onClose,
+  onCreatePrinter,
+  onSave,
+}: Props) {
+  const [printerInput, setPrinterInput] = useState<string | null>(null);
+  const [versionSearch, setVersionSearch] = useState("");
+  const printerSearch = printerInput?.trim() ?? "";
+  const printerFilter = useDebounce(printerSearch);
+  const versionFilter = useDebounce(versionSearch);
+  const warehouses = useQuery(printersGetWarehousesOptions({query: {forEdit: true}}));
+  const initialWarehouse =
+    warehouses.data?.find((warehouse) => warehouse.id === selectedWarehouseId) ??
+    (warehouses.data?.length === 1 ? warehouses.data[0] : null);
+  const form = useForm({
+    defaultValues: {
+      warehouseId: run?.warehouseId ?? initialWarehouse?.id ?? "",
+      printerId: run
+        ? {id: run.printerId, name: run.printerName, type: run.printerType}
+        : (null as PrintPrinterOption | null),
+      plateVersionId: run
+        ? {
+            id: run.plateVersionId,
+            plateName: run.plateName,
+            number: run.plateVersionNumber,
+            durationMinutes: run.durationMinutes,
+            fileName: run.fileName,
+            outputs: run.expectedOutputs,
+          }
+        : (null as PrintVersionOption | null),
+    },
+  });
+  const warehouseId = useWatch({control: form.control, name: "warehouseId"});
+  const canCreatePrinter = useHasWarehousePermission(
+    printPlanningManage,
+    printPlanningManageAssigned,
+    warehouseId || undefined,
+  );
+  const printer = useWatch({control: form.control, name: "printerId"});
+  const version = useWatch({control: form.control, name: "plateVersionId"});
+  const printers = useQuery({
+    ...printersGetAllOptions({
+      query: {warehouseId, isActive: true, search: printerFilter || undefined},
+    }),
+    enabled: !!warehouseId,
+    meta: {suppressGlobalError: true},
+  });
+  const versions = useQuery({
+    ...printRunsGetVersionOptionsOptions({
+      query: {
+        warehouseId,
+        printerId: printer?.id,
+        plateId: run?.plateId,
+        runId: run?.id,
+        search: versionFilter || undefined,
+      },
+    }),
+    enabled: !!warehouseId && !!printer,
+    retry: false,
+    meta: {suppressGlobalError: true},
+  });
+  const {setApiError} = useRhfApiErrors(form);
+  const fieldError =
+    form.formState.errors.warehouseId?.message ||
+    form.formState.errors.printerId?.message ||
+    form.formState.errors.plateVersionId?.message ||
+    form.formState.errors.root?.message;
+
+  function selectPrinter(selected: PrintPrinterOption | null) {
+    form.setValue("printerId", selected, {shouldDirty: true});
+    form.clearErrors("printerId");
+    form.setValue("plateVersionId", null);
+    setPrinterInput(null);
+    setVersionSearch("");
+  }
+
+  return (
+    <form
+      onSubmit={form.handleSubmit((value) => {
+        if (
+          !busy &&
+          printerInput === null &&
+          value.warehouseId &&
+          value.printerId &&
+          value.plateVersionId
+        ) {
+          onSave(
+            {
+              warehouseId: value.warehouseId,
+              printerId: value.printerId.id,
+              plateVersionId: value.plateVersionId.id,
+            },
+            setApiError,
+          );
+        }
+      })}
+    >
+      <DialogContent>
+        <Stack spacing={2} sx={{pt: 1}}>
+          {run ? (
+            <Typography>{run.warehouseName}</Typography>
+          ) : (
+            <Controller
+              control={form.control}
+              name="warehouseId"
+              rules={{required: "Выберите склад"}}
+              render={({field}) => (
+                <Autocomplete
+                  value={warehouses.data?.find(({id}) => id === field.value) ?? null}
+                  options={warehouses.data ?? []}
+                  loading={warehouses.isFetching}
+                  disabled={busy}
+                  getOptionLabel={(item) => item.name}
+                  getOptionKey={(item) => item.id}
+                  onChange={(_, selected) => {
+                    field.onChange(selected?.id ?? "");
+                    selectPrinter(null);
+                  }}
+                  noOptionsText="Нет доступных складов"
+                  loadingText="Загрузка складов…"
+                  renderInput={(params) => <TextField {...params} label="Склад" />}
+                />
+              )}
+            />
+          )}
+          <Controller
+            control={form.control}
+            name="printerId"
+            rules={{required: "Выберите принтер"}}
+            render={({field}) => {
+              const choices: PrinterChoice[] = [
+                ...withSelected<PrintPrinterOption>(printers.data?.items, field.value),
+              ];
+              if (
+                canCreatePrinter &&
+                printerSearch.length > 0 &&
+                printerSearch.length <= 100 &&
+                printerSearch === printerFilter &&
+                printers.isSuccess &&
+                !printers.isFetching &&
+                !choices.some(
+                  (choice) =>
+                    "name" in choice && choice.name.toLowerCase() === printerSearch.toLowerCase(),
+                )
+              ) {
+                choices.push({createName: printerSearch});
+              }
+
+              return (
+                <Autocomplete<PrinterChoice>
+                  value={field.value}
+                  inputValue={printerInput ?? (field.value ? printerOptionLabel(field.value) : "")}
+                  options={choices}
+                  filterOptions={(choices) => choices}
+                  loading={printers.isFetching}
+                  disabled={busy || !warehouseId}
+                  getOptionLabel={(item) =>
+                    "createName" in item
+                      ? `Создать неуправляемый «${item.createName}»`
+                      : printerOptionLabel(item)
+                  }
+                  getOptionKey={(item) => ("createName" in item ? "" : item.id)}
+                  isOptionEqualToValue={(item, selected) =>
+                    "id" in item && "id" in selected && item.id === selected.id
+                  }
+                  onChange={(_, selected) => {
+                    if (selected && "createName" in selected) {
+                      if (!canCreatePrinter || busy) return;
+                      form.clearErrors("printerId");
+                      onCreatePrinter(
+                        warehouseId,
+                        selected.createName,
+                        (created) => {
+                          if (form.getValues("warehouseId") === warehouseId) selectPrinter(created);
+                        },
+                        (error) => {
+                          if (form.getValues("warehouseId") === warehouseId) {
+                            form.setError("printerId", {
+                              type: "server",
+                              message: extractErrorMessage(error),
+                            });
+                          }
+                        },
+                      );
+                    } else {
+                      selectPrinter(selected);
+                    }
+                  }}
+                  onInputChange={(_, text, reason) => {
+                    if (reason === "input" || reason === "clear")
+                      setPrinterInput(text.slice(0, 200));
+                  }}
+                  noOptionsText="Активные принтеры не найдены"
+                  loadingText="Поиск принтеров…"
+                  renderInput={(params) => <TextField {...params} label="Принтер" />}
+                />
+              );
+            }}
+          />
+          <Controller
+            control={form.control}
+            name="plateVersionId"
+            rules={{required: "Выберите версию платы"}}
+            render={({field}) => (
+              <Autocomplete
+                value={field.value}
+                options={withSelected(versions.data?.items, field.value)}
+                filterOptions={(choices) => choices}
+                loading={versions.isFetching}
+                disabled={busy || !printer}
+                getOptionLabel={versionLabel}
+                getOptionKey={(item) => item.id}
+                isOptionEqualToValue={(item, selected) => item.id === selected.id}
+                onChange={(_, selected) => field.onChange(selected)}
+                onInputChange={(_, text, reason) => {
+                  if (reason === "input" || reason === "clear")
+                    setVersionSearch(text.slice(0, 200));
+                }}
+                noOptionsText="Совместимые версии не найдены"
+                loadingText="Поиск версий…"
+                renderInput={(params) => <TextField {...params} label="Версия платы" />}
+              />
+            )}
+          />
+          {version && (
+            <Stack spacing={0.5} sx={{color: "text.secondary"}}>
+              <Typography variant="body2" sx={{overflowWrap: "anywhere"}}>
+                {version.fileName} · {version.durationMinutes} мин
+              </Typography>
+              <Typography variant="body2">
+                {version.outputs.map((part) => `${part.partName} × ${part.quantity}`).join(", ")}
+              </Typography>
+            </Stack>
+          )}
+          {printers.isLoadingError && <Alert severity="error">Не удалось загрузить принтеры</Alert>}
+          {versions.isLoadingError && (
+            <Alert severity="error">
+              Не удалось подобрать версии. Проверьте, что принтер активен и находится на складе
+              прогона.
+            </Alert>
+          )}
+          {fieldError && <Alert severity="error">{fieldError}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>
+          Отмена
+        </Button>
+        <Button
+          type="submit"
+          variant="contained"
+          loading={busy}
+          disabled={printerInput !== null || !version || versions.isLoadingError}
+        >
+          Сохранить
+        </Button>
+      </DialogActions>
+    </form>
+  );
+}
+
+function withSelected<T extends {id: string}>(items: T[] | undefined, selected: T | null): T[] {
+  const options = items ?? [];
+  return selected && !options.some((option) => option.id === selected.id)
+    ? [selected, ...options]
+    : options;
+}

@@ -204,6 +204,11 @@ function ReceiptPage() {
 
   const updateLocalReceipt = (updated: ReceiptDto) => {
     queryClient.setQueryData(queryKey, updated);
+    if (updated.items.some((item) => item.isProductionOutput)) {
+      void queryClient.invalidateQueries({
+        queryKey: byOperation("printOutputGetReleases", {path: {warehouseId: updated.warehouseId}}),
+      });
+    }
   };
 
   // Mutations write the DTO straight back, so refreshing has to invalidate rather than reuse that path.

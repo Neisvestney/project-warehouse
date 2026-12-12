@@ -85,6 +85,7 @@ function CatalogItemCell({item, onOpen}: {item: ReceiptItemDto; onOpen: (id: str
     <CatalogItemLink catalogItemId={item.catalogItemId} onOpen={onOpen}>
       <CatalogItemTypeChip type={item.catalogItem.type} />
       <Typography variant="body2">{item.catalogItem.fullName}</Typography>
+      {item.isProductionOutput && <Chip size="small" label="Выпуск производства" />}
     </CatalogItemLink>
   );
 }
@@ -151,6 +152,8 @@ function ReceivedCountInput({
       setResetKey((k) => k + 1);
     },
   });
+
+  if (item.isProductionOutput) return <>{item.receivedCount ?? "—"}</>;
 
   return (
     <ClampedIntegerField
@@ -496,7 +499,11 @@ function ReceiptItemsSection({receipt, onUpdate, onEditingChange}: ReceiptItemsS
     meta: {suppressGlobalError: true},
   });
 
-  const receiptCatalogIds = useMemo(() => new Set(items.map((i) => i.catalogItemId)), [items]);
+  const receiptCatalogIds = useMemo(
+    () =>
+      new Set(items.filter((item) => !item.isProductionOutput).map((item) => item.catalogItemId)),
+    [items],
+  );
 
   const visibleItems = useMemo(() => {
     if (!isSearchActive) return items;

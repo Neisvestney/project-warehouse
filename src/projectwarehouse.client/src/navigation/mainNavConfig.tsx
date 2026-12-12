@@ -1,7 +1,8 @@
 import React from "react";
 import InsightsIcon from "@mui/icons-material/Insights";
+import PrintIcon from "@mui/icons-material/Print";
 import SettingsIcon from "@mui/icons-material/Settings";
-import type {PermissionName} from "@/api/types.gen";
+import type {AuthFeatures, PermissionName} from "@/api/types.gen";
 import {isGroup} from "@/layouts/SidebarLayout/navItems.ts";
 import type {SidebarNavItem, SidebarNavSection} from "@/layouts/SidebarLayout/navItems.ts";
 import {catalogSections} from "@/pages/CatalogPage/catalogConfig.tsx";
@@ -11,6 +12,7 @@ import {settingsSections} from "@/pages/SettingsPage/settingsConfig.tsx";
 import {storageSections} from "@/pages/StoragePage/storageConfig.tsx";
 import {operationsSections} from "@/pages/OperationsPage/operationsConfig.tsx";
 import {analyticsSections} from "@/pages/AnalyticsPage/analyticsConfig.tsx";
+import {printPlanningModule} from "@/pages/PrintPlanningPage/PrintPlanningConfig.tsx";
 import {toNavItems} from "./navSection.ts";
 import type {NavModule} from "./navSection.ts";
 
@@ -45,7 +47,15 @@ export const mainNavBlocks: MainNavNode[][] = [
       showIf: (p) => p.includes("warehouses.view") || p.includes("warehouses.view_assigned"),
     },
   ],
-  [{kind: "rows", module: {basePath: "/operations", sections: operationsSections}}],
+  [
+    {kind: "rows", module: {basePath: "/operations", sections: operationsSections}},
+    {
+      kind: "group",
+      label: "3D-печать",
+      icon: <PrintIcon fontSize="small" />,
+      module: printPlanningModule,
+    },
+  ],
   [
     {kind: "rows", module: {basePath: "", sections: marketplacesSections}},
     {kind: "rows", module: {basePath: "", sections: organizationsSections}},
@@ -64,7 +74,14 @@ export const mainNavBlocks: MainNavNode[][] = [
   ],
 ];
 
-function resolveNode(node: MainNavNode, permissions: PermissionName[]): SidebarNavItem[] {
+function resolveNode(
+  node: MainNavNode,
+  permissions: PermissionName[],
+  features?: AuthFeatures,
+): SidebarNavItem[] {
+  const {requiredFeature} = node.module;
+  if (requiredFeature && !features?.[requiredFeature]) return [];
+
   const items = toNavItems(node.module.sections, permissions, node.module.basePath);
   if (node.kind === "rows") {
     return !node.showIf || node.showIf(permissions) ? items : [];
@@ -75,11 +92,14 @@ function resolveNode(node: MainNavNode, permissions: PermissionName[]): SidebarN
     : [];
 }
 
-export function resolveMainNav(permissions: PermissionName[]): SidebarNavSection[] {
+export function resolveMainNav(
+  permissions: PermissionName[],
+  features?: AuthFeatures,
+): SidebarNavSection[] {
   return mainNavBlocks
     .map((block, i) => ({
       key: String(i),
-      items: block.flatMap((node) => resolveNode(node, permissions)),
+      items: block.flatMap((node) => resolveNode(node, permissions, features)),
     }))
     .filter((section) => section.items.length > 0);
 }

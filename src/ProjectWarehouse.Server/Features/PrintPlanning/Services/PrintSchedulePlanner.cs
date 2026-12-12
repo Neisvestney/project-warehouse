@@ -1,0 +1,236 @@
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Models;
+
+namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
+
+internal sealed record PrintScheduleRunInput(
+    PrintRunDto Run, IReadOnlyList<Guid> CompatiblePrinterIds, PrintDemandPriority Priority, DateOnly? DueDate,
+    DateTime? ScheduleUpdatedAt);
+
+internal sealed record PrintScheduleOccupancy(
+    Guid PrinterId, DateTime StartedAt, DateTime? EndedAt, int DurationMinutes);
+
+internal sealed record PrintSchedulePlacement(
+    PrintScheduleRunInput Input, PrintScheduleSlot? Slot, bool IsPinned, IReadOnlyList<PrintScheduleIssue> Issues);
+
+internal sealed class PrintSchedulePlanner(
+    IReadOnlyList<PrintSchedulePeriod> work, TimeZoneInfo zone, DateTime now, DateTime horizon, bool unattended)
+{
+    private const int RemovalMinutes = 5;
+    private const int HandlingMinutes = 15;
+    private const int CombineWithinMinutes = 10;
+
+    internal IReadOnlyList<PrintSchedulePlacement> Build(
+        IReadOnlyList<PrintScheduleRunInput> inputs, IReadOnlyList<PrintScheduleOccupancy> external,
+        bool propose, MovePrintScheduleRunRequest? move = null)
+    {
+        var placements = new Dictionary<Guid, PrintSchedulePlacement>();
+        var busy = new Dictionary<Guid, List<PrintSchedulePeriod>>();
+        var removals = new SortedSet<DateTime>();
+        var releases = inputs.Where(input => input.Run.BedReleasedAt.HasValue)
+            .GroupBy(input => input.Run.PrinterId)
+            .ToDictionary(group => group.Key, group => group.Max(input => input.Run.BedReleasedAt!.Value));
+
+        foreach (var other in external)
+        {
+            var end = other.EndedAt ?? other.StartedAt.AddMinutes(other.DurationMinutes);
+            Reserve(other.PrinterId, other.StartedAt, WorkEnd(Later(end, now), RemovalMinutes) ?? horizon);
+        }
+
+        foreach (var input in inputs.Where(input => input.Run.StartedAt.HasValue))
+        {
+            var run = input.Run;
+            var start = run.StartedAt!.Value;
+            var end = run.EndedAt ?? start.AddMinutes(run.DurationMinutes);
+            var release = run.BedReleasedAt ?? WorkEnd(Later(end, now), RemovalMinutes);
+            var availability = release is { } time && (run.Outcome is null or PrintRunOutcome.Completed)
+                ? WorkEnd(Later(time, now), HandlingMinutes)
+                : null;
+            var reason = run.Outcome is null ? PrintSlotReason.InProgress : PrintSlotReason.AwaitingRemoval;
+            placements.Add(run.Id, new(input, new(run.PrinterId, start, end, release, availability, reason),
+                run.IsSchedulePinned, []));
+            if (run.BedReleasedAt is null)
+                Reserve(run.PrinterId, start, release ?? horizon);
+        }
+
+        var pending = inputs.Where(input => input.Run.StartedAt is null && input.Run.Outcome is null).ToList();
+        foreach (var input in pending.Where(input => input.Run.IsSchedulePinned &&
+                     input.Run.PlannedStartAt.HasValue && input.Run.Id != move?.RunId)
+                     .OrderBy(input => input.Run.PlannedStartAt).ThenBy(input => input.Run.Id))
+            PlaceFixed(input, input.Run.PrinterId, input.Run.PlannedStartAt!.Value, true, PrintSlotReason.Pinned);
+
+        if (move is not null && pending.Find(input => input.Run.Id == move.RunId) is { } target)
+        {
+            if (move.StartAt is { } start)
+                PlaceFixed(target, move.PrinterId, start.UtcDateTime, move.IsPinned, PrintSlotReason.Manual);
+            else
+                placements.Add(target.Run.Id, new(target, null, false, [PrintScheduleIssue.NoSlot]));
+        }
+
+        foreach (var input in pending.Where(input => !placements.ContainsKey(input.Run.Id))
+                     .OrderByDescending(input => input.Priority).ThenBy(input => input.DueDate ?? DateOnly.MaxValue)
+                     .ThenBy(input => propose ? null : input.Run.PlannedStartAt)
+                     .ThenBy(input => input.Run.CreatedAt).ThenBy(input => input.Run.Id))
+        {
+            var run = input.Run;
+            if (!propose && run.PlannedStartAt is null)
+            {
+                placements.Add(run.Id, new(input, null, false, [PrintScheduleIssue.NoSlot]));
+                continue;
+            }
+
+            var compatible = propose ? input.CompatiblePrinterIds : input.CompatiblePrinterIds
+                .Where(id => id == run.PrinterId).ToArray();
+            var earliest = now;
+            if (!propose && run.PlannedStartAt is { } planned &&
+                (!releases.TryGetValue(run.PrinterId, out var latestRelease) || latestRelease < input.ScheduleUpdatedAt))
+                earliest = Later(now, planned);
+
+            var slot = compatible.Select(id => FindSlot(id, earliest, run.DurationMinutes, input.DueDate, busy, removals))
+                .OfType<PrintScheduleSlot>()
+                .OrderBy(slot => slot.AvailableAt is null).ThenBy(slot => slot.AvailableAt)
+                .ThenBy(slot => slot.StartAt).ThenBy(slot => slot.PrinterId != run.PrinterId)
+                .ThenBy(slot => slot.PrinterId).FirstOrDefault();
+            if (slot is null)
+            {
+                var issue = compatible.Count == 0 ? PrintScheduleIssue.PrinterUnavailable : PrintScheduleIssue.NoSlot;
+                placements.Add(run.Id, new(input, null, false, [issue]));
+                continue;
+            }
+            placements.Add(run.Id, new(input, slot, false, []));
+            Reserve(slot.PrinterId, slot.StartAt, slot.ReleaseAt!.Value);
+        }
+
+        CombineRemovals(placements, busy, removals);
+        return placements.Values.OrderBy(placement => placement.Slot?.StartAt ?? DateTime.MaxValue)
+            .ThenBy(placement => placement.Input.Run.Id).ToList();
+
+        void PlaceFixed(PrintScheduleRunInput input, Guid printerId, DateTime start, bool pinned, PrintSlotReason reason)
+        {
+            var issues = new List<PrintScheduleIssue>();
+            if (!input.CompatiblePrinterIds.Contains(printerId))
+                issues.Add(PrintScheduleIssue.PrinterUnavailable);
+            var end = start.AddMinutes(input.Run.DurationMinutes);
+            var release = WorkEnd(end, RemovalMinutes);
+            if (!work.Any(period => period.Start <= start && start < period.End &&
+                    (unattended || end.AddMinutes(RemovalMinutes) <= period.End)) || release is null)
+                issues.Add(PrintScheduleIssue.OutsideWorkHours);
+            if (start < now)
+                issues.Add(PrintScheduleIssue.StartOverdue);
+            if (Overlap(busy.GetValueOrDefault(printerId), start, release ?? horizon) is not null)
+                issues.Add(PrintScheduleIssue.OverlappingBedUse);
+            var availability = release is { } time && issues.Count == 0 ? WorkEnd(time, HandlingMinutes) : null;
+            placements.Add(input.Run.Id, new(input, new(printerId, start, end, release, availability, reason), pinned, issues));
+            Reserve(printerId, start, release ?? horizon);
+        }
+
+        void Reserve(Guid printerId, DateTime start, DateTime end)
+        {
+            if (!busy.TryGetValue(printerId, out var periods))
+                busy.Add(printerId, periods = []);
+            periods.Add(new(start, end));
+            removals.Add(end);
+        }
+    }
+
+    private void CombineRemovals(Dictionary<Guid, PrintSchedulePlacement> placements,
+        Dictionary<Guid, List<PrintSchedulePeriod>> busy, SortedSet<DateTime> removals)
+    {
+        var candidates = placements.Values.Where(row => row.Input.Run.StartedAt is null &&
+                row.Slot is { ReleaseAt: not null, Reason: PrintSlotReason.DuringShift or PrintSlotReason.NextShiftRemoval })
+            .OrderByDescending(row => row.Slot!.ReleaseAt).ToList();
+        foreach (var row in candidates)
+        {
+            var slot = row.Slot!;
+            var release = slot.ReleaseAt!.Value;
+            var occupied = busy[slot.PrinterId];
+            foreach (var combined in removals.GetViewBetween(release.AddTicks(1), release.AddMinutes(CombineWithinMinutes)))
+            {
+                if (!work.Any(period => period.Start <= release && combined <= period.End) ||
+                    Overlap(occupied, release, combined) is not null ||
+                    WorkEnd(combined, HandlingMinutes) is not { } ready ||
+                    (row.Input.DueDate is { } due && LocalDate(ready, zone) > due))
+                    continue;
+
+                placements[row.Input.Run.Id] = row with
+                {
+                    Slot = slot with { ReleaseAt = combined, AvailableAt = ready, Reason = PrintSlotReason.CombinedRemoval },
+                };
+                occupied.Add(new(release, combined));
+                break;
+            }
+        }
+    }
+
+    private PrintScheduleSlot? FindSlot(Guid printerId, DateTime earliest, int duration, DateOnly? due,
+        Dictionary<Guid, List<PrintSchedulePeriod>> busy, SortedSet<DateTime> removals)
+    {
+        var occupied = busy.GetValueOrDefault(printerId);
+        foreach (var period in work.Where(period => period.End > earliest))
+        {
+            var start = Later(earliest, period.Start);
+            while (start < period.End && start < horizon)
+            {
+                var end = start.AddMinutes(duration);
+                var removal = WorkEnd(end, RemovalMinutes);
+                if (removal is not { } release || (!unattended && release > period.End))
+                    break;
+                if (Overlap(occupied, start, release) is { } conflict)
+                {
+                    start = conflict.End;
+                    continue;
+                }
+
+                var availability = WorkEnd(release, HandlingMinutes);
+                var reason = end >= period.End || release > period.End
+                    ? PrintSlotReason.NextShiftRemoval
+                    : PrintSlotReason.DuringShift;
+                var latest = release.AddMinutes(CombineWithinMinutes);
+                foreach (var combined in removals.GetViewBetween(release.AddTicks(1), latest))
+                {
+                    if (!work.Any(shift => shift.Start <= release && combined <= shift.End) ||
+                        Overlap(occupied, start, combined) is not null || WorkEnd(combined, HandlingMinutes) is not { } ready ||
+                        (due is { } date && LocalDate(ready, zone) > date))
+                        continue;
+                    release = combined;
+                    availability = ready;
+                    reason = PrintSlotReason.CombinedRemoval;
+                    break;
+                }
+                return new(printerId, start, end, release, availability, reason);
+            }
+        }
+        return null;
+    }
+
+    private DateTime? WorkEnd(DateTime earliest, int minutes)
+    {
+        foreach (var period in work)
+        {
+            var end = Later(earliest, period.Start).AddMinutes(minutes);
+            if (end <= period.End)
+                return end;
+        }
+        return null;
+    }
+
+    private static PrintSchedulePeriod? Overlap(List<PrintSchedulePeriod>? occupied, DateTime start, DateTime end) =>
+        occupied?.Where(period => period.End > start && period.Start < end).MaxBy(period => period.End);
+
+    internal static DateOnly LocalDate(DateTime utc, TimeZoneInfo zone) =>
+        DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(utc, zone));
+
+    internal static DateTime ToUtc(DateOnly date, TimeSpan offset, TimeZoneInfo zone, bool isEnd = false)
+    {
+        var local = date.ToDateTime(TimeOnly.MinValue).Add(offset);
+        while (zone.IsInvalidTime(local))
+            local = local.AddMinutes(1);
+        if (!zone.IsAmbiguousTime(local))
+            return TimeZoneInfo.ConvertTimeToUtc(local, zone);
+
+        var offsets = zone.GetAmbiguousTimeOffsets(local);
+        return new DateTimeOffset(local, isEnd ? offsets.Min() : offsets.Max()).UtcDateTime;
+    }
+
+    private static DateTime Later(DateTime left, DateTime right) => left > right ? left : right;
+}

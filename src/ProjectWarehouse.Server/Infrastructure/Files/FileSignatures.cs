@@ -66,6 +66,7 @@ public static class FileSignatures
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => ".docx",
         "text/plain" => ".txt",
         "text/csv" => ".csv",
+        Domain.DataFile.PrintGCodeContentType => ".gcode",
         _ => ".bin",
     };
 

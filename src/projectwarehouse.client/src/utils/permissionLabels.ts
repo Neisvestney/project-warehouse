@@ -50,6 +50,13 @@ const permissionLabels: Record<PermissionName, string> = {
   "system.view": "Просмотр системных показателей и хранилища",
   "analytics.view": "Просмотр аналитики продаж",
   "analytics.settings": "Изменение настроек аналитики",
+  "print_planning.view": "Просмотр 3D-печати на всех складах",
+  "print_planning.view_assigned": "Просмотр 3D-печати на назначенных складах",
+  "print_planning.manage": "Управление 3D-печатью на всех складах",
+  "print_planning.manage_assigned": "Управление 3D-печатью на назначенных складах",
+  "print_planning.confirm_output": "Подтверждение выпуска 3D-печати на всех складах",
+  "print_planning.confirm_output_assigned":
+    "Подтверждение выпуска 3D-печати на назначенных складах",
 };
 
 export function getPermissionLabel(permission: PermissionName | string): string {

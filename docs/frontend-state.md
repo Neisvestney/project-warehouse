@@ -298,7 +298,8 @@ removeIds, clear}` — `selectedIds` is a `Set` of the selected ids and `isSelec
 on it, `allPageSelected` / `somePageSelected` drive the header checkbox and its indeterminate state,
 `toggleAll()` selects the current page or clears it when it is already fully selected (leaving off-page
 selections untouched), `removeIds` drops the items a bulk action just consumed, and `clear` empties the
-selection.
+selection. `updateSelected(item)` refreshes an existing selection entry after a mutation, even when the item
+disappears from the current page; it keeps the selection and range anchor.
 
 `toggle(item, extendRange?)` flips one row and remembers it as the range anchor. With `extendRange` (Shift+click,
 as reported by [`SelectionTableCell`](./frontend-components.md#selectiontablecell)) every row of the current page

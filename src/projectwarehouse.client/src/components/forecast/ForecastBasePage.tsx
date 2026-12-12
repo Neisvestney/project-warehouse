@@ -24,8 +24,11 @@ import StarIcon from "@mui/icons-material/Star";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import SettingsIcon from "@mui/icons-material/Settings";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
-import {useQuery} from "@tanstack/react-query";
-import {stockForecastGetListOptions} from "@/api/@tanstack/react-query.gen";
+import {useQueries, useQuery} from "@tanstack/react-query";
+import {
+  printDemandsGetEligibleOptions,
+  stockForecastGetListOptions,
+} from "@/api/@tanstack/react-query.gen";
 import type {CatalogItemType, StockForecastRowDto, StockForecastSortBy} from "@/api/types.gen";
 import PageGenericHeader from "@/components/PageGenericHeader";
 import DataTableContainer from "@/components/DataTableContainer";
@@ -38,10 +41,15 @@ import CatalogTagsFilter from "@/components/catalog/CatalogTagsFilter";
 import CatalogTypesFilter from "@/components/catalog/CatalogTypesFilter";
 import {CatalogItemDrawer} from "@/components/catalog/CatalogItemDrawer";
 import {NO_ITEM_TYPES, PHYSICAL_CATALOG_ITEMS} from "@/features/catalog";
+import {
+  printPlanningManage,
+  printPlanningManageAssigned,
+} from "@/features/printPlanning/permissions";
+import {useAuth} from "@/hooks/useAuth";
 import {useDebouncedLocalState} from "@/hooks/useDebouncedLocalState";
 import {useDrawerSearchParamsState} from "@/hooks/useDrawerSearchParamsState";
 import {usePaginatedParams} from "@/hooks/usePaginatedParams";
-import {useHasPermission} from "@/hooks/usePermission";
+import {useHasPermission, useHasWarehousePermission} from "@/hooks/usePermission";
 import {useSyncedWithQueryAndStorageState} from "@/hooks/useSyncedWithQueryAndStorageState";
 import {useTableSort} from "@/hooks/useTableSort";
 import ForecastTableRow from "./ForecastTableRow";
@@ -240,6 +248,42 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
 
   const data = noItemTypes ? undefined : queryData;
   const hasVariationRows = data?.items.items.some((row) => row.members) ?? false;
+  const {user} = useAuth();
+  const canPlanPrint = useHasWarehousePermission(
+    printPlanningManage,
+    printPlanningManageAssigned,
+    effectiveWarehouseId ?? undefined,
+  );
+  const canReadForecastStatistics = useHasWarehousePermission(
+    "statistics.view",
+    "statistics.view_assigned",
+    effectiveWarehouseId ?? undefined,
+  );
+  const printItemIds =
+    user?.features?.printPlanning && canPlanPrint && canReadForecastStatistics
+      ? [
+          ...new Set(
+            (data?.items.items ?? [])
+              .flatMap((row) => row.members ?? [row])
+              .filter((row) => !row.catalogItem.isArchived)
+              .map((row) => row.catalogItemId),
+          ),
+        ]
+      : [];
+  const eligible = useQueries({
+    queries: Array.from({length: Math.ceil(printItemIds.length / 100)}, (_, index) => ({
+      ...printDemandsGetEligibleOptions({
+        path: {warehouseId: effectiveWarehouseId ?? ""},
+        query: {catalogItemIds: printItemIds.slice(index * 100, index * 100 + 100)},
+      }),
+      meta: {suppressGlobalError: true},
+    })),
+  });
+  const printable = new Set(eligible.flatMap((response) => response.data ?? []));
+  const printLink = (row: StockForecastRowDto) =>
+    effectiveWarehouseId && printable.has(row.catalogItemId)
+      ? `/print-planning/demands?warehouseId=${effectiveWarehouseId}&catalogItemId=${row.catalogItemId}`
+      : undefined;
 
   const [catalogItemId, openCatalogDrawer, closeCatalogDrawer] =
     useDrawerSearchParamsState("catalogItem");
@@ -555,6 +599,7 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
                     <Fragment key={row.catalogItemId}>
                       <ForecastTableRow
                         row={row}
+                        printLink={printLink(row)}
                         {...rowProps}
                         expanded={expanded}
                         onToggleExpanded={
@@ -566,6 +611,7 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
                           <ForecastTableRow
                             key={member.catalogItemId}
                             row={member}
+                            printLink={printLink(member)}
                             {...rowProps}
                             isMember
                           />

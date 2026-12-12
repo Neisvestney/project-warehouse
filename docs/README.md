@@ -63,6 +63,7 @@ is rationale, invariants, cross-cutting conventions and decisions.
 | [orders-specification.md](orders-specification.md) | Orders — FBS, FBO supplies & postings, Direct, external orders, assembly tasks, status flows |
 | [items-specification.md](items-specification.md) | Catalog items — types, `FullName`, inheritance, tags, images, listing rules |
 | [stock-forecast-specification.md](stock-forecast-specification.md) | Прогноз остатков — расчёт «на сколько дней хватит», окно расхода, пороги предупреждения |
+| [print-planning-specification.md](print-planning-specification.md) | Планировщик 3D-печати — принтеры, прогоны, выпуск, потребности, таймлайн и задачи оператора |
 | [analytics-specification.md](analytics-specification.md) | Аналитика — сводка по каналам, выплаты маркетплейсов, ABC/XYZ-анализ |
 | [marketplaces-specification.md](marketplaces-specification.md) | Integration platform — Ozon, Wildberries and Yandex Market providers, client codegen (shared generator core, Ozon, Wildberries, Yandex Market and Avito libraries), credential storage, warehouse/card sync & mapping |
 | [organizations-specification.md](organizations-specification.md) | Организации — компания продавца над аккаунтами маркетплейсов, привязка по ИНН, основа для «Честного знака» |

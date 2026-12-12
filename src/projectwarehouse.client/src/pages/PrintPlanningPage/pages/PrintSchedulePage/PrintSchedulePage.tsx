@@ -1,0 +1,339 @@
+import {useState} from "react";
+import {
+  Alert,
+  Autocomplete,
+  Box,
+  Button,
+  Checkbox,
+  CircularProgress,
+  FormControlLabel,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
+import {
+  printRunsReleaseBedMutation,
+  printRunsSetOutcomeMutation,
+  printRunsStartMutation,
+  printSchedulesAcceptMutation,
+  printSchedulesGetOptions,
+  printSchedulesPreviewMutation,
+  printersGetWarehousesOptions,
+} from "@/api/@tanstack/react-query.gen";
+import type {
+  MovePrintScheduleRunRequest,
+  PrintOperatorTask,
+  PrintRunDto,
+  PrintSchedulePreview,
+  PrintScheduleRun,
+} from "@/api/types.gen";
+import PrintInspectionDialog from "@/features/printPlanning/PrintInspectionDialog";
+import {
+  printPlanningManage,
+  printPlanningManageAssigned,
+} from "@/features/printPlanning/permissions";
+import {useHasWarehousePermission} from "@/hooks/usePermission";
+import {useSyncedWithQueryState} from "@/hooks/useSyncedWithQueryState";
+import {extractErrorMessage} from "@/utils/errorUtils";
+import {byOperation} from "@/utils/queryKeys";
+import PrintOperatorTasks from "./PrintOperatorTasks";
+import PrintScheduleDetails, {PrintScheduleImpacts} from "./PrintScheduleDetails";
+import {PrintMoveDialog, PrintTaskDialog} from "./PrintScheduleDialogs";
+import PrintTimeline from "./PrintTimeline";
+
+type Proposed = {value: PrintSchedulePreview; move?: MovePrintScheduleRunRequest};
+type CurrentAction = {task: PrintOperatorTask; run: PrintRunDto};
+
+export default function PrintSchedulePage() {
+  const [warehouseId, setWarehouseId] = useSyncedWithQueryState(
+    "warehouseId",
+    (value) =>
+      value && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value) ? value.toLowerCase() : null,
+    (value) => value,
+  );
+  const warehouses = useQuery({
+    ...printersGetWarehousesOptions(),
+    meta: {suppressGlobalError: true},
+  });
+  const options = warehouses.data ?? [];
+  const selected = warehouseId ? options.find((option) => option.id === warehouseId) : options[0];
+  const [fullscreenError, setFullscreenError] = useState(false);
+
+  async function toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+      setFullscreenError(false);
+    } catch {
+      setFullscreenError(true);
+    }
+  }
+
+  return (
+    <Stack
+      spacing={2}
+      sx={(theme) => ({
+        width: "100%",
+        ":fullscreen &": {
+          position: "fixed",
+          inset: 0,
+          zIndex: theme.zIndex.appBar + 1,
+          overflow: "auto",
+          bgcolor: "background.default",
+          p: {xs: 1.5, md: 3},
+        },
+      })}
+    >
+      <Stack
+        direction={{xs: "column", sm: "row"}}
+        sx={{gap: 2, alignItems: {xs: "stretch", sm: "center"}}}
+      >
+        <Typography variant="h4" component="h1" sx={{mr: "auto"}}>
+          Расписание 3D-печати
+        </Typography>
+        <Autocomplete
+          options={options}
+          value={selected ?? null}
+          loading={warehouses.isPending}
+          getOptionLabel={(option) => option.name}
+          getOptionKey={(option) => option.id}
+          onChange={(_, option) => setWarehouseId(option?.id ?? null)}
+          sx={{minWidth: 225}}
+          noOptionsText="Нет доступных складов"
+          loadingText="Загрузка…"
+          renderInput={(params) => <TextField {...params} size="small" label="Склад" />}
+        />
+        {document.fullscreenEnabled && (
+          <Button variant="outlined" onClick={toggleFullscreen}>
+            Полноэкранный режим
+          </Button>
+        )}
+      </Stack>
+      {fullscreenError && (
+        <Alert severity="info" onClose={() => setFullscreenError(false)}>
+          Полноэкранный режим недоступен
+        </Alert>
+      )}
+      {warehouses.isError && <Alert severity="error">Не удалось загрузить список складов</Alert>}
+      {!warehouses.isPending && !warehouses.isError && !selected && (
+        <Alert severity="info">
+          {options.length ? "Выберите доступный склад" : "Нет доступных складов"}
+        </Alert>
+      )}
+      {selected && <WarehouseSchedule key={selected.id} warehouseId={selected.id} />}
+    </Stack>
+  );
+}
+
+function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
+  const client = useQueryClient();
+  const canEdit = useHasWarehousePermission(
+    printPlanningManage,
+    printPlanningManageAssigned,
+    warehouseId,
+  );
+  const path = {warehouseId};
+  const schedule = useQuery({
+    ...printSchedulesGetOptions({path}),
+    refetchInterval: 20000,
+    meta: {suppressGlobalError: true},
+  });
+  const [selectedId, setSelectedId] = useSyncedWithQueryState(
+    "runId",
+    (value) => value,
+    (value) => value,
+  );
+  const [moving, setMoving] = useState<PrintScheduleRun | null>(null);
+  const [proposal, setProposal] = useState<Proposed | null>(null);
+  const [showProposal, setShowProposal] = useState(true);
+  const [action, setAction] = useState<CurrentAction | null>(null);
+  const [inspecting, setInspecting] = useState<PrintRunDto | null>(null);
+  const preview = useMutation({
+    ...printSchedulesPreviewMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: (value, {body}) => {
+      setMoving(null);
+      setShowProposal(true);
+      setProposal({value, move: body.move ?? undefined});
+    },
+  });
+  const accept = useMutation({
+    ...printSchedulesAcceptMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: () => {
+      setProposal(null);
+      invalidateSchedules();
+    },
+  });
+  const onMutationSuccess = () => {
+    setAction(null);
+    setInspecting(null);
+    invalidateSchedules();
+  };
+  const start = useMutation({
+    ...printRunsStartMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: onMutationSuccess,
+  });
+  const outcome = useMutation({
+    ...printRunsSetOutcomeMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: onMutationSuccess,
+  });
+  const release = useMutation({
+    ...printRunsReleaseBedMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: onMutationSuccess,
+  });
+
+  function invalidateSchedules() {
+    void client.invalidateQueries({queryKey: byOperation("printSchedulesGet", {path})});
+    void client.invalidateQueries({queryKey: byOperation("printRunsGetAll")});
+    void client.invalidateQueries({queryKey: byOperation("printRunsGetById")});
+    void client.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")});
+  }
+
+  function buildPreview(move?: MovePrintScheduleRunRequest) {
+    accept.reset();
+    preview.mutate({path, body: {move}});
+  }
+
+  if (schedule.isPending)
+    return (
+      <Box sx={{py: 2}}>
+        <CircularProgress size={26} />
+      </Box>
+    );
+  if (!schedule.data) return <Alert severity="error">Не удалось загрузить расписание</Alert>;
+  const actual = schedule.data;
+  const board = proposal && showProposal ? proposal.value.schedule : actual;
+  const selected = board.runs.find((row) => row.run.id === selectedId);
+  const actionError = start.error ?? outcome.error ?? release.error;
+  const actionPending = start.isPending || outcome.isPending || release.isPending;
+
+  return (
+    <>
+      {schedule.isRefetchError && <Alert severity="warning">Не удалось обновить расписание</Alert>}
+      {!actual.isWorkScheduleConfigured && (
+        <Alert severity="info">Задайте рабочий график склада для подбора слотов</Alert>
+      )}
+      {actual.printers.length === 0 && (
+        <Alert severity="info">На складе нет принтеров для расписания</Alert>
+      )}
+      <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
+        <Typography variant="body2" color="text.secondary">
+          {actual.allowsUnattendedPrinting
+            ? "Разрешена печать вне смены"
+            : "Печать в пределах смены"}
+        </Typography>
+        {canEdit && !proposal && (
+          <Button variant="contained" disabled={preview.isPending} onClick={() => buildPreview()}>
+            Рассчитать расписание
+          </Button>
+        )}
+      </Stack>
+      {preview.error && !moving && (
+        <Alert severity="error">{extractErrorMessage(preview.error)}</Alert>
+      )}
+      {proposal && (
+        <Stack spacing={1.5} sx={{p: 2, border: 1, borderColor: "primary.main", borderRadius: 2}}>
+          <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
+            <Typography variant="h6" sx={{mr: "auto"}}>
+              Предварительное расписание
+            </Typography>
+            <FormControlLabel
+              label="Показать предложение"
+              control={
+                <Checkbox
+                  checked={showProposal}
+                  onChange={(_, checked) => setShowProposal(checked)}
+                />
+              }
+            />
+            <Button disabled={accept.isPending} onClick={() => setProposal(null)}>
+              Закрыть
+            </Button>
+            <Button
+              variant="contained"
+              disabled={accept.isPending || accept.isError}
+              onClick={() =>
+                accept.mutate({
+                  path,
+                  body: {
+                    token: proposal.value.token,
+                    asOf: proposal.value.schedule.asOf,
+                    move: proposal.move,
+                  },
+                })
+              }
+            >
+              Принять расписание
+            </Button>
+          </Stack>
+          {accept.error && <Alert severity="warning">{extractErrorMessage(accept.error)}</Alert>}
+          <PrintScheduleImpacts preview={proposal.value} />
+        </Stack>
+      )}
+      <PrintTimeline board={board} selected={selectedId} onSelect={setSelectedId} />
+      <Box sx={{display: "grid", gap: 2, gridTemplateColumns: {xs: "1fr", lg: "1fr 1fr"}}}>
+        <PrintScheduleDetails
+          board={board}
+          warehouseId={warehouseId}
+          selected={selected}
+          onMove={
+            canEdit && !proposal && selected && !selected.run.startedAt
+              ? () => {
+                  preview.reset();
+                  setMoving(selected);
+                }
+              : null
+          }
+        />
+        <PrintOperatorTasks
+          warehouseId={warehouseId}
+          board={actual}
+          onAction={(task) => {
+            const row = actual.runs.find((row) => row.run.id === task.id);
+            if (!row) return;
+            if (task.kind === "inspect") setInspecting(row.run);
+            else {
+              start.reset();
+              outcome.reset();
+              release.reset();
+              setAction({task, run: row.run});
+            }
+          }}
+        />
+      </Box>
+      <PrintMoveDialog
+        target={moving}
+        board={actual}
+        busy={preview.isPending}
+        error={preview.error ? extractErrorMessage(preview.error) : undefined}
+        onClose={() => {
+          preview.reset();
+          setMoving(null);
+        }}
+        onPreview={buildPreview}
+      />
+      <PrintTaskDialog
+        action={action}
+        busy={actionPending}
+        onClose={() => setAction(null)}
+        error={actionError ? extractErrorMessage(actionError) : undefined}
+        onConfirm={({task, run}, value) => {
+          const path = {id: run.id};
+          if (task.kind === "start") start.mutate({path});
+          else if (task.kind === "releaseBed") release.mutate({path});
+          else outcome.mutate({path, body: {outcome: value}});
+        }}
+      />
+      <PrintInspectionDialog
+        run={inspecting}
+        onClose={() => setInspecting(null)}
+        onInspected={onMutationSuccess}
+      />
+    </>
+  );
+}

@@ -1,12 +1,13 @@
 import type {ReactElement} from "react";
 import type {RouteProps} from "react-router";
-import type {PermissionName} from "@/api/types.gen";
+import type {AuthFeatures, PermissionName} from "@/api/types.gen";
 import {PROTECTED_ROUTE_MARKER} from "./_protectedRouteMarker";
 
 export interface ProtectedRouteProps extends Omit<RouteProps, "element"> {
   element?: ReactElement;
   requiredPermission?: PermissionName | PermissionName[];
   permissionMode?: "any" | "all";
+  requiredFeature?: keyof AuthFeatures;
 }
 
 // Marker component — never rendered directly.

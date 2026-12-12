@@ -1,0 +1,233 @@
+import {useState} from "react";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  DialogActions,
+  DialogContent,
+  FormControlLabel,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+import type {
+  MovePrintScheduleRunRequest,
+  PrintOperatorTask,
+  PrintRunDto,
+  PrintRunOutcome,
+  PrintScheduleBoard,
+  PrintScheduleRun,
+} from "@/api/types.gen";
+import PrintFormDialog from "@/features/printPlanning/PrintFormDialog";
+import PrintGCodeButton from "@/features/printPlanning/PrintGCodeButton";
+import {printerOptionLabel} from "@/features/printPlanning/printerTypes";
+import {warehouseWallTime, warehouseWallTimeToIso} from "./scheduleTime";
+
+type MoveProps = {
+  target: PrintScheduleRun | null;
+  board: PrintScheduleBoard;
+  busy: boolean;
+  error?: string;
+  onClose: () => void;
+  onPreview: (move: MovePrintScheduleRunRequest) => void;
+};
+
+export function PrintMoveDialog({target, board, busy, error, onClose, onPreview}: MoveProps) {
+  return (
+    <PrintFormDialog target={target} title="Перенос прогона" busy={busy} onClose={onClose}>
+      {(selected) => (
+        <MoveForm
+          key={selected.run.id}
+          {...{board, busy, error, onClose, onPreview}}
+          selected={selected}
+        />
+      )}
+    </PrintFormDialog>
+  );
+}
+
+function MoveForm({
+  selected,
+  board,
+  busy,
+  error,
+  onClose,
+  onPreview,
+}: Omit<MoveProps, "target"> & {selected: PrintScheduleRun}) {
+  const [printerId, setPrinterId] = useState(selected.slot?.printerId ?? selected.run.printerId);
+  const [start, setStart] = useState(() =>
+    warehouseWallTime(new Date(selected.slot?.startAt ?? board.asOf), board.timeZoneId),
+  );
+  const [pinned, setPinned] = useState(selected.isPinned);
+  const options = board.printers.filter((printer) =>
+    selected.compatiblePrinterIds.includes(printer.id),
+  );
+  const startAt = start
+    ? warehouseWallTimeToIso(start, board.timeZoneId, selected.slot?.startAt)
+    : null;
+  const payload = {runId: selected.run.id, printerId, isPinned: pinned};
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (startAt && !busy && options.some((printer) => printer.id === printerId)) {
+          onPreview({...payload, startAt});
+        }
+      }}
+    >
+      <DialogContent>
+        <Stack spacing={2} sx={{pt: 0.5}}>
+          <Typography>
+            {selected.run.plateName} · версия {selected.run.plateVersionNumber}
+          </Typography>
+          <TextField
+            select
+            label="Принтер"
+            value={options.some((printer) => printer.id === printerId) ? printerId : ""}
+            onChange={(event) => setPrinterId(event.target.value)}
+            disabled={busy || options.length === 0}
+          >
+            {options.map((printer) => (
+              <MenuItem key={printer.id} value={printer.id}>
+                {printerOptionLabel(printer)}
+              </MenuItem>
+            ))}
+          </TextField>
+          <TextField
+            type="datetime-local"
+            label="Начало"
+            value={start}
+            onChange={(event) => setStart(event.target.value)}
+            disabled={busy}
+            slotProps={{inputLabel: {shrink: true}}}
+            error={start !== "" && startAt === null}
+            helperText={
+              start && startAt === null ? "Такого местного времени нет" : board.timeZoneId
+            }
+          />
+          <FormControlLabel
+            label="Закрепить интервал"
+            control={
+              <Checkbox
+                checked={pinned}
+                disabled={busy}
+                onChange={(_, checked) => setPinned(checked)}
+              />
+            }
+          />
+          {error && <Alert severity="error">{error}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{flexWrap: "wrap"}}>
+        {selected.run.plannedStartAt && (
+          <Button
+            disabled={busy}
+            color="warning"
+            onClick={() =>
+              onPreview({
+                runId: selected.run.id,
+                printerId: selected.run.printerId,
+                startAt: null,
+                isPinned: false,
+              })
+            }
+          >
+            Снять слот
+          </Button>
+        )}
+        <Button onClick={onClose} disabled={busy}>
+          Отмена
+        </Button>
+        <Button
+          type="submit"
+          variant="contained"
+          disabled={busy || !startAt || !options.some((printer) => printer.id === printerId)}
+        >
+          Предпросмотр
+        </Button>
+      </DialogActions>
+    </form>
+  );
+}
+
+type Action = {task: PrintOperatorTask; run: PrintRunDto};
+type TaskProps = {
+  action: Action | null;
+  busy: boolean;
+  error?: string;
+  onClose: () => void;
+  onConfirm: (action: Action, outcome: PrintRunOutcome) => void;
+};
+
+export function PrintTaskDialog({action, busy, error, onClose, onConfirm}: TaskProps) {
+  return (
+    <PrintFormDialog target={action} title="Подтверждение задачи" busy={busy} onClose={onClose}>
+      {(selected) => (
+        <TaskForm
+          key={`${selected.task.kind}:${selected.run.id}`}
+          {...{busy, error, onClose, onConfirm}}
+          action={selected}
+        />
+      )}
+    </PrintFormDialog>
+  );
+}
+
+function TaskForm({
+  action,
+  busy,
+  error,
+  onClose,
+  onConfirm,
+}: Omit<TaskProps, "action"> & {action: Action}) {
+  const [outcome, setOutcome] = useState<PrintRunOutcome>("completed");
+  return (
+    <>
+      <DialogContent>
+        <Stack spacing={2} sx={{pt: 0.5}}>
+          <Typography>
+            {action.task.subject} · {action.run.plateName} · версия {action.run.plateVersionNumber}
+          </Typography>
+          {action.task.kind === "start" && (
+            <Stack sx={{alignItems: "flex-start"}} spacing={1}>
+              <Typography>
+                Проверьте стол и материал. Запустите печать на принтере и подтвердите старт.
+              </Typography>
+              <PrintGCodeButton
+                versionId={action.run.plateVersionId}
+                fileName={action.run.fileName}
+              />
+            </Stack>
+          )}
+          {action.task.kind === "releaseBed" && (
+            <Typography>Подтвердите, что стол свободен.</Typography>
+          )}
+          {action.task.kind === "recordOutcome" && (
+            <TextField
+              select
+              label="Исход прогона"
+              value={outcome}
+              disabled={busy}
+              onChange={(event) => setOutcome(event.target.value as PrintRunOutcome)}
+            >
+              <MenuItem value="completed">Завершён</MenuItem>
+              <MenuItem value="canceled">Отменён</MenuItem>
+              <MenuItem value="failed">Сорван</MenuItem>
+            </TextField>
+          )}
+          {error && <Alert severity="error">{error}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button disabled={busy} onClick={onClose}>
+          Отмена
+        </Button>
+        <Button variant="contained" disabled={busy} onClick={() => onConfirm(action, outcome)}>
+          Подтвердить
+        </Button>
+      </DialogActions>
+    </>
+  );
+}

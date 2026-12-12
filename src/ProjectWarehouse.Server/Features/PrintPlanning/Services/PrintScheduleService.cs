@@ -1,0 +1,178 @@
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using ProjectWarehouse.Server.Data;
+using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Models;
+using ProjectWarehouse.Server.Infrastructure;
+using ProjectWarehouse.Server.Infrastructure.Access;
+using ProjectWarehouse.Server.Infrastructure.ChangeLog;
+using ProjectWarehouse.Server.Models;
+using ProjectWarehouse.Server.Services;
+
+namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
+
+internal sealed partial class PrintScheduleService(
+    ApplicationDbContext db,
+    IWarehouseWorkScheduleService warehouseSchedule,
+    PrintDemandService demandService,
+    IPrintOutputService output,
+    IReceiptService receipts,
+    EntityAccessRegistry access,
+    IEntityLockService locks,
+    IChangeLogService<PrintRunDto> runLog,
+    IOptions<PrintPlanningOptions> options) : IPrintScheduleService
+{
+    internal const int HorizonDays = 14;
+    private static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(3);
+
+    public async Task<PrintScheduleBoard?> GetAsync(Guid warehouseId, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var source = await LoadAsync(warehouseId, Minute(DateTime.UtcNow), ct);
+        return source is null ? null : await BoardAsync(source, source.Build(false), user, ct);
+    }
+
+    public Task<PrintDemandPlan?> GetDemandPlanAsync(Guid warehouseId, CancellationToken ct) =>
+        LoadDemandPlanAsync(warehouseId, null, ct);
+
+    public Task<(PrintDemandPlanAcceptance? Value, AppProblemDetails? Error)> AcceptDemandPlanAsync(
+        Guid warehouseId, AcceptPrintDemandPlanRequest request, CancellationToken ct) =>
+        demandService.AcceptAsync(warehouseId, request,
+            (printerIds, token) => LoadDemandPlanAsync(warehouseId, printerIds, token), ct);
+
+    private async Task<PrintDemandPlan?> LoadDemandPlanAsync(
+        Guid warehouseId, IReadOnlyCollection<Guid>? lockedPrinters, CancellationToken ct)
+    {
+        var source = await LoadAsync(warehouseId, Minute(DateTime.UtcNow), ct, lockedPrinters);
+        if (source is null)
+            return null;
+        var calculation = source.Demand.Calculate(source.Build(false).Availability, includeUnscheduled: true);
+        return PrintDemandService.ToPlan(calculation, source.Demand.ActiveRunIds);
+    }
+
+    public async Task<(PrintSchedulePreview? Value, AppProblemDetails? Error)> PreviewAsync(
+        Guid warehouseId, PreviewPrintScheduleRequest request, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var source = await LoadAsync(warehouseId, Minute(DateTime.UtcNow), ct);
+        if (source is null)
+            return (null, WarehouseMissing());
+        var (plan, problem) = Proposed(source, request.Move);
+        if (problem is not null)
+            return (null, problem);
+        var current = source.Build(false);
+        return (new PrintSchedulePreview(await BoardAsync(source, plan!, user, ct),
+            BuildImpacts(current.Demands, plan!.Demands), Token(source, current, plan)), null);
+    }
+
+    public async Task<AppProblemDetails?> AcceptAsync(
+        Guid warehouseId, AcceptPrintScheduleRequest request, CancellationToken ct)
+    {
+        var at = request.AsOf.UtcDateTime;
+        var now = DateTime.UtcNow;
+        if (at != Minute(at) || at > now || now - at > PreviewLifetime)
+            return Changed();
+
+        var pendingQuery = db.PrintRuns.Where(run => run.WarehouseId == warehouseId &&
+            run.StartedAt == null && run.Outcome == null);
+        var pendingIds = await pendingQuery.Select(run => run.Id).Order().ToListAsync(ct);
+        var printerIds = await db.PrintPrinters.Where(printer => printer.WarehouseId == warehouseId)
+            .Select(printer => printer.Id).Order().ToListAsync(ct);
+        var occupiedPrinterIds = await db.PrintRuns.Where(run => run.WarehouseId == warehouseId &&
+                run.StartedAt != null && run.BedReleasedAt == null)
+            .Select(run => run.PrinterId).ToListAsync(ct);
+        await locks.LockManyAsync<PrintRun>(pendingIds, ct: ct);
+        await locks.LockManyAsync<Printer>(printerIds.Concat(occupiedPrinterIds).Distinct().ToList(), ct: ct);
+        await locks.LockAsync<Warehouse>(warehouseId, ct);
+
+        var source = await LoadAsync(warehouseId, at, ct);
+        if (source is null)
+            return WarehouseMissing();
+        if (!pendingIds.ToHashSet().SetEquals(source.Inputs.Where(input =>
+                input.Run is { StartedAt: null, Outcome: null }).Select(input => input.Run.Id)) ||
+            !printerIds.ToHashSet().SetEquals(source.LocalPrinters.Select(printer => printer.Id)))
+            return Changed();
+
+        var (plan, problem) = Proposed(source, request.Move);
+        if (problem is not null || !string.Equals(Token(source, source.Build(false), plan!), request.Token,
+                StringComparison.Ordinal))
+            return Changed();
+
+        var updates = plan!.Placements.Where(placement => placement.Input.Run is { StartedAt: null, Outcome: null })
+            .Where(placement => placement.Input.Run.Id == request.Move?.RunId || !placement.Input.Run.IsSchedulePinned)
+            .Where(placement => placement.Slot?.StartAt != placement.Input.Run.PlannedStartAt ||
+                (placement.Slot?.PrinterId ?? placement.Input.Run.PrinterId) != placement.Input.Run.PrinterId ||
+                placement.IsPinned != placement.Input.Run.IsSchedulePinned)
+            .ToDictionary(placement => placement.Input.Run.Id);
+        if (updates.Count == 0)
+            return null;
+
+        var updateIds = updates.Keys.ToList();
+        var runs = await pendingQuery.Where(run => updateIds.Contains(run.Id)).ToListAsync(ct);
+        foreach (var run in runs)
+        {
+            var placement = updates[run.Id];
+            run.PrinterId = placement.Slot?.PrinterId ?? run.PrinterId;
+            run.PlannedStartAt = placement.Slot?.StartAt;
+            run.IsSchedulePinned = placement.IsPinned;
+            run.ScheduleUpdatedAt = now;
+        }
+        await db.SaveChangesAsync(ct);
+        var updated = await db.PrintRuns.Where(run => updateIds.Contains(run.Id)).AsSplitQuery()
+            .Select(PrintRunDto.Projection).ToListAsync(ct);
+        await runLog.CompareAndSaveBatchToChangelog(updated.Select(snapshot =>
+            new ChangeLogChange<PrintRunDto>(updates[snapshot.Id].Input.Run, snapshot)), ct);
+        return null;
+    }
+
+    private static (SchedulePlan? Plan, AppProblemDetails? Error) Proposed(
+        ScheduleSource source, MovePrintScheduleRunRequest? move)
+    {
+        if (move is not null && (!source.Inputs.Any(input => input.Run.Id == move.RunId &&
+                input.Run is { StartedAt: null, Outcome: null } &&
+                (move.StartAt.HasValue || input.Run.PrinterId == move.PrinterId)) ||
+                (move.StartAt is { } start && (start.UtcDateTime < source.AsOf || start.UtcDateTime >= source.EndsAt))))
+            return (null, InvalidSlot());
+        var plan = source.Build(true, move);
+        if (move?.StartAt is not null && plan.Placements.Any(placement =>
+                placement.Input.Run.Id == move.RunId && placement.Issues.Count > 0))
+            return (null, InvalidSlot());
+        return (plan, null);
+    }
+
+    internal static IReadOnlyList<PrintScheduleImpact> BuildImpacts(
+        IReadOnlyList<PrintScheduleDemand> before, IReadOnlyList<PrintScheduleDemand> after)
+    {
+        var byId = before.ToDictionary(row => row.Demand.Id);
+        return after.Select(row => (Row: row, Previous: byId[row.Demand.Id]))
+            .Where(pair => pair.Row.UncoveredQuantity != pair.Previous.UncoveredQuantity ||
+                pair.Row.LateQuantity != pair.Previous.LateQuantity || pair.Row.AvailableAt != pair.Previous.AvailableAt)
+            .Select(pair => new PrintScheduleImpact(pair.Row.Demand, pair.Previous.AvailableAt, pair.Row.AvailableAt,
+                pair.Previous.UncoveredQuantity, pair.Row.UncoveredQuantity, pair.Previous.LateQuantity,
+                pair.Row.LateQuantity, pair.Row.UncoveredQuantity > pair.Previous.UncoveredQuantity ||
+                    pair.Row.LateQuantity > pair.Previous.LateQuantity ||
+                    (pair.Row.LateQuantity > 0 && pair.Row.AvailableAt > pair.Previous.AvailableAt)))
+            .ToList();
+    }
+
+    private static string Token(ScheduleSource source, SchedulePlan before, SchedulePlan after) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            source.AsOf, source.Unattended, source.Periods, source.External, source.Inputs, source.LocalPrinters,
+            Before = before.Demands, After = after.Demands, after.Runs,
+        })));
+
+    private static DateTime Minute(DateTime value) =>
+        value.AddTicks(-(value.Ticks % TimeSpan.TicksPerMinute));
+
+    private static AppProblemDetails Changed() =>
+        AppProblems.Conflict(ErrorCode.PrintScheduleChanged, "The schedule preview has changed or expired.");
+
+    private static AppProblemDetails InvalidSlot() => AppProblems.UnprocessableEntity("startAt",
+        ErrorCode.PrintScheduleSlotUnavailable, "Choose an available work interval and a compatible printer.");
+
+    private static AppProblemDetails WarehouseMissing() =>
+        AppProblems.NotFound(ErrorCode.WarehouseNotFound, "Warehouse not found.");
+}

@@ -9,6 +9,13 @@ public sealed class WarehouseWorkScheduleService(ApplicationDbContext db) : IWar
 {
     public async Task<WarehouseDaySchedule?> GetDayAsync(Guid warehouseId, DateOnly date, CancellationToken ct = default)
     {
+        var days = await GetDaysAsync(warehouseId, date, 1, ct);
+        return days?[0];
+    }
+
+    public async Task<IReadOnlyList<WarehouseDaySchedule>?> GetDaysAsync(
+        Guid warehouseId, DateOnly firstDate, int count, CancellationToken ct = default)
+    {
         var warehouse = await db.Warehouses
             .Where(w => w.Id == warehouseId)
             .Select(w => new { w.TimeZoneId, w.WorkSchedule })
@@ -17,12 +24,12 @@ public sealed class WarehouseWorkScheduleService(ApplicationDbContext db) : IWar
         if (warehouse is null)
             return null;
 
+        var zone = WarehouseWorkSchedule.ResolveTimeZone(warehouse.TimeZoneId);
         var schedule = warehouse.WorkSchedule;
-        var periods = schedule?.GetIntervals(date)
-            .Select(interval => new WarehouseWorkPeriod(ParseOffset(interval.Start), ParseOffset(interval.End)))
-            .ToArray() ?? [];
-        return new WarehouseDaySchedule(
-            WarehouseWorkSchedule.ResolveTimeZone(warehouse.TimeZoneId), schedule is not null, periods);
+        return Enumerable.Range(0, count).Select(index => new WarehouseDaySchedule(zone, schedule is not null,
+            schedule?.GetIntervals(firstDate.AddDays(index))
+                .Select(interval => new WarehouseWorkPeriod(ParseOffset(interval.Start), ParseOffset(interval.End)))
+                .ToArray() ?? [])).ToList();
     }
 
     private static TimeSpan ParseOffset(string time) =>

@@ -1,5 +1,5 @@
 import type React from "react";
-import type {PermissionName} from "@/api/types.gen";
+import type {AuthFeatures, PermissionName} from "@/api/types.gen";
 import {hasPermission} from "@/utils/permissions";
 import {isGroup} from "@/layouts/SidebarLayout/navItems.ts";
 import type {
@@ -32,6 +32,7 @@ export interface SectionConfig {
 export interface NavModule {
   basePath: string;
   sections: SectionConfig[];
+  requiredFeature?: keyof AuthFeatures;
 }
 
 export function isSectionVisible(

@@ -555,6 +555,22 @@ public class InventoryService(
         activity?.SetTag("inventory.node_id", nodeId);
         activity?.SetTag("inventory.catalog_items.requested", catalogItemIds?.Count);
 
+        var result = await QueryCurrentStock(warehouseIds, warehouseId, storagePlaceId, nodeId, catalogItemIds)
+            .GroupBy(row => row.CatalogItemId)
+            .Select(group => new { group.Key, Count = group.Sum(row => row.Quantity) })
+            .ToDictionaryAsync(row => row.Key, row => checked((int)row.Count), ct);
+
+        activity?.SetTag("inventory.catalog_items.returned", result.Count);
+        return result;
+    }
+
+    public IQueryable<CurrentStockQuantity> QueryCurrentStock(
+        IReadOnlyCollection<Guid> warehouseIds,
+        Guid? warehouseId,
+        Guid? storagePlaceId,
+        Guid? nodeId,
+        IReadOnlyCollection<Guid>? catalogItemIds)
+    {
         var groups = db.StoragePlacesNodesItemsGroups
             .Where(g => warehouseIds.Contains(g.StoragePlaceNode.RootStoragePlace.WarehouseId))
             .Where(g => warehouseId == null || g.StoragePlaceNode.RootStoragePlace.WarehouseId == warehouseId)
@@ -572,21 +588,14 @@ public class InventoryService(
         if (catalogItemIds != null)
             items = items.Where(i => catalogItemIds.Contains(i.CatalogItemId));
 
-        var groupTotals = await groups
+        var groupTotals = groups
             .GroupBy(g => g.CatalogItemId)
-            .Select(g => new { g.Key, Count = g.Sum(x => x.Count) })
-            .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            .Select(g => new CurrentStockQuantity { CatalogItemId = g.Key, Quantity = g.Sum(x => (long)x.Count) });
 
-        var itemTotals = await items
+        var itemTotals = items
             .GroupBy(i => i.CatalogItemId)
-            .Select(g => new { g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.Key, x => x.Count, ct);
+            .Select(g => new CurrentStockQuantity { CatalogItemId = g.Key, Quantity = g.LongCount() });
 
-        var result = new Dictionary<Guid, int>(groupTotals);
-        foreach (var (id, count) in itemTotals)
-            result[id] = result.GetValueOrDefault(id) + count;
-
-        activity?.SetTag("inventory.catalog_items.returned", result.Count);
-        return result;
+        return groupTotals.Concat(itemTotals);
     }
 }

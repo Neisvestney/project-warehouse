@@ -128,7 +128,20 @@ public interface IInventoryService
         IReadOnlyCollection<Guid>? catalogItemIds,
         CancellationToken ct = default);
 
+    IQueryable<CurrentStockQuantity> QueryCurrentStock(
+        IReadOnlyCollection<Guid> warehouseIds,
+        Guid? warehouseId,
+        Guid? storagePlaceId,
+        Guid? nodeId,
+        IReadOnlyCollection<Guid>? catalogItemIds);
+
     /// <summary>A shortage carrying the item name and the node breadcrumb, for figures counted outside a write.</summary>
     Task<InsufficientInventoryException> DescribeShortageAsync(
         Guid nodeId, Guid catalogItemId, int available, int requested, CancellationToken ct = default);
+}
+
+public sealed class CurrentStockQuantity
+{
+    public Guid CatalogItemId { get; init; }
+    public long Quantity { get; init; }
 }

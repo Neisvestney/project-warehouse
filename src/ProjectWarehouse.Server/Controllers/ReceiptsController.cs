@@ -26,7 +26,6 @@ public class ReceiptsController(
     IMapper mapper,
     IInventoryService inventory,
     EntityAccessRegistry access,
-    AccessScope scope,
     IChangeLogService<ReceiptDto> changeLog,
     IDataFileBindingService fileBinding,
     IReceiptService receipts,
@@ -39,16 +38,6 @@ public class ReceiptsController(
 
     private IQueryable<Receipt> BaseQuery(bool includeItems = false) =>
         receipts.WithDetails(db.Receipts, includeItems);
-
-    private async Task<(bool canProcess, HashSet<Guid>? assignedIds)>
-        GetProcessAccessAsync(CancellationToken ct)
-    {
-        if (!AccessScope.Has(User, Permissions.Receipts.ProcessAssigned))
-            return (false, null);
-
-        var assignedIds = await scope.GetAssignedWarehouseIdsAsync(User, ct);
-        return (true, assignedIds);
-    }
 
     // ── GET/POST tags ─────────────────────────────────────────────────────────
 
@@ -262,6 +251,7 @@ public class ReceiptsController(
             CreatedById          = GetCurrentUserId(),
             CreatedAt            = now,
             Status               = startProcessing ? ReceiptStatus.Processing : ReceiptStatus.Draft,
+            IsUnplanned          = startProcessing,
             StartedAt            = startProcessing ? now : null,
         };
 
@@ -480,7 +470,7 @@ public class ReceiptsController(
             return UnprocessableEntity("catalogItemId", ErrorCode.ValidationError,
                 $"Catalog item type '{catalogItem.Type}' cannot be added to a receipt.");
 
-        if (receipt.Items.Any(i => i.CatalogItemId == request.CatalogItemId))
+        if (receipt.Items.Any(i => i.CatalogItemId == request.CatalogItemId && !i.IsProductionOutput))
             return UnprocessableEntity("catalogItemId", ErrorCode.ValidationError,
                 "This catalog item is already in the receipt.");
 
@@ -625,6 +615,10 @@ public class ReceiptsController(
         if (item is null)
             return NotFound(ErrorCode.ReceiptItemNotFound, "Receipt item not found.");
 
+        if (item.IsProductionOutput)
+            return UnprocessableEntity("receivedCount", ErrorCode.ReceiptProductionOutputLocked,
+                "Production quantities are confirmed in the print planning module.");
+
         var nodeById = await LoadWarehouseNodesAsync(receipt!.WarehouseId, ct);
         var itemBefore = mapper.Map<ReceiptItemDto>(item, opts => opts.Items["nodeById"] = nodeById);
 
@@ -664,15 +658,20 @@ public class ReceiptsController(
         var (receipt, item, error) = await LoadReceiptItemForPlacementAsync(id, itemId, ct);
         if (error is not null) return error;
 
-        var nodeExists = await db.StoragePlacesNodes.AnyAsync(n => n.Id == request.StoragePlaceNodeId, ct);
+        var nodeExists = await db.StoragePlacesNodes.AnyAsync(n => n.Id == request.StoragePlaceNodeId &&
+            (!item!.IsProductionOutput || n.RootStoragePlace.WarehouseId == receipt!.WarehouseId), ct);
         if (!nodeExists)
             return UnprocessableEntity("storagePlaceNodeId", ErrorCode.StoragePlaceNodeNotFound,
                 "Storage place node not found.");
 
+        if (!ReceiptService.CanPlaceProduction(item!, request.Count))
+            return UnprocessableEntity("count", ErrorCode.ReceiptItemsOverplaced,
+                "The placement exceeds the remaining production quantity.");
+
         var catalogItemId = item!.CatalogItemId;
         var warehouseId = receipt!.WarehouseId;
 
-        var action = InventoryActionFor(receipt.Reason);
+        var action = InventoryActionFor(item.IsProductionOutput ? ReceiptReason.NewGoods : receipt.Reason);
 
         var nodeById = await LoadWarehouseNodesAsync(warehouseId, ct);
         var itemBefore = mapper.Map<ReceiptItemDto>(item, opts => opts.Items["nodeById"] = nodeById);
@@ -739,7 +738,10 @@ public class ReceiptsController(
             return UnprocessableEntity("root", ErrorCode.ReceiptInvalidStatusTransition,
                 "Placements can only be added during Processing status.");
 
-        var nodeExists = await db.StoragePlacesNodes.AnyAsync(n => n.Id == request.StoragePlaceNodeId, ct);
+        var hasProductionItems = receipt.Items.Any(item =>
+            item.IsProductionOutput && request.Items.Any(requested => requested.ItemId == item.Id));
+        var nodeExists = await db.StoragePlacesNodes.AnyAsync(n => n.Id == request.StoragePlaceNodeId &&
+            (!hasProductionItems || n.RootStoragePlace.WarehouseId == receipt.WarehouseId), ct);
         if (!nodeExists)
             return UnprocessableEntity("storagePlaceNodeId", ErrorCode.StoragePlaceNodeNotFound,
                 "Storage place node not found.");
@@ -758,8 +760,6 @@ public class ReceiptsController(
             .Where(i => requestItemIds.Contains(i.Id))
             .ToDictionary(i => i.Id);
         
-        var action = InventoryActionFor(receipt.Reason);
-
         foreach (var req in request.Items)
         {
             if (!receiptItemsById.TryGetValue(req.ItemId, out var item))
@@ -768,6 +768,9 @@ public class ReceiptsController(
             if (item.CatalogItem.Type != CatalogItemType.Standard)
                 return UnprocessableEntity("items", ErrorCode.ValidationError,
                     $"Item '{item.CatalogItem.Name}' is not Standard type and cannot be batch-placed.");
+            if (!ReceiptService.CanPlaceProduction(item, req.Count))
+                return UnprocessableEntity("items", ErrorCode.ReceiptItemsOverplaced,
+                    "A placement exceeds the remaining production quantity.");
         }
 
         var warehouseId = receipt.WarehouseId;
@@ -787,7 +790,7 @@ public class ReceiptsController(
                         request.StoragePlaceNodeId,
                         item.CatalogItemId,
                         req.Count,
-                        action: action,
+                        action: InventoryActionFor(item.IsProductionOutput ? ReceiptReason.NewGoods : receipt.Reason),
                         context: new StockMovementContext(id),
                         ct: ct);
 
@@ -951,20 +954,20 @@ public class ReceiptsController(
         var (receipt, item, error) = await LoadReceiptItemForPlacementAsync(id, itemId, ct);
         if (error is not null) return error;
 
-        var nodeExists = await db.StoragePlacesNodes.AnyAsync(n => n.Id == request.StoragePlaceNodeId, ct);
+        var nodeExists = await db.StoragePlacesNodes.AnyAsync(n => n.Id == request.StoragePlaceNodeId &&
+            (!item!.IsProductionOutput || n.RootStoragePlace.WarehouseId == receipt!.WarehouseId), ct);
         if (!nodeExists)
             return UnprocessableEntity("storagePlaceNodeId", ErrorCode.StoragePlaceNodeNotFound,
                 "Storage place node not found.");
 
+        if (!ReceiptService.CanPlaceProduction(item!, 1))
+            return UnprocessableEntity("root", ErrorCode.ReceiptItemsOverplaced,
+                "The placement exceeds the remaining production quantity.");
+
         var catalogItemId = item!.CatalogItemId;
         var warehouseId = receipt!.WarehouseId;
 
-        var action = receipt!.Reason switch
-        {
-            ReceiptReason.NewGoods => InventoryActions.NewGoods,
-            ReceiptReason.Return => InventoryActions.ReturnStock,
-            _ => InventoryActions.UnknownAction
-        };
+        var action = InventoryActionFor(item.IsProductionOutput ? ReceiptReason.NewGoods : receipt.Reason);
         
         var nodeById = await LoadWarehouseNodesAsync(warehouseId, ct);
         var itemBefore = mapper.Map<ReceiptItemDto>(item, opts => opts.Items["nodeById"] = nodeById);
@@ -1346,25 +1349,15 @@ public class ReceiptsController(
     private async Task<(Receipt? receipt, IActionResult? error)> LoadReceiptWithProcessAccessAsync(
         Guid id, CancellationToken ct)
     {
-        // receipts.edit = full admin, can process any receipt without warehouse restriction.
-        // receipts.process_assigned = operator, restricted to assigned warehouses only.
-        var canEdit    = User.HasClaim("permission", Permissions.Receipts.Edit);
-        var (canProcess, assignedIds) = await GetProcessAccessAsync(ct);
-
-        if (!canEdit && !canProcess)
-            return (null, Forbidden());
-
-        // Only operators (process_assigned without edit) need warehouse assignment check.
-        if (!canEdit && assignedIds is null)
-            return (null, Unauthorized(ErrorCode.TokenInvalid, "Invalid token."));
+        if (AccessError(await receipts.CheckProcessAccessAsync(User, null, ct)) is { } prelude)
+            return (null, prelude);
 
         var receipt = await BaseQuery(includeItems: true).FirstOrDefaultAsync(r => r.Id == id, ct);
         if (receipt is null)
             return (null, NotFound(ErrorCode.ReceiptNotFound, "Receipt not found."));
 
-        if (!canEdit && assignedIds is not null && !assignedIds.Contains(receipt.WarehouseId))
-            return (null, Forbidden(ErrorCode.ReceiptNotAssignedToWarehouse,
-                "You are not assigned to the warehouse of this receipt."));
+        if (AccessError(await receipts.CheckProcessAccessAsync(User, receipt.WarehouseId, ct)) is { } denied)
+            return (null, denied);
 
         return (receipt, null);
     }

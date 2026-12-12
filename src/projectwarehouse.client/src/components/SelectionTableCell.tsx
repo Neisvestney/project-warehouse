@@ -3,6 +3,7 @@ import {Box, Checkbox, TableCell, type TableCellProps} from "@mui/material";
 interface SelectionTableCellProps extends Omit<TableCellProps, "onClick" | "padding"> {
   checked: boolean;
   indeterminate?: boolean;
+  checkboxLabel?: string;
   /** `extendRange` is true for Shift+click. */
   onCheck: (extendRange: boolean) => void;
 }
@@ -10,6 +11,7 @@ interface SelectionTableCellProps extends Omit<TableCellProps, "onClick" | "padd
 function SelectionTableCell({
   checked,
   indeterminate = false,
+  checkboxLabel,
   onCheck,
   sx,
   children,
@@ -44,7 +46,12 @@ function SelectionTableCell({
           cursor: "pointer",
         }}
       >
-        <Checkbox size="small" checked={checked} indeterminate={indeterminate} />
+        <Checkbox
+          size="small"
+          checked={checked}
+          indeterminate={indeterminate}
+          slotProps={{input: {"aria-label": checkboxLabel}}}
+        />
       </Box>
     </TableCell>
   );

@@ -20,7 +20,7 @@ namespace ProjectWarehouse.Server.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "pg_trgm");
@@ -1871,6 +1871,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<DateTime?>("FinishedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("IsUnplanned")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Name")
                         .HasColumnType("text");
 
@@ -1943,6 +1946,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<Guid>("CatalogItemId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("IsProductionOutput")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Notes")
                         .HasColumnType("text");
 
@@ -1961,6 +1967,10 @@ namespace ProjectWarehouse.Server.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CatalogItemId");
+
+                    b.HasIndex("ReceiptId", "CatalogItemId")
+                        .IsUnique()
+                        .HasFilter("\"IsProductionOutput\"");
 
                     b.HasIndex("ReceiptId", "Order");
 
@@ -2577,6 +2587,425 @@ namespace ProjectWarehouse.Server.Migrations
                     b.HasIndex("WriteoffId", "Order");
 
                     b.ToTable("WriteoffItems");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintAssemblyComponent", b =>
+                {
+                    b.Property<Guid>("ReleaseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PartId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.HasKey("ReleaseId", "PartId");
+
+                    b.HasIndex("PartId");
+
+                    b.ToTable("PrintAssemblyComponents", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PrintAssemblyComponents_Quantity", "\"Quantity\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintAssemblyRelease", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("AssembledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CatalogItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("LocalDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("ReceiptItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("ReceiptItemOffset")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("TransferredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CatalogItemId");
+
+                    b.HasIndex("ReceiptItemId");
+
+                    b.HasIndex("WarehouseId", "AssembledAt");
+
+                    b.HasIndex("WarehouseId", "RequestId")
+                        .IsUnique();
+
+                    b.ToTable("PrintAssemblyReleases", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PrintAssemblyReleases_Quantity", "\"Quantity\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintDailyReceipt", b =>
+                {
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("LocalDate")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("ReceiptId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("WarehouseId", "LocalDate");
+
+                    b.HasIndex("ReceiptId")
+                        .IsUnique();
+
+                    b.ToTable("PrintDailyReceipts");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintDemand", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CatalogItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("DueDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("OpeningStock")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Priority")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CatalogItemId");
+
+                    b.HasIndex("WarehouseId", "ClosedAt");
+
+                    b.ToTable("PrintDemands");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPart", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("PrintParts");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPartStock", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PartId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PartId");
+
+                    b.HasIndex("WarehouseId", "PartId")
+                        .IsUnique();
+
+                    b.ToTable("PrintPartStocks", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PrintPartStocks_Quantity", "\"Quantity\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("LastVersionNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("PrintPlates");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlateOutput", b =>
+                {
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PartId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.HasKey("VersionId", "PartId");
+
+                    b.HasIndex("PartId");
+
+                    b.ToTable("PrintPlateOutputs", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PrintPlateOutputs_Quantity", "\"Quantity\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlatePrinter", b =>
+                {
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PrinterId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("VersionId", "PrinterId");
+
+                    b.HasIndex("PrinterId");
+
+                    b.ToTable("PrintPlatePrinter");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlateVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AnyPrinter")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("DurationMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("FileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("PlateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("RetiredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Sha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .IsFixedLength();
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FileId");
+
+                    b.HasIndex("PlateId")
+                        .IsUnique()
+                        .HasFilter("\"PublishedAt\" IS NOT NULL AND \"RetiredAt\" IS NULL");
+
+                    b.HasIndex("PlateId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("PrintPlateVersions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PrintPlateVersions_RetiredRequiresPublication", "\"RetiredAt\" IS NULL OR \"PublishedAt\" IS NOT NULL");
+                        });
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintProductComponent", b =>
+                {
+                    b.Property<Guid>("RecipeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PartId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.HasKey("RecipeId", "PartId");
+
+                    b.HasIndex("PartId");
+
+                    b.ToTable("PrintProductComponents", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PrintProductComponents_Quantity", "\"Quantity\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintProductRecipe", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("PrintProductRecipes");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintRun", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("BedReleasedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("EndedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("InspectedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsSchedulePinned")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("Outcome")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PlannedStartAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("PlateVersionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PrinterId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("ScheduleUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PlateVersionId");
+
+                    b.HasIndex("WarehouseId", "CreatedAt");
+
+                    b.HasIndex(new[] { "PrinterId" }, "IX_PrintRuns_OccupiedPrinter")
+                        .IsUnique()
+                        .HasFilter("\"StartedAt\" IS NOT NULL AND \"BedReleasedAt\" IS NULL");
+
+                    b.ToTable("PrintRuns");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintRunOutput", b =>
+                {
+                    b.Property<Guid>("RunId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PartId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("GoodCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RejectedCount")
+                        .HasColumnType("integer");
+
+                    b.HasKey("RunId", "PartId");
+
+                    b.HasIndex("PartId");
+
+                    b.ToTable("PrintRunOutputs", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PrintRunOutputs_Counts", "\"GoodCount\" >= 0 AND \"RejectedCount\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.Printer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Model")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WarehouseId");
+
+                    b.ToTable("PrintPrinters");
                 });
 
             modelBuilder.Entity("ReceiptTagLinks", b =>
@@ -3834,6 +4263,234 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Navigation("Writeoff");
                 });
 
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintAssemblyComponent", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPart", "Part")
+                        .WithMany()
+                        .HasForeignKey("PartId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintAssemblyRelease", null)
+                        .WithMany("Components")
+                        .HasForeignKey("ReleaseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Part");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintAssemblyRelease", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Domain.CatalogItem", "CatalogItem")
+                        .WithMany()
+                        .HasForeignKey("CatalogItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Domain.ReceiptItem", "ReceiptItem")
+                        .WithMany()
+                        .HasForeignKey("ReceiptItemId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ProjectWarehouse.Server.Domain.Warehouse", null)
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CatalogItem");
+
+                    b.Navigation("ReceiptItem");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintDailyReceipt", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Domain.Receipt", null)
+                        .WithMany()
+                        .HasForeignKey("ReceiptId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Domain.Warehouse", null)
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintDemand", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Domain.CatalogItem", "CatalogItem")
+                        .WithMany()
+                        .HasForeignKey("CatalogItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Domain.Warehouse", "Warehouse")
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CatalogItem");
+
+                    b.Navigation("Warehouse");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPartStock", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPart", "Part")
+                        .WithMany()
+                        .HasForeignKey("PartId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Domain.Warehouse", null)
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Part");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlateOutput", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPart", "Part")
+                        .WithMany()
+                        .HasForeignKey("PartId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlateVersion", null)
+                        .WithMany("Outputs")
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Part");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlatePrinter", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.Printer", "Printer")
+                        .WithMany()
+                        .HasForeignKey("PrinterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlateVersion", null)
+                        .WithMany("CompatiblePrinters")
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Printer");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlateVersion", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Domain.DataFile", "File")
+                        .WithMany()
+                        .HasForeignKey("FileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlate", "Plate")
+                        .WithMany("Versions")
+                        .HasForeignKey("PlateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("File");
+
+                    b.Navigation("Plate");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintProductComponent", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPart", "Part")
+                        .WithMany()
+                        .HasForeignKey("PartId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintProductRecipe", null)
+                        .WithMany("Components")
+                        .HasForeignKey("RecipeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Part");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintProductRecipe", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Domain.CatalogItem", "CatalogItem")
+                        .WithOne()
+                        .HasForeignKey("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintProductRecipe", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CatalogItem");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintRun", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlateVersion", "PlateVersion")
+                        .WithMany()
+                        .HasForeignKey("PlateVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.Printer", "Printer")
+                        .WithMany()
+                        .HasForeignKey("PrinterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Domain.Warehouse", "Warehouse")
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("PlateVersion");
+
+                    b.Navigation("Printer");
+
+                    b.Navigation("Warehouse");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintRunOutput", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPart", "Part")
+                        .WithMany()
+                        .HasForeignKey("PartId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintRun", null)
+                        .WithMany("ActualOutputs")
+                        .HasForeignKey("RunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Part");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.Printer", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Domain.Warehouse", "Warehouse")
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Warehouse");
+                });
+
             modelBuilder.Entity("ReceiptTagLinks", b =>
                 {
                     b.HasOne("ProjectWarehouse.Server.Domain.Receipt", null)
@@ -4053,6 +4710,33 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Navigation("Images");
 
                     b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintAssemblyRelease", b =>
+                {
+                    b.Navigation("Components");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlate", b =>
+                {
+                    b.Navigation("Versions");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlateVersion", b =>
+                {
+                    b.Navigation("CompatiblePrinters");
+
+                    b.Navigation("Outputs");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintProductRecipe", b =>
+                {
+                    b.Navigation("Components");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintRun", b =>
+                {
+                    b.Navigation("ActualOutputs");
                 });
 #pragma warning restore 612, 618
         }

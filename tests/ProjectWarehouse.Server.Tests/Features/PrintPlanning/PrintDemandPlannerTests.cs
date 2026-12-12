@@ -1,0 +1,62 @@
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Models;
+using ProjectWarehouse.Server.Features.PrintPlanning.Services;
+
+namespace ProjectWarehouse.Server.Tests.Features.PrintPlanning;
+
+public class PrintDemandPlannerTests
+{
+    private static readonly DateOnly Today = new(2026, 12, 12);
+    private static readonly Guid Right = Guid.NewGuid();
+    private static readonly Guid Left = Guid.NewGuid();
+    private static readonly PrintPrinterOption Printer = new(Guid.NewGuid(), "1", PrinterType.Unmanaged);
+
+    [Theory]
+    [InlineData(1, 0, 50, 50, 50)]
+    [InlineData(1, 24, 38, 62, 62)]
+    [InlineData(2, 0, 67, 33, 33)]
+    public void LimitedProposalBalancesKitOutput(
+        int rightPerKit, int availableRight, int rightRuns, int leftRuns, int proposedKits)
+    {
+        var demand = Demand(88, rightPerKit);
+        var right = Version(Right, 3);
+        var left = Version(Left, 1);
+        PrintPartSupply[] available = availableRight == 0 ? [] : [new(Right, availableRight, Today, null)];
+
+        var plan = PrintDemandPlanner.Calculate([demand], new Dictionary<Guid, long>(), [], available,
+            [right, left], new Dictionary<Guid, long>(), Today);
+
+        Assert.True(plan.BatchLimitReached);
+        Assert.Equal(rightRuns, plan.Batches.Where(batch => batch.PlateVersionId == right.Id).Sum(batch => batch.RunCount));
+        Assert.Equal(leftRuns, plan.Batches.Where(batch => batch.PlateVersionId == left.Id).Sum(batch => batch.RunCount));
+        Assert.Equal(proposedKits, Assert.Single(plan.Demands).ProposedQuantity);
+        Assert.Equal(availableRight == 0 ? right.Id : left.Id, plan.Batches[0].PlateVersionId);
+        Assert.Equal(availableRight == 0 ? left.Id : right.Id, plan.Batches[1].PlateVersionId);
+    }
+
+    [Fact]
+    public void MissingCompatiblePlateDoesNotBlockOtherParts()
+    {
+        var demand = Demand(3, 1);
+        var right = Version(Right, 3);
+        var left = Version(Left, 1) with { Printers = [] };
+
+        var plan = PrintDemandPlanner.Calculate([demand], new Dictionary<Guid, long>(), [], [],
+            [right, left], new Dictionary<Guid, long>(), Today);
+
+        Assert.False(plan.BatchLimitReached);
+        var batch = Assert.Single(plan.Batches);
+        Assert.Equal(right.Id, batch.PlateVersionId);
+        Assert.Equal(3, batch.RunCount);
+        Assert.Equal(Left, Assert.Single(Assert.Single(plan.Demands).MissingParts).PartId);
+    }
+
+    private static PrintDemandInput Demand(int quantity, int rightPerKit) =>
+        new(new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Kit", quantity, Today,
+            PrintDemandPriority.Normal, Today.ToDateTime(TimeOnly.MinValue), null), 0,
+            [new(Right, "Right", rightPerKit), new(Left, "Left", 1)]);
+
+    private static PrintVersionCandidate Version(Guid part, int number) =>
+        new(Guid.NewGuid(), part == Right ? "Right" : "Left", number, 120,
+            [new(part, part == Right ? "Right" : "Left", 1)], [Printer]);
+}

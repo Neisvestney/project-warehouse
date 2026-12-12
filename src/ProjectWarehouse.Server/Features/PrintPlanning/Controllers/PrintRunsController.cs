@@ -1,0 +1,315 @@
+using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using ProjectWarehouse.Server.Controllers;
+using ProjectWarehouse.Server.Data;
+using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Models;
+using ProjectWarehouse.Server.Features.PrintPlanning.Services;
+using ProjectWarehouse.Server.Infrastructure;
+using ProjectWarehouse.Server.Infrastructure.Access;
+using ProjectWarehouse.Server.Infrastructure.ChangeLog;
+using ProjectWarehouse.Server.Infrastructure.Concurrency;
+using ProjectWarehouse.Server.Models;
+using ProjectWarehouse.Server.Services;
+
+namespace ProjectWarehouse.Server.Features.PrintPlanning.Controllers;
+
+[Authorize]
+[Route(PrintPlanningExtensions.ApiPrefix + "/runs")]
+public sealed class PrintRunsController(
+    ApplicationDbContext db,
+    EntityAccessRegistry access,
+    IPrintRunService service,
+    IPrintOutputService output,
+    IEntityLockService locks,
+    IChangeLogService<PrintRunDto> changeLog) : AppControllerBase
+{
+    private EntityAccessRule<PrintRun> Rule => access.For<PrintRun>();
+
+    /// <summary>List manual print runs in the caller's warehouses.</summary>
+    /// <remarks>Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.</remarks>
+    [HttpGet]
+    [ProducesResponseType<PaginatedWithMeta<PrintRunDto, PrintRunListMeta>>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAll(
+        [FromQuery] Guid? warehouseId,
+        [FromQuery] Guid? printerId,
+        [FromQuery] PrintRunStatus? status,
+        [FromQuery][MaxLength(200)] string? search,
+        [FromQuery][Range(1, int.MaxValue)] int page = 1,
+        [FromQuery][Range(1, 200)] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.View, ct)) is { } denied)
+            return denied;
+
+        var runs = await Rule.QueryAsync(User, AccessLevel.View, ct);
+        if (warehouseId is { } warehouse)
+            runs = runs.Where(run => run.WarehouseId == warehouse);
+        var printerRows = await runs.Select(run => new { run.PrinterId, run.Printer.Name, WarehouseName = run.Warehouse.Name })
+            .Distinct()
+            .OrderBy(printer => printer.Name).ThenBy(printer => printer.PrinterId)
+            .ThenBy(printer => printer.WarehouseName).ToListAsync(ct);
+        var printers = printerRows.GroupBy(row => new { row.PrinterId, row.Name })
+            .Select(group => new PrintRunPrinterOption(group.Key.PrinterId, group.Key.Name,
+                group.Select(row => row.WarehouseName).ToArray())).ToArray();
+
+        if (printerId is { } printer)
+            runs = runs.Where(run => run.PrinterId == printer);
+        if (status is { } state)
+            runs = runs.Where(run => run.Status == state);
+        runs = runs.WhereMatchesSearch(run => run.PlateVersion.Plate.Name, search);
+
+        var counts = await runs.GroupBy(_ => 1).Select(group => new
+        {
+            Total = group.Count(),
+            Assigned = group.Count(run => run.Status == PrintRunStatus.Assigned),
+            Printing = group.Count(run => run.Status == PrintRunStatus.Printing),
+            AwaitingBed = group.Count(run => run.Status == PrintRunStatus.AwaitingRemoval ||
+                run.Status == PrintRunStatus.AwaitingCleanup),
+            AwaitingInspection = group.Count(run => run.AwaitsInspection),
+        }).SingleOrDefaultAsync(ct);
+        var paginated = await runs.AsSplitQuery().OrderByDescending(run => run.CreatedAt).ThenBy(run => run.Id)
+            .Select(PrintRunDto.Projection).ToPaginatedAsync(page, pageSize, counts?.Total ?? 0, ct);
+        return Ok(paginated.WithMeta(new PrintRunListMeta(printers, counts?.Assigned ?? 0, counts?.Printing ?? 0,
+            counts?.AwaitingBed ?? 0, counts?.AwaitingInspection ?? 0)));
+    }
+
+    /// <summary>Get a print run and its version snapshot.</summary>
+    /// <remarks>Returns 404 <c>printRunNotFound</c> for an unknown run.</remarks>
+    [HttpGet("{id:guid}")]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.View, ct)) is { } denied)
+            return denied;
+
+        var dto = await FindSnapshotAsync(id, ct);
+        if (dto is null)
+            return NotFound(ErrorCode.PrintRunNotFound, "Print run not found.");
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.View, dto.WarehouseId, ct)) is { } error)
+            return error;
+
+        return Ok(dto);
+    }
+
+    /// <summary>Find active published plate versions compatible with a printer in this warehouse.</summary>
+    /// <remarks>
+    /// An unavailable printer returns 422 <c>printPrinterUnavailable</c>. Use <c>plateId</c> to limit the choices
+    /// to versions of a run's plate. Use <c>runId</c> to also include the version already assigned to that
+    /// pending run, when compatible.
+    /// </remarks>
+    [HttpGet("version-options")]
+    [ProducesResponseType<Paginated<PrintVersionOption>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> GetVersionOptions(
+        [FromQuery] Guid warehouseId,
+        [FromQuery] Guid printerId,
+        [FromQuery] Guid? plateId,
+        [FromQuery] Guid? runId,
+        [FromQuery][MaxLength(200)] string? search,
+        [FromQuery][Range(1, int.MaxValue)] int page = 1,
+        [FromQuery][Range(1, 200)] int pageSize = 20,
+        CancellationToken ct = default)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct)) is { } denied)
+            return denied;
+        if (!await db.PrintPrinters.AnyAsync(
+                printer => printer.Id == printerId && printer.WarehouseId == warehouseId && printer.IsActive, ct))
+            return UnprocessableEntity("printerId", ErrorCode.PrintPrinterUnavailable,
+                "Choose an active printer from the warehouse of the print run.");
+
+        var versions = db.PrintPlateVersions.Where(version => version.PublishedAt != null &&
+                (version.RetiredAt == null || db.PrintRuns.Any(run => run.Id == runId &&
+                    run.WarehouseId == warehouseId && run.StartedAt == null && run.Outcome == null &&
+                    run.PlateVersionId == version.Id)) &&
+                (version.AnyPrinter || version.CompatiblePrinters.Any(link => link.PrinterId == printerId)))
+            .WhereMatchesSearch(version => version.Plate.Name, search);
+        if (plateId is { } plate)
+            versions = versions.Where(version => version.PlateId == plate);
+
+        return Ok(await versions.OrderBy(version => version.Plate.Name).ThenByDescending(version => version.Number)
+            .ThenBy(version => version.Id)
+            .Select(version => new PrintVersionOption(version.Id, version.Plate.Name, version.Number,
+                version.DurationMinutes!.Value, version.File.OriginalFileName,
+                version.Outputs.OrderBy(output => output.Part.Name).ThenBy(output => output.PartId)
+                    .Select(output => new PrintPartQuantityDto(output.PartId, output.Part.Name, output.Quantity)).ToList()))
+            .ToPaginatedAsync(page, pageSize, ct));
+    }
+
+    /// <summary>Assign a published plate version to a printer in a warehouse.</summary>
+    /// <remarks>
+    /// The warehouse is fixed on the run. Returns 422 <c>printPrinterUnavailable</c>,
+    /// <c>printPrinterIncompatible</c>, <c>printPlateVersionNotPublished</c> or
+    /// <c>printPlateVersionRetired</c> for an invalid assignment.
+    /// </remarks>
+    [HttpPost]
+    [Transactional]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> Create(CreatePrintRunRequest request, CancellationToken ct)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, request.WarehouseId, ct)) is { } denied)
+            return denied;
+
+        var run = new PrintRun { Id = Guid.NewGuid(), WarehouseId = request.WarehouseId, CreatedAt = DateTime.UtcNow };
+        if (await service.AssignAsync(run, request.PrinterId, request.PlateVersionId, ct) is { } error)
+            return Problem(error);
+        db.PrintRuns.Add(run);
+        await db.SaveChangesAsync(ct);
+
+        var dto = await FindSnapshotAsync(run.Id, ct);
+        await changeLog.CompareAndSaveToChangelog(null, dto);
+        return CreatedAtAction(nameof(GetById), new { id = run.Id }, dto);
+    }
+
+    /// <summary>Change a pending run's printer or switch to another published version of the same plate.</summary>
+    /// <remarks>
+    /// The warehouse stays fixed. Returns 409 <c>printRunInvalidState</c> once the run has started or ended,
+    /// and 422 for an unavailable printer or an incompatible or unpublished version.
+    /// </remarks>
+    [HttpPut("{id:guid}/assignment")]
+    [LocksEntity<PrintRun>]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> UpdateAssignment(Guid id, UpdatePrintRunAssignmentRequest request, CancellationToken ct) =>
+        MutateAsync(id, run => service.AssignAsync(run, request.PrinterId, request.PlateVersionId, ct), ct);
+
+    /// <summary>Record a manual start and reserve the printer bed.</summary>
+    /// <remarks>Returns 409 <c>printPrinterBedOccupied</c> until the previous run's bed has been released.</remarks>
+    [HttpPost("{id:guid}/start")]
+    [LocksEntity<PrintRun>]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> Start(Guid id, CancellationToken ct) =>
+        MutateAsync(id, run => service.StartAsync(run, ct), ct);
+
+    /// <summary>Record completion, cancellation or failure. A started run keeps the bed occupied.</summary>
+    /// <remarks>
+    /// Before start only cancellation is valid, and it does not occupy the bed.
+    /// Returns 409 <c>printRunInvalidState</c> for an outcome unavailable in the current state.
+    /// </remarks>
+    [HttpPost("{id:guid}/outcome")]
+    [LocksEntity<PrintRun>]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> SetOutcome(Guid id, SetPrintRunOutcomeRequest request, CancellationToken ct) =>
+        MutateAsync(id, run => service.SetOutcomeAsync(run, request.Outcome, ct), ct);
+
+    /// <summary>Cancel pending print runs in one request.</summary>
+    /// <remarks>Returns the successful IDs and a separate error for each run that could not be canceled.</remarks>
+    [HttpPost("batch-cancel")]
+    [Transactional]
+    [ProducesResponseType<DocumentBatchTransitionResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> BatchCancel(CancelPrintRunsRequest request, CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.Edit, ct)) is { } denied)
+            return denied;
+
+        var ids = request.Ids.Distinct().ToArray();
+        var editable = await Rule.QueryAsync(User, AccessLevel.Edit, ct);
+        var editableIds = await editable.Where(run => ids.Contains(run.Id)).Select(run => run.Id).ToArrayAsync(ct);
+        await locks.LockManyAsync<PrintRun>(editableIds, ct);
+        var runs = await editable.Where(run => editableIds.Contains(run.Id)).ToDictionaryAsync(run => run.Id, ct);
+        var pending = runs.Values.Where(run => run.StartedAt is null && run.Outcome is null).ToList();
+        await locks.LockManyAsync<Warehouse>(pending.Select(run => run.WarehouseId).Distinct().ToArray(), ct);
+
+        var pendingIds = pending.Select(run => run.Id).ToArray();
+        var snapshots = db.PrintRuns.AsSplitQuery().Where(run => pendingIds.Contains(run.Id))
+            .Select(PrintRunDto.Projection);
+        var before = await snapshots.ToDictionaryAsync(run => run.Id, ct);
+        var canceled = new List<Guid>();
+        var failed = new List<DocumentBatchTransitionFailedItem>();
+        foreach (var id in ids)
+        {
+            var problem = !runs.TryGetValue(id, out var run)
+                ? AppProblems.NotFound(ErrorCode.PrintRunNotFound, "Print run not found.")
+                : run.StartedAt is not null
+                    ? AppProblems.Conflict(ErrorCode.PrintRunInvalidState, "Only pending print runs can be canceled in a batch.")
+                    : await service.SetOutcomeAsync(run, PrintRunOutcome.Canceled, ct);
+            if (problem is null)
+                canceled.Add(id);
+            else
+                failed.Add(DocumentBatchTransitionFailedItem.From(id, null, problem));
+        }
+
+        if (before.Count > 0)
+        {
+            await db.SaveChangesAsync(ct);
+            var after = await snapshots.ToListAsync(ct);
+            await changeLog.CompareAndSaveBatchToChangelog(after.Select(run =>
+                new ChangeLogChange<PrintRunDto>(before[run.Id], run)), ct);
+        }
+        return Ok(new DocumentBatchTransitionResponse { TransitionedIds = canceled, FailedItems = failed });
+    }
+
+    /// <summary>Confirm that the operator removed the parts or cleared the printer bed.</summary>
+    /// <remarks>Returns 409 <c>printRunInvalidState</c> if the run has no recorded start or outcome.</remarks>
+    [HttpPost("{id:guid}/release-bed")]
+    [LocksEntity<PrintRun>]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> ReleaseBed(Guid id, CancellationToken ct) =>
+        MutateAsync(id, run => service.ReleaseBedAsync(run, ct), ct);
+
+    /// <summary>Confirm good and rejected parts after removing the finished or interrupted print.</summary>
+    /// <remarks>
+    /// Requires <c>print_planning.confirm_output</c> or its assigned variant. A repeated identical
+    /// inspection succeeds without adding stock again. Returns 409 <c>printOutputAlreadyInspected</c>
+    /// for a conflicting repeat, or <c>printRunInvalidState</c> before the bed is released.
+    /// </remarks>
+    [HttpPost("{id:guid}/inspection")]
+    [LocksEntity<PrintRun>]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public Task<IActionResult> Inspect(Guid id, InspectPrintRunRequest request, CancellationToken ct) =>
+        MutateAsync(id, run => output.InspectAsync(run, request, ct), ct, confirmsOutput: true);
+
+    private async Task<IActionResult> MutateAsync(
+        Guid id, Func<PrintRun, Task<AppProblemDetails?>> mutate, CancellationToken ct, bool confirmsOutput = false)
+    {
+        var outputRule = access.For<PrintPartStock>();
+        var precheck = confirmsOutput
+            ? await outputRule.PrecheckAsync(User, AccessLevel.Edit, ct)
+            : await Rule.PrecheckAsync(User, AccessLevel.Edit, ct);
+        if (AccessError(precheck) is { } denied)
+            return denied;
+
+        var run = await db.PrintRuns.FindAsync([id], ct);
+        if (run is null)
+            return NotFound(ErrorCode.PrintRunNotFound, "Print run not found.");
+        var verdict = confirmsOutput
+            ? await outputRule.CheckWarehouseAsync(User, AccessLevel.Edit, run.WarehouseId, ct)
+            : await Rule.CheckAsync(User, AccessLevel.Edit, run, ct);
+        if (AccessError(verdict) is { } error)
+            return error;
+
+        var before = await FindSnapshotAsync(id, ct);
+        if (await mutate(run) is { } mutationError)
+            return Problem(mutationError);
+        await locks.LockAsync<Warehouse>(run.WarehouseId, ct);
+        if (await db.SaveChangesAsync(ct) == 0)
+            return Ok(before);
+
+        var dto = await FindSnapshotAsync(id, ct);
+        await changeLog.CompareAndSaveToChangelog(before, dto);
+        return Ok(dto);
+    }
+
+    private Task<PrintRunDto?> FindSnapshotAsync(Guid id, CancellationToken ct) =>
+        db.PrintRuns.AsSplitQuery().Where(run => run.Id == id).Select(PrintRunDto.Projection).FirstOrDefaultAsync(ct);
+}

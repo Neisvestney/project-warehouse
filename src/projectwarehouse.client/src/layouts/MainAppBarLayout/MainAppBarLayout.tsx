@@ -28,7 +28,7 @@ function MainAppBarLayout({}: MainAppBarLayoutProps) {
   }, []);
 
   const {user} = useAuth();
-  const navEntries = resolveMainNav((user?.permissions ?? []) as PermissionName[]);
+  const navEntries = resolveMainNav((user?.permissions ?? []) as PermissionName[], user?.features);
 
   return (
     <GlobalSearchProvider>

@@ -1,21 +1,26 @@
 import React from "react";
 import {Navigate, Outlet, Route, Routes, useLocation} from "react-router";
 import PageLoader from "@/components/PageLoader.tsx";
-import type {PermissionName} from "@/api/types.gen";
 import {useAuth} from "@/hooks/useAuth";
 import {useHasPermission} from "@/hooks/usePermission";
 import AccessDenied from "@/components/AccessDenied";
 import type {ProtectedRouteProps} from "./ProtectedRoute";
 import {PROTECTED_ROUTE_MARKER} from "./_protectedRouteMarker";
 
-interface AuthGuardProps {
-  requiredPermission?: PermissionName | PermissionName[];
-  permissionMode?: "any" | "all";
+interface AuthGuardProps extends Pick<
+  ProtectedRouteProps,
+  "requiredPermission" | "permissionMode" | "requiredFeature"
+> {
   children?: React.ReactNode;
 }
 
-function AuthGuard({requiredPermission, permissionMode = "any", children}: AuthGuardProps) {
-  const {isAuthenticated, isLoading} = useAuth();
+function AuthGuard({
+  requiredPermission,
+  permissionMode = "any",
+  requiredFeature,
+  children,
+}: AuthGuardProps) {
+  const {user, isAuthenticated, isLoading} = useAuth();
   const location = useLocation();
   const allowed = useHasPermission(requiredPermission, permissionMode);
 
@@ -28,7 +33,7 @@ function AuthGuard({requiredPermission, permissionMode = "any", children}: AuthG
     return <Navigate to="/login" state={{from}} replace />;
   }
 
-  if (!allowed) {
+  if (!allowed || (requiredFeature && !user?.features?.[requiredFeature])) {
     return <AccessDenied />;
   }
 
@@ -53,6 +58,7 @@ function processRoutes(children: React.ReactNode): React.ReactNode {
         element,
         requiredPermission,
         permissionMode,
+        requiredFeature,
         children: routeChildren,
         ...rest
       } = child.props as ProtectedRouteProps;
@@ -62,7 +68,11 @@ function processRoutes(children: React.ReactNode): React.ReactNode {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           {...(rest as any)}
           element={
-            <AuthGuard requiredPermission={requiredPermission} permissionMode={permissionMode}>
+            <AuthGuard
+              requiredPermission={requiredPermission}
+              permissionMode={permissionMode}
+              requiredFeature={requiredFeature}
+            >
               {element}
             </AuthGuard>
           }

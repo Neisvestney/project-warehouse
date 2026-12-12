@@ -70,6 +70,15 @@ export function useSelectedItems<T>(getId: (item: T) => string, freshItems?: T[]
     setSelectedItems((prev) => prev.filter((i) => !removed.has(getId(i))));
   }
 
+  function updateSelected(item: T) {
+    const id = getId(item);
+    setSelectedItems((prev) =>
+      prev.some((selected) => getId(selected) === id)
+        ? prev.map((selected) => (getId(selected) === id ? item : selected))
+        : prev,
+    );
+  }
+
   function clear() {
     setAnchorId(null);
     setSelectedItems([]);
@@ -84,6 +93,7 @@ export function useSelectedItems<T>(getId: (item: T) => string, freshItems?: T[]
     toggle,
     toggleAll,
     removeIds,
+    updateSelected,
     clear,
   };
 }

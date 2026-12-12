@@ -190,6 +190,9 @@ page**, create a `*Config.tsx` exporting its `SectionConfig[]` and place it in `
 `group` node. A module the user can see nothing of disappears from the nav on its own. See
 `settingsConfig.tsx` for a module and `catalogConfig.tsx` for a standalone page.
 
+A module with `requiredFeature` reads that key from `/api/auth/me` in the nav and in the route guard.
+The guard applies to the module root, sections and subroutes. The 3D-printing module uses `printPlanning`.
+
 **`SectionConfig` fields** (`@/navigation/navSection.ts`):
 
 | Field                | Type                                  | Description                                                    |

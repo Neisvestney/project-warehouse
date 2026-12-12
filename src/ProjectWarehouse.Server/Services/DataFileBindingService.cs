@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using ProjectWarehouse.Server.Data;
+using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Files;
 using ProjectWarehouse.Server.Models;
@@ -61,7 +62,8 @@ public class DataFileBindingService(ApplicationDbContext db, IListUpdater listUp
         // BindSingleAsync creates right after. A CountAsync tracks nothing, so a caller mapping
         // straight after SaveChangesAsync (no full reload) would serialize a freshly attached
         // file as null.
-        var found = await db.DataFiles.Where(f => wanted.Contains(f.Id)).ToListAsync(ct);
+        var found = await db.DataFiles.Where(f =>
+            wanted.Contains(f.Id) && f.ContentType != DataFile.PrintGCodeContentType).ToListAsync(ct);
         if (found.Count == wanted.Count) return null;
 
         return AppProblems.UnprocessableEntity(field, ErrorCode.DataFileNotFound,

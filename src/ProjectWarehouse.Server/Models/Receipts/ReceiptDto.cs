@@ -11,6 +11,7 @@ public class ReceiptDto : IHasIdentity
     public string? Name { get; init; }
     public ReceiptReason Reason { get; init; }
     public ReceiptStatus Status { get; init; }
+    public bool IsUnplanned { get; init; }
     public string? Notes { get; init; }
     public DateOnly? PlannedDeliveryDate { get; init; }
     public DateTime CreatedAt { get; init; }

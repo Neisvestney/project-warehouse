@@ -4,6 +4,8 @@ public interface IWarehouseWorkScheduleService
 {
     /// <summary>Reads the schedule for a warehouse-local date. Returns null when the warehouse does not exist.</summary>
     Task<WarehouseDaySchedule?> GetDayAsync(Guid warehouseId, DateOnly date, CancellationToken ct = default);
+    Task<IReadOnlyList<WarehouseDaySchedule>?> GetDaysAsync(Guid warehouseId, DateOnly firstDate, int count,
+        CancellationToken ct = default);
 }
 
 public sealed record WarehouseDaySchedule(

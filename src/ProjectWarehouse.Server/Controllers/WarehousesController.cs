@@ -487,10 +487,14 @@ public class WarehousesController(
     }
 
     /// <summary>Delete a warehouse and all its storage places.</summary>
-    /// <remarks>Returns 409 <c>warehouseHasItems</c> if the warehouse contains any stored items.
+    /// <remarks>Returns 409 <c>warehouseHasItems</c> if the warehouse contains any stored items, or
+    /// <c>warehouseHasPrinters</c> if a printer is registered at this warehouse, <c>warehouseHasPrintRuns</c>
+    /// if it has print run history, <c>warehouseHasPrintOutput</c> if it has print output history,
+    /// or <c>warehouseHasPrintDemand</c> if it has print demand history.
     /// Requires <c>warehouses.edit</c> or <c>warehouses.edit_assigned</c> (assigned warehouses only).</remarks>
     [HttpDelete("{id:guid}")]
     [Authorize]
+    [LocksEntity<Warehouse>(ForDelete = true)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status403Forbidden)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
@@ -512,6 +516,18 @@ public class WarehousesController(
             .AnyAsync(g => g.StoragePlaceNode.RootStoragePlace.WarehouseId == id && g.Count > 0, ct);
         if (hasItems)
             return Conflict(ErrorCode.WarehouseHasItems, "Cannot delete a warehouse that contains items.");
+        if (await db.PrintPrinters.AnyAsync(printer => printer.WarehouseId == id, ct))
+            return Conflict(ErrorCode.WarehouseHasPrinters, "Cannot delete a warehouse with registered printers.");
+        if (await db.PrintRuns.AnyAsync(run => run.WarehouseId == id, ct))
+            return Conflict(ErrorCode.WarehouseHasPrintRuns, "Cannot delete a warehouse with print run history.");
+        if (await db.PrintDemands.AnyAsync(demand => demand.WarehouseId == id, ct))
+            return Conflict(ErrorCode.WarehouseHasPrintDemand, "Cannot delete a warehouse with print demand history.");
+
+        var outputWarehouses = db.PrintPartStocks.Select(stock => stock.WarehouseId)
+            .Concat(db.PrintAssemblyReleases.Select(release => release.WarehouseId))
+            .Concat(db.PrintDailyReceipts.Select(receipt => receipt.WarehouseId));
+        if (await outputWarehouses.AnyAsync(warehouseId => warehouseId == id, ct))
+            return Conflict(ErrorCode.WarehouseHasPrintOutput, "Cannot delete a warehouse with print output history.");
 
         var warehouse = await db.Warehouses.FindAsync([id], ct);
         db.Warehouses.Remove(warehouse!);

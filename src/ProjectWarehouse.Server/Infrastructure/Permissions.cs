@@ -103,6 +103,16 @@ public static class Permissions
         public const string ProcessAssigned = "receipts.process_assigned";
     }
 
+    public static class PrintPlanning
+    {
+        public const string View = "print_planning.view";
+        public const string ViewAssigned = "print_planning.view_assigned";
+        public const string Manage = "print_planning.manage";
+        public const string ManageAssigned = "print_planning.manage_assigned";
+        public const string ConfirmOutput = "print_planning.confirm_output";
+        public const string ConfirmOutputAssigned = "print_planning.confirm_output_assigned";
+    }
+
     public static class Orders
     {
         public const string View             = "orders.view";

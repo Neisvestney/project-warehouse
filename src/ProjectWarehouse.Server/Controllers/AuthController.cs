@@ -1,10 +1,12 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Models.Auth;
@@ -18,6 +20,7 @@ public class AuthController(
     ITokenService tokenService,
     IPermissionService permissionService,
     SecurityVersionStore versionStore,
+    IOptions<PrintPlanningOptions> printPlanning,
     ILogger<AuthController> logger) : AppControllerBase
 {
     // Verified against when the username is unknown, so that path spends the same single PBKDF2 the known
@@ -156,6 +159,7 @@ public class AuthController(
     /// unioned with direct ones — read from the database per call, not from the token's claims.
     /// <c>assignedWarehouseIds</c> is what the <c>_assigned</c> permissions are scoped by, so the client can
     /// gate warehouse-bound UI the same way the server gates the request.
+    /// <c>features</c> carries the server's startup module switches.
     /// Returns 401 <c>tokenInvalid</c> for a token with no usable <c>sub</c> claim, and 404
     /// <c>userNotFound</c> if the user was deleted while the token was still valid.
     /// </remarks>
@@ -187,6 +191,7 @@ public class AuthController(
             Roles = roles.ToList(),
             Permissions = permissions,
             AssignedWarehouseIds = assignedWarehouseIds,
+            Features = new AuthFeatures(printPlanning.Value.Enabled),
         });
     }
 }

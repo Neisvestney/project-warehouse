@@ -59,4 +59,13 @@ public enum AppEntityType
     AnalyticsSettings = 22,
 
     Organization = 23,
+    Printer = 24,
+    PrintPart = 25,
+    PrintProductRecipe = 26,
+    PrintPlate = 27,
+    PrintPlateVersion = 28,
+    PrintRun = 29,
+    PrintPartStock = 30,
+    PrintAssemblyRelease = 31,
+    PrintDemand = 32,
 }

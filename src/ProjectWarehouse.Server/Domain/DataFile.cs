@@ -9,6 +9,8 @@ namespace ProjectWarehouse.Server.Domain;
 /// </summary>
 public class DataFile : IHasIdentity
 {
+    public const string PrintGCodeContentType = "application/vnd.projectwarehouse.gcode";
+
     public Guid Id { get; set; }
 
     /// <summary>Path inside the storage. Not the name the file was uploaded under.</summary>

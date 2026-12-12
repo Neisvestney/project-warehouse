@@ -1,0 +1,665 @@
+import {useState} from "react";
+import {
+  Alert,
+  Autocomplete,
+  Button,
+  Chip,
+  MenuItem,
+  Stack,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from "@mui/material";
+import AddIcon from "@mui/icons-material/Add";
+import BlockIcon from "@mui/icons-material/Block";
+import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
+import {Link} from "react-router";
+import {
+  printRunsBatchCancelMutation,
+  printRunsCreateMutation,
+  printRunsGetAllOptions,
+  printRunsReleaseBedMutation,
+  printRunsSetOutcomeMutation,
+  printRunsStartMutation,
+  printRunsUpdateAssignmentMutation,
+  printersCreateMutation,
+  printersGetWarehousesOptions,
+} from "@/api/@tanstack/react-query.gen";
+import type {PrintRunDto, PrintRunOutcome, PrintRunStatus} from "@/api/types.gen";
+import AppBreadcrumbs from "@/components/AppBreadcrumbs";
+import BulkBar from "@/components/BulkBar";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import DataTableContainer from "@/components/DataTableContainer";
+import FiltersBar from "@/components/FiltersBar";
+import PageGenericHeader from "@/components/PageGenericHeader";
+import SearchInput from "@/components/SearchInput";
+import SelectionTableCell from "@/components/SelectionTableCell";
+import TableRowEmpty from "@/components/TableRowEmpty";
+import TableRowLoader from "@/components/TableRowLoader";
+import PrintFormDialog from "@/features/printPlanning/PrintFormDialog";
+import PrintGCodeButton from "@/features/printPlanning/PrintGCodeButton";
+import {
+  printPlanningConfirm,
+  printPlanningConfirmAssigned,
+  printPlanningManage,
+  printPlanningManageAssigned,
+} from "@/features/printPlanning/permissions";
+import {printerTypeLabels} from "@/features/printPlanning/printerTypes";
+import {useAuth} from "@/hooks/useAuth";
+import {useDebouncedLocalState} from "@/hooks/useDebouncedLocalState";
+import {useHasPermission, useHasWarehousePermission} from "@/hooks/usePermission";
+import {usePaginatedParams} from "@/hooks/usePaginatedParams";
+import {useSelectedItems} from "@/hooks/useSelectedItems";
+import {useSettledValue} from "@/hooks/useSettledValue";
+import {useSyncedWithQueryState} from "@/hooks/useSyncedWithQueryState";
+import {extractErrorMessage, resolveErrorMessage} from "@/utils/errorUtils";
+import {pluralCount} from "@/utils/pluralUtils";
+import {byOperation} from "@/utils/queryKeys";
+import {matchesSearchTokens, normalizeSearch, toSearchTokens} from "@/utils/searchUtils";
+import PrintRunAssignmentForm from "./PrintRunAssignmentForm";
+import PrintInspectionDialog from "@/features/printPlanning/PrintInspectionDialog";
+
+type RunAction = "start" | "releaseBed" | PrintRunOutcome;
+type ActionTarget = {run: PrintRunDto; action: RunAction};
+
+const actionLabels: Record<RunAction, string> = {
+  start: "Отметить запуск",
+  releaseBed: "Стол свободен",
+  completed: "Завершить печать",
+  canceled: "Отменить прогон",
+  failed: "Отметить срыв",
+};
+
+const outcomeLabels: Record<PrintRunOutcome, string> = {
+  completed: "Завершён",
+  canceled: "Отменён",
+  failed: "Сорван",
+};
+
+const statusLabels: Record<PrintRunStatus, string> = {
+  assigned: "Назначен",
+  printing: "Печатается",
+  awaitingRemoval: "Ожидает снятия",
+  awaitingCleanup: "Ожидает очистки",
+  ...outcomeLabels,
+};
+
+function parseId(value: string | null) {
+  return value && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value)
+    ? value.toLowerCase()
+    : null;
+}
+
+function parseStatus(value: string | null): PrintRunStatus | null {
+  return value && Object.hasOwn(statusLabels, value) ? (value as PrintRunStatus) : null;
+}
+
+const getRunId = (run: PrintRunDto) => run.id;
+const runNoun = {one: "прогон", few: "прогона", many: "прогонов"};
+
+function PrintRunSearch({search, onChange}: {search: string; onChange: (value: string) => void}) {
+  const [value, setValue] = useDebouncedLocalState(search, onChange);
+  return (
+    <SearchInput
+      label="Название платы"
+      value={value}
+      onChange={(text) => setValue(text.slice(0, 200))}
+    />
+  );
+}
+
+export default function PrintRunsPage() {
+  const [assignment, setAssignment] = useState<{run: PrintRunDto | null} | null>(null);
+  const [actionTarget, setActionTarget] = useState<ActionTarget | null>(null);
+  const [inspecting, setInspecting] = useState<PrintRunDto | null>(null);
+  const [cancelTargets, setCancelTargets] = useState<PrintRunDto[] | null>(null);
+  const [cancelResult, setCancelResult] = useState<{
+    count: number;
+    failures: {id: string; label: string; message: string}[];
+  } | null>(null);
+  const [warehouseId, setWarehouseId] = useSyncedWithQueryState(
+    "warehouseId",
+    parseId,
+    (value) => value,
+  );
+  const [printerId, setPrinterId] = useSyncedWithQueryState("printerId", parseId, (value) => value);
+  const [status, setStatus] = useSyncedWithQueryState("status", parseStatus, (value) => value);
+  const [search, setSearch] = useSyncedWithQueryState(
+    "search",
+    (value) => value?.slice(0, 200) ?? "",
+    (value) => value || null,
+  );
+  const searchTerm = search.trim();
+  const pagination = usePaginatedParams(
+    {},
+    [],
+    {
+      warehouseId: warehouseId ?? undefined,
+      printerId: printerId ?? undefined,
+      status: status ?? undefined,
+      search: searchTerm || undefined,
+    },
+    [warehouseId, printerId, status, searchTerm],
+  );
+  const runs = useQuery({
+    ...printRunsGetAllOptions({query: pagination.fetchParams}),
+    meta: {suppressGlobalError: true},
+  });
+  const selection = useSelectedItems(getRunId, runs.data?.items);
+  const settledRuns = useSettledValue(runs.data, runs.isFetching);
+  const filterCount = Number(!!warehouseId) + Number(!!printerId) + Number(!!status);
+  const listStats = [
+    {
+      key: "total",
+      label: filterCount || searchTerm ? "Найдено" : "Всего прогонов",
+      value: settledRuns?.total ?? 0,
+    },
+    {key: "assigned", label: "Назначено", value: settledRuns?.meta.assignedCount ?? 0},
+    {key: "printing", label: "Печатается", value: settledRuns?.meta.printingCount ?? 0},
+    {key: "bed", label: "Ждут освобождения стола", value: settledRuns?.meta.awaitingBedCount ?? 0},
+    {
+      key: "inspection",
+      label: "Ждут проверки деталей",
+      value: settledRuns?.meta.awaitingInspectionCount ?? 0,
+    },
+  ].filter((stat) => stat.key === "total" || stat.value > 0 || (!settledRuns && runs.isFetching));
+  const printerLabels = (runs.data?.meta.printers ?? []).map(({id, name, warehouseNames}) => ({
+    id,
+    name: !warehouseId && warehouseNames.length ? `${name} · ${warehouseNames.join(", ")}` : name,
+  }));
+  const labelCounts = new Map<string, number>();
+  for (const {name} of printerLabels) labelCounts.set(name, (labelCounts.get(name) ?? 0) + 1);
+  const printers = printerLabels.map((printer) =>
+    (labelCounts.get(printer.name) ?? 0) > 1
+      ? {...printer, name: `${printer.name} · ${printer.id.slice(0, 8)}`}
+      : printer,
+  );
+  const knownPrinter = printers.find((printer) => printer.id === printerId);
+  const unavailablePrinter =
+    !knownPrinter && printerId
+      ? {
+          id: printerId,
+          name: runs.isPending ? "Загрузка принтера…" : "Нет прогонов на принтере",
+        }
+      : null;
+  const warehouseQuery = useQuery(printersGetWarehousesOptions());
+  const warehouses = warehouseQuery.data ?? [];
+  const knownWarehouse = warehouses.find((warehouse) => warehouse.id === warehouseId);
+  const unavailableWarehouse =
+    !knownWarehouse && warehouseId
+      ? {id: warehouseId, name: warehouseQuery.isPending ? "Загрузка склада…" : "Склад недоступен"}
+      : null;
+  const canManage = useHasPermission([printPlanningManage, printPlanningManageAssigned]);
+  const canManageAll = useHasPermission(printPlanningManage);
+  const {user} = useAuth();
+  const cancellable = selection.selectedItems.filter(
+    (run) =>
+      !run.startedAt &&
+      !run.outcome &&
+      (canManageAll || (canManage && user?.assignedWarehouseIds.includes(run.warehouseId))),
+  );
+  const searchTokens = toSearchTokens(searchTerm);
+  const hiddenCount = selection.selectedItems.filter(
+    (run) =>
+      (warehouseId && run.warehouseId !== warehouseId) ||
+      (printerId && run.printerId !== printerId) ||
+      (status && run.status !== status) ||
+      !matchesSearchTokens(normalizeSearch(run.plateName), searchTokens),
+  ).length;
+  const queryClient = useQueryClient();
+
+  function invalidateRuns(run?: PrintRunDto) {
+    if (run) selection.updateSelected(run);
+    return Promise.all([
+      queryClient.invalidateQueries({queryKey: byOperation("printRunsGetAll")}),
+      queryClient.invalidateQueries({
+        queryKey: byOperation("printRunsGetById", run ? {path: {id: run.id}} : undefined),
+      }),
+      queryClient.invalidateQueries({queryKey: byOperation("printSchedulesGet")}),
+      queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")}),
+    ]);
+  }
+  function assignmentSaved(run: PrintRunDto) {
+    setAssignment(null);
+    void invalidateRuns(run);
+  }
+  function actionSaved(run: PrintRunDto) {
+    setActionTarget(null);
+    void invalidateRuns(run);
+  }
+  const create = useMutation({
+    ...printRunsCreateMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: (run) => {
+      pagination.setPage(1);
+      assignmentSaved(run);
+    },
+  });
+  const update = useMutation({
+    ...printRunsUpdateAssignmentMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: assignmentSaved,
+  });
+  const createPrinter = useMutation({
+    ...printersCreateMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: () => {
+      void queryClient.invalidateQueries({queryKey: byOperation("printersGetAll")});
+    },
+  });
+  const start = useMutation({...printRunsStartMutation(), onSuccess: actionSaved});
+  const release = useMutation({...printRunsReleaseBedMutation(), onSuccess: actionSaved});
+  const setOutcome = useMutation({...printRunsSetOutcomeMutation(), onSuccess: actionSaved});
+  const batchCancel = useMutation({
+    ...printRunsBatchCancelMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: async (result) => {
+      selection.removeIds(result.transitionedIds);
+      setCancelResult({
+        count: result.transitionedIds.length,
+        failures: result.failedItems.map(({id, error}) => ({
+          id,
+          label: cancelTargets?.find((run) => run.id === id)?.plateName ?? "Прогон",
+          message: resolveErrorMessage(error),
+        })),
+      });
+      setCancelTargets(null);
+      await invalidateRuns();
+    },
+  });
+  const savingAssignment = create.isPending || update.isPending || createPrinter.isPending;
+  const savingAction = start.isPending || release.isPending || setOutcome.isPending;
+
+  function confirmAction() {
+    if (!actionTarget) return;
+    const {
+      action,
+      run: {id},
+    } = actionTarget;
+    if (action === "start") start.mutate({path: {id}});
+    else if (action === "releaseBed") release.mutate({path: {id}});
+    else setOutcome.mutate({path: {id}, body: {outcome: action}});
+  }
+
+  return (
+    <Stack spacing={2}>
+      <AppBreadcrumbs path={[{name: "3D-печать", link: "/print-planning"}, {name: "Прогоны"}]} />
+      <PageGenericHeader
+        title="Прогоны"
+        actions={
+          canManage && (
+            <Button
+              variant="outlined"
+              startIcon={<AddIcon />}
+              onClick={() => setAssignment({run: null})}
+            >
+              Назначить прогон
+            </Button>
+          )
+        }
+      >
+        <PrintRunSearch search={search} onChange={setSearch} />
+      </PageGenericHeader>
+      <FiltersBar
+        activeCount={filterCount}
+        onReset={() => {
+          setWarehouseId(null);
+          setPrinterId(null);
+          setStatus(null);
+        }}
+      >
+        <Autocomplete
+          sx={{minWidth: 200}}
+          options={unavailableWarehouse ? [unavailableWarehouse, ...warehouses] : warehouses}
+          value={knownWarehouse ?? unavailableWarehouse}
+          loading={warehouseQuery.isPending}
+          getOptionLabel={(warehouse) => warehouse.name}
+          getOptionKey={(warehouse) => warehouse.id}
+          onChange={(_, selected) => {
+            setWarehouseId(selected?.id ?? null);
+            setPrinterId(null);
+          }}
+          renderInput={(params) => (
+            <TextField {...params} size="small" label="Склад" placeholder="Все склады" />
+          )}
+          noOptionsText="Нет доступных складов"
+          loadingText="Загрузка складов…"
+        />
+        <Autocomplete
+          sx={{minWidth: 200}}
+          options={unavailablePrinter ? [unavailablePrinter, ...printers] : printers}
+          value={knownPrinter ?? unavailablePrinter}
+          loading={runs.isPending}
+          getOptionLabel={(printer) => printer.name}
+          getOptionKey={(printer) => printer.id}
+          isOptionEqualToValue={(option, value) => option.id === value.id}
+          onChange={(_, selected) => setPrinterId(selected?.id ?? null)}
+          renderInput={(params) => (
+            <TextField {...params} size="small" label="Принтер" placeholder="Все принтеры" />
+          )}
+          noOptionsText="Нет принтеров с прогонами"
+          loadingText="Загрузка принтеров…"
+        />
+        <TextField
+          select
+          size="small"
+          label="Статус"
+          value={status ?? ""}
+          onChange={(event) => setStatus(parseStatus(event.target.value))}
+          sx={{minWidth: 190}}
+        >
+          <MenuItem value="">Все статусы</MenuItem>
+          {Object.entries(statusLabels).map(([value, label]) => (
+            <MenuItem key={value} value={value}>
+              {label}
+            </MenuItem>
+          ))}
+        </TextField>
+      </FiltersBar>
+      {!runs.isLoadingError && (
+        <BulkBar
+          count={selection.selectedItems.length}
+          countLabel={{one: "прогон выбран", few: "прогона выбрано", many: "прогонов выбрано"}}
+          hiddenCount={hiddenCount}
+          onClear={selection.clear}
+          info={listStats}
+          infoLoading={runs.isFetching}
+          actions={
+            cancellable.length
+              ? [
+                  {
+                    key: "cancel",
+                    label: "Отменить прогоны",
+                    count: cancellable.length,
+                    icon: <BlockIcon />,
+                    danger: true,
+                    pending: batchCancel.isPending,
+                    disabled: batchCancel.isPending,
+                    onClick: () => {
+                      batchCancel.reset();
+                      setCancelResult(null);
+                      setCancelTargets(cancellable);
+                    },
+                  },
+                ]
+              : []
+          }
+        />
+      )}
+      {cancelResult && (
+        <Alert
+          severity={cancelResult.failures.length ? "warning" : "success"}
+          onClose={() => setCancelResult(null)}
+        >
+          Отменено {pluralCount(cancelResult.count, runNoun)}.
+          {cancelResult.failures.map(({id, label, message}) => (
+            <Typography key={id} component="div" variant="body2">
+              {label} · {id.slice(0, 8)} — {message}
+            </Typography>
+          ))}
+        </Alert>
+      )}
+      {runs.isLoadingError ? (
+        <Alert severity="error">Не удалось загрузить список</Alert>
+      ) : (
+        <DataTableContainer
+          isFetching={runs.isFetching}
+          count={runs.data?.total ?? 0}
+          page={pagination.page}
+          onPageChange={pagination.setPage}
+          rowsPerPage={pagination.pageSize}
+          onRowsPerPageChange={pagination.setPageSize}
+        >
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                {canManage && (
+                  <SelectionTableCell
+                    checked={selection.allPageSelected}
+                    indeterminate={selection.somePageSelected && !selection.allPageSelected}
+                    onCheck={selection.toggleAll}
+                    checkboxLabel="Выделить прогоны на странице"
+                  />
+                )}
+                <TableCell>Прогон</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {runs.isPending ? (
+                <TableRowLoader colSpan={canManage ? 2 : 1} />
+              ) : runs.data?.items.length ? (
+                runs.data.items.map((run) => (
+                  <TableRow key={run.id} selected={selection.isSelected(run.id)}>
+                    {canManage && (
+                      <SelectionTableCell
+                        checked={selection.isSelected(run.id)}
+                        onCheck={(extendRange) => selection.toggle(run, extendRange)}
+                        checkboxLabel={`Выделить прогон ${run.plateName} · ${run.printerName}`}
+                      />
+                    )}
+                    <TableCell sx={{py: 2}}>
+                      <RunRow
+                        run={run}
+                        onEdit={() => setAssignment({run})}
+                        onAction={(action) => setActionTarget({run, action})}
+                        onInspect={() => setInspecting(run)}
+                      />
+                    </TableCell>
+                  </TableRow>
+                ))
+              ) : (
+                <TableRowEmpty
+                  colSpan={canManage ? 2 : 1}
+                  message={filterCount || searchTerm ? "Прогоны не найдены" : "Прогонов пока нет"}
+                />
+              )}
+            </TableBody>
+          </Table>
+        </DataTableContainer>
+      )}
+      <ConfirmDialog
+        open={cancelTargets !== null}
+        title="Отменить выбранные прогоны?"
+        confirmText="Отменить прогоны"
+        confirmColor="error"
+        onClose={() => setCancelTargets(null)}
+        onConfirm={() => {
+          if (cancelTargets) batchCancel.mutate({body: {ids: cancelTargets.map(getRunId)}});
+        }}
+        isPending={batchCancel.isPending}
+      >
+        <Typography variant="body2">
+          Будет отменено {pluralCount(cancelTargets?.length ?? 0, runNoun)}.
+        </Typography>
+        {batchCancel.error && (
+          <Alert severity="error">{extractErrorMessage(batchCancel.error)}</Alert>
+        )}
+      </ConfirmDialog>
+      <PrintFormDialog
+        target={assignment}
+        title={assignment?.run ? "Изменить назначение" : "Назначить прогон"}
+        busy={savingAssignment}
+        onClose={() => setAssignment(null)}
+      >
+        {({run}) => (
+          <PrintRunAssignmentForm
+            run={run}
+            selectedWarehouseId={warehouseId}
+            busy={savingAssignment}
+            onClose={() => setAssignment(null)}
+            onCreatePrinter={(warehouseId, name, onSuccess, onError) =>
+              createPrinter.mutate(
+                {
+                  query: {reuseByName: true},
+                  body: {warehouseId, name, type: "unmanaged", isActive: true},
+                },
+                {onSuccess, onError},
+              )
+            }
+            onSave={(body, onError) => {
+              if (!run) create.mutate({body}, {onError});
+              else
+                update.mutate(
+                  {
+                    path: {id: run.id},
+                    body: {
+                      printerId: body.printerId,
+                      plateVersionId: body.plateVersionId,
+                    },
+                  },
+                  {onError},
+                );
+            }}
+          />
+        )}
+      </PrintFormDialog>
+      <ConfirmDialog
+        open={actionTarget !== null}
+        title={actionTarget ? `${actionLabels[actionTarget.action]}?` : ""}
+        confirmText={actionTarget ? actionLabels[actionTarget.action] : undefined}
+        confirmColor={
+          actionTarget?.action === "canceled" || actionTarget?.action === "failed"
+            ? "error"
+            : "primary"
+        }
+        onClose={() => setActionTarget(null)}
+        onConfirm={confirmAction}
+        isPending={savingAction}
+      >
+        {actionTarget && <RunActionMessage {...actionTarget} />}
+      </ConfirmDialog>
+      <PrintInspectionDialog
+        run={inspecting}
+        onClose={() => setInspecting(null)}
+        onInspected={(run) => {
+          setInspecting(null);
+          void invalidateRuns(run);
+        }}
+      />
+    </Stack>
+  );
+}
+
+function RunActionMessage({run, action}: ActionTarget) {
+  if (action === "start")
+    return (
+      <>
+        Убедитесь, что стол принтера «{run.printerName}» свободен и принтер подготовлен к ручному
+        запуску.
+      </>
+    );
+  if (action === "releaseBed")
+    return <>Подтвердите, что стол принтера «{run.printerName}» физически свободен.</>;
+  if (run.startedAt)
+    return <>После фиксации исхода стол останется занят до подтверждения освобождения.</>;
+  return <>Запланированный прогон будет отменён.</>;
+}
+
+function RunRow({
+  run,
+  onEdit,
+  onAction,
+  onInspect,
+}: {
+  run: PrintRunDto;
+  onEdit: () => void;
+  onAction: (action: RunAction) => void;
+  onInspect: () => void;
+}) {
+  const canEdit = useHasWarehousePermission(
+    printPlanningManage,
+    printPlanningManageAssigned,
+    run.warehouseId,
+  );
+  const canConfirm = useHasWarehousePermission(
+    printPlanningConfirm,
+    printPlanningConfirmAssigned,
+    run.warehouseId,
+  );
+  const isPending = !run.startedAt && !run.outcome;
+  const isPrinting = !!run.startedAt && !run.outcome;
+  const awaitsRelease = !!run.startedAt && !!run.outcome && !run.bedReleasedAt;
+  const actions: RunAction[] = isPending
+    ? ["start", "canceled"]
+    : isPrinting
+      ? ["completed", "failed", "canceled"]
+      : awaitsRelease
+        ? ["releaseBed"]
+        : [];
+
+  return (
+    <Stack
+      direction={{xs: "column", lg: "row"}}
+      sx={{alignItems: {lg: "center"}, justifyContent: "space-between"}}
+      spacing={1}
+    >
+      <Stack spacing={0.5} sx={{overflowWrap: "anywhere"}}>
+        <Stack direction="row" useFlexGap sx={{flexWrap: "wrap", alignItems: "center"}} spacing={1}>
+          <Typography sx={{fontWeight: 600}}>
+            {run.plateName} · версия {run.plateVersionNumber}
+          </Typography>
+          <Chip
+            size="small"
+            variant="outlined"
+            label={statusLabels[run.status]}
+            color={awaitsRelease ? "warning" : isPrinting ? "info" : "default"}
+          />
+          {awaitsRelease && run.outcome && (
+            <Typography variant="caption" color="text.secondary">
+              {outcomeLabels[run.outcome]}
+            </Typography>
+          )}
+        </Stack>
+        <Typography variant="body2" color="text.secondary">
+          {run.printerName} · {printerTypeLabels[run.printerType]} · {run.warehouseName} ·{" "}
+          {run.durationMinutes} мин
+        </Typography>
+        <Typography variant="body2">
+          {run.expectedOutputs.map((part) => `${part.partName} × ${part.quantity}`).join(", ")}
+        </Typography>
+        {run.inspectedAt && (
+          <Typography variant="body2">
+            Факт:{" "}
+            {run.actualOutputs
+              .map(
+                (part) => `${part.partName} · годных ${part.goodCount}, брак ${part.rejectedCount}`,
+              )
+              .join("; ")}
+          </Typography>
+        )}
+      </Stack>
+      <Stack direction="row" sx={{flexWrap: "wrap"}} useFlexGap spacing={0.5}>
+        <PrintGCodeButton versionId={run.plateVersionId} fileName={run.fileName} />
+        {canConfirm && run.bedReleasedAt && !run.inspectedAt && (
+          <Button size="small" onClick={onInspect}>
+            Проверить детали
+          </Button>
+        )}
+        {canEdit && isPending && !run.plannedStartAt && (
+          <Button size="small" onClick={onEdit}>
+            Изменить назначение
+          </Button>
+        )}
+        {canEdit && isPending && run.plannedStartAt && (
+          <Button
+            size="small"
+            component={Link}
+            to={`/print-planning/schedule?warehouseId=${run.warehouseId}&runId=${run.id}`}
+          >
+            Открыть расписание
+          </Button>
+        )}
+        {canEdit &&
+          actions.map((action) => (
+            <Button key={action} size="small" onClick={() => onAction(action)}>
+              {actionLabels[action]}
+            </Button>
+          ))}
+      </Stack>
+    </Stack>
+  );
+}
