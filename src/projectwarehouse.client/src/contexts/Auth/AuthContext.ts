@@ -1,8 +1,9 @@
 import {createContext} from "react";
-import type {MeResponse} from "@/api/types.gen";
+import type {AuthFeatures, MeResponse} from "@/api/types.gen";
 
 export interface AuthContextValue {
-  user: MeResponse | null;
+  user: Omit<MeResponse, "features"> | null;
+  features: AuthFeatures | undefined;
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (username: string, password: string) => Promise<void>;

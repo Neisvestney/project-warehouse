@@ -248,7 +248,7 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
 
   const data = noItemTypes ? undefined : queryData;
   const hasVariationRows = data?.items.items.some((row) => row.members) ?? false;
-  const {user} = useAuth();
+  const {features} = useAuth();
   const canPlanPrint = useHasWarehousePermission(
     printPlanningManage,
     printPlanningManageAssigned,
@@ -260,7 +260,7 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
     effectiveWarehouseId ?? undefined,
   );
   const printItemIds =
-    user?.features?.printPlanning && canPlanPrint && canReadForecastStatistics
+    features?.printPlanning && canPlanPrint && canReadForecastStatistics
       ? [
           ...new Set(
             (data?.items.items ?? [])

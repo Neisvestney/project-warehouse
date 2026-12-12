@@ -2,14 +2,27 @@ import React, {useCallback, useEffect, useState} from "react";
 import {useQuery, useQueryClient} from "@tanstack/react-query";
 import {authLogin, authLogout, authMe} from "@/api/sdk.gen";
 import {clearTokens, storeTokens} from "@/services/apiClient";
-import type {MeResponse} from "@/api/types.gen";
-import AuthContext from "./AuthContext";
+import type {AuthFeatures} from "@/api/types.gen";
+import AuthContext, {type AuthContextValue} from "./AuthContext";
 import {parseJwtUser} from "@/utils/parseJwt";
 
 const ME_QUERY_KEY = ["auth", "me"] as const;
+const FEATURES_STORAGE_KEY = "auth:features";
+
+function readCachedFeatures(): AuthFeatures | undefined {
+  try {
+    const features: AuthFeatures | null = JSON.parse(
+      localStorage.getItem(FEATURES_STORAGE_KEY) ?? "null",
+    );
+    if (typeof features?.printPlanning === "boolean") return features;
+  } catch {
+    return undefined;
+  }
+}
 
 export function AuthProvider({children}: {children: React.ReactNode}) {
   const queryClient = useQueryClient();
+  const [features, setFeatures] = useState(readCachedFeatures);
   const [initialUser] = useState(() => parseJwtUser());
   const [hasTokens, setHasTokens] = useState(
     () => !!localStorage.getItem("accessToken") || !!localStorage.getItem("refreshToken"),
@@ -17,8 +30,8 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
 
   const {data, isPending, isError, error} = useQuery({
     queryKey: ME_QUERY_KEY,
-    queryFn: async (): Promise<MeResponse | null> => {
-      const {data: me, error, response} = await authMe();
+    queryFn: async ({signal}): Promise<AuthContextValue["user"]> => {
+      const {data: me, error, response} = await authMe({signal});
       if (error) {
         // Typed non-optional, but absent when fetch itself threw — offline, DNS, aborted.
         const status = (response as Response | undefined)?.status;
@@ -30,7 +43,18 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         }
         return null;
       }
-      return me ?? null;
+      if (!me) return null;
+
+      const {features: serverFeatures, ...user} = me;
+      if (serverFeatures && !signal.aborted) {
+        setFeatures(serverFeatures);
+        try {
+          localStorage.setItem(FEATURES_STORAGE_KEY, JSON.stringify(serverFeatures));
+        } catch {
+          // Storage may be unavailable even when the profile request succeeds.
+        }
+      }
+      return user;
     },
     enabled: hasTokens,
     initialData: initialUser ?? undefined,
@@ -85,13 +109,14 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     }
   }, []);
 
-  const user = (data as MeResponse | null | undefined) ?? null;
+  const user = data ?? null;
   const isLoading = !initialUser && hasTokens && isPending;
 
   return (
     <AuthContext.Provider
       value={{
         user,
+        features,
         isLoading,
         isAuthenticated: !!user,
         login,

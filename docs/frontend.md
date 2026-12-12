@@ -1194,6 +1194,12 @@ authenticated user, and `MainLayout` covers every authenticated route including 
 
 `AuthProvider` fetches `/me` with `suppressGlobalError` and clears the entire query cache on logout.
 
+Server-wide feature switches are exposed as `AuthContext.features` and cached per origin in
+`localStorage` under `auth:features`. The cache survives logout and supplies the flags before the next
+successful `/me` response, which replaces the complete cached set. A missing cache leaves feature-gated
+UI disabled until the server responds. Protected routes also require authentication and their configured
+permissions.
+
 ## Theme and color mode
 
 `src/theme.ts` builds the theme with MUI's `colorSchemes` (`light` and `dark`), so both palettes live in

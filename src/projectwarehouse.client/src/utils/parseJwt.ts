@@ -1,7 +1,7 @@
 import type {MeResponse} from "@/api/types.gen";
 import {decodeJwtClaims} from "./jwt";
 
-type JwtUser = MeResponse & {roles: []};
+type JwtUser = Omit<MeResponse, "features"> & {roles: []};
 
 function claimString(value: unknown): string | null {
   return typeof value === "string" && value ? value : null;
@@ -34,7 +34,6 @@ export function parseJwtUser(): JwtUser | null {
       // The token carries no warehouse assignment; the real list arrives with /me, so warehouse-scoped UI
       // stays closed until then.
       assignedWarehouseIds: [],
-      features: {printPlanning: false},
       permissions: Array.isArray(perm)
         ? perm.filter((p): p is string => typeof p === "string")
         : typeof perm === "string"

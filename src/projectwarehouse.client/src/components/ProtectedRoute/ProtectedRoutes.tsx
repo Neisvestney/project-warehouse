@@ -20,7 +20,7 @@ function AuthGuard({
   requiredFeature,
   children,
 }: AuthGuardProps) {
-  const {user, isAuthenticated, isLoading} = useAuth();
+  const {features, isAuthenticated, isLoading} = useAuth();
   const location = useLocation();
   const allowed = useHasPermission(requiredPermission, permissionMode);
 
@@ -33,7 +33,7 @@ function AuthGuard({
     return <Navigate to="/login" state={{from}} replace />;
   }
 
-  if (!allowed || (requiredFeature && !user?.features?.[requiredFeature])) {
+  if (!allowed || (requiredFeature && !features?.[requiredFeature])) {
     return <AccessDenied />;
   }
 
