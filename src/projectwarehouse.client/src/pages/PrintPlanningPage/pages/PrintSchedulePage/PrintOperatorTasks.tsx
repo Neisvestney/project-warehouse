@@ -36,6 +36,7 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
   const [desktop, setDesktop] = useState(false);
   const audio = useRef<AudioContext | null>(null);
   const checkedAt = useRef(now);
+  const readyReleases = useRef<Set<string> | null>(null);
   const {enqueueSnackbar} = useSnackbar();
 
   useEffect(() => {
@@ -46,11 +47,20 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
   useEffect(() => {
     const old = checkedAt.current;
     checkedAt.current = now;
+    const previousReadyReleases = readyReleases.current;
+    const nextReadyReleases = new Set<string>();
     const due = board.tasks.filter((task) => {
-      if (!task.canAct || !task.expectedAt || !isRoundTask(task)) return false;
+      if (!task.canAct) return false;
+      if (task.kind === "releaseBed") {
+        if (!task.isReady) return false;
+        nextReadyReleases.add(task.id);
+        return previousReadyReleases !== null && !previousReadyReleases.has(task.id);
+      }
+      if (!task.expectedAt || !isRoundTask(task)) return false;
       const time = Date.parse(task.expectedAt);
       return time > old && time <= now;
     });
+    readyReleases.current = nextReadyReleases;
     if (due.length === 0) return;
     const message = due.map((task) => `${taskLabels[task.kind]}: ${task.subject}`).join(" · ");
     enqueueSnackbar(`Обход: ${message}`, {variant: "info"});
@@ -90,7 +100,11 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
   const upcoming = board.tasks
     .filter(
       (task) =>
-        task.canAct && task.expectedAt && isRoundTask(task) && Date.parse(task.expectedAt) > now,
+        task.canAct &&
+        task.expectedAt &&
+        isRoundTask(task) &&
+        !(task.kind === "releaseBed" && task.isReady) &&
+        Date.parse(task.expectedAt) > now,
     )
     .sort((left, right) => Date.parse(left.expectedAt!) - Date.parse(right.expectedAt!));
   const nextAt = upcoming[0]?.expectedAt;

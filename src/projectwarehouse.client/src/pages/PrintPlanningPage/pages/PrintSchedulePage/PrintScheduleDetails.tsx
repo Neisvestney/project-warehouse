@@ -51,7 +51,10 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
                 <Typography variant="body2">Начало печати {at(slot.printStartAt)}</Typography>
               )}
               <Typography variant="body2">Окончание {at(slot.printEndAt)}</Typography>
-              <Typography variant="body2">Стол свободен {at(slot.releaseAt)}</Typography>
+              <Typography variant="body2">
+                {selected.run.bedReleasedAt ? "Стол свободен" : "Плановое снятие"}{" "}
+                {at(slot.releaseAt)}
+              </Typography>
               <Typography variant="body2">Выпуск доступен {at(slot.availableAt)}</Typography>
             </Stack>
           )}
