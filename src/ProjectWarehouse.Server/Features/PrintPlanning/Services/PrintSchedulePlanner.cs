@@ -29,6 +29,8 @@ internal sealed class PrintSchedulePlanner(
         var placements = new Dictionary<Guid, PrintSchedulePlacement>();
         var busy = new Dictionary<Guid, List<PrintSchedulePeriod>>();
         var removals = new SortedSet<DateTime>();
+        var overduePins = new List<PrintSchedulePlacement>();
+        var overdueReservations = new HashSet<PrintSchedulePeriod>(ReferenceEqualityComparer.Instance);
 
         if (latestReleases is not null)
             foreach (var (printerId, releasedAt) in latestReleases)
@@ -84,6 +86,15 @@ internal sealed class PrintSchedulePlanner(
                 placements.Add(target.Run.Id, new(target, null, false, [PrintScheduleIssue.NoSlot]));
         }
 
+        foreach (var placement in overduePins)
+        {
+            var input = placement.Input;
+            var startNowSlot = FixedSlot(input, input.Run.PrinterId, now, PrintSlotReason.Pinned);
+            var issues = FixedIssues(input, startNowSlot, overdueReservations);
+            issues.Add(PrintScheduleIssue.StartOverdue);
+            placements[input.Run.Id] = placement with { Issues = issues };
+        }
+
         foreach (var input in pending.Where(input => !placements.ContainsKey(input.Run.Id))
                      .OrderByDescending(input => input.Priority).ThenBy(input => input.DueDate ?? DateOnly.MaxValue)
                      .ThenBy(input => propose ? null : input.Run.PlannedStartAt)
@@ -126,33 +137,57 @@ internal sealed class PrintSchedulePlanner(
 
         void PlaceFixed(PrintScheduleRunInput input, Guid printerId, DateTime start, bool pinned, PrintSlotReason reason)
         {
-            var issues = new List<PrintScheduleIssue>();
-            if (!input.CompatiblePrinterIds.Contains(printerId))
-                issues.Add(PrintScheduleIssue.PrinterUnavailable);
-            var printStart = start.AddMinutes(PreparationMinutes(printerId, input.HasPrintOnlyDuration));
-            var end = printStart.AddMinutes(input.Run.DurationMinutes);
-            var release = WorkEnd(end, settings.RemovalMinutes);
-            if (!work.Any(period => period.Start <= start && start < period.End &&
-                    printStart <= period.End && (settings.AllowUnattendedPrinting || release <= period.End)) || release is null)
-                issues.Add(PrintScheduleIssue.OutsideWorkHours);
+            var slot = FixedSlot(input, printerId, start, reason);
+            var overdue = reason == PrintSlotReason.Pinned && start < now;
+            var issues = overdue ? [] : FixedIssues(input, slot);
             if (start < now)
                 issues.Add(PrintScheduleIssue.StartOverdue);
-            if (Overlap(busy.GetValueOrDefault(printerId), start, WithPause(release ?? horizon)) is not null)
-                issues.Add(PrintScheduleIssue.OverlappingBedUse);
-            var availability = release is { } time && issues.Count == 0 ? WorkEnd(time, PrintCycleTiming.HandlingMinutes) : null;
-            placements.Add(input.Run.Id,
-                new(input, new(printerId, start, end, release, availability, reason, printStart), pinned, issues));
-            Reserve(printerId, start, release ?? horizon);
+            if (slot.ReleaseAt is { } release && issues.Count == 0)
+                slot = slot with { AvailableAt = WorkEnd(release, PrintCycleTiming.HandlingMinutes) };
+
+            var placement = new PrintSchedulePlacement(input, slot, pinned, issues);
+            placements.Add(input.Run.Id, placement);
+            var reservation = Reserve(printerId, start, slot.ReleaseAt ?? horizon);
+            if (overdue)
+            {
+                overduePins.Add(placement);
+                overdueReservations.Add(reservation);
+            }
         }
 
-        void Reserve(Guid printerId, DateTime start, DateTime end, bool combineRemoval = true)
+        List<PrintScheduleIssue> FixedIssues(PrintScheduleRunInput input, PrintScheduleSlot slot,
+            IReadOnlySet<PrintSchedulePeriod>? ignoredReservations = null)
+        {
+            var issues = new List<PrintScheduleIssue>();
+            if (!input.CompatiblePrinterIds.Contains(slot.PrinterId))
+                issues.Add(PrintScheduleIssue.PrinterUnavailable);
+            if (slot.ReleaseAt is not { } release || !work.Any(period =>
+                    period.Start <= slot.StartAt && slot.StartAt < period.End && slot.PrintStartAt <= period.End &&
+                    (settings.AllowUnattendedPrinting || release <= period.End)))
+                issues.Add(PrintScheduleIssue.OutsideWorkHours);
+            if (Overlap(busy.GetValueOrDefault(slot.PrinterId), slot.StartAt, WithPause(slot.ReleaseAt ?? horizon),
+                    ignoredReservations) is not null)
+                issues.Add(PrintScheduleIssue.OverlappingBedUse);
+            return issues;
+        }
+
+        PrintSchedulePeriod Reserve(Guid printerId, DateTime start, DateTime end, bool combineRemoval = true)
         {
             if (!busy.TryGetValue(printerId, out var periods))
                 busy.Add(printerId, periods = []);
-            periods.Add(new(start, WithPause(end)));
+            var reservation = new PrintSchedulePeriod(start, WithPause(end));
+            periods.Add(reservation);
             if (combineRemoval)
                 removals.Add(end);
+            return reservation;
         }
+    }
+
+    private PrintScheduleSlot FixedSlot(PrintScheduleRunInput input, Guid printerId, DateTime start, PrintSlotReason reason)
+    {
+        var printStart = start.AddMinutes(PreparationMinutes(printerId, input.HasPrintOnlyDuration));
+        var end = printStart.AddMinutes(input.Run.DurationMinutes);
+        return new(printerId, start, end, WorkEnd(end, settings.RemovalMinutes), null, reason, printStart);
     }
 
     private void CombineRemovals(Dictionary<Guid, PrintSchedulePlacement> placements,
@@ -239,8 +274,10 @@ internal sealed class PrintSchedulePlanner(
         return null;
     }
 
-    private static PrintSchedulePeriod? Overlap(List<PrintSchedulePeriod>? occupied, DateTime start, DateTime end) =>
-        occupied?.Where(period => period.End > start && period.Start < end).MaxBy(period => period.End);
+    private static PrintSchedulePeriod? Overlap(List<PrintSchedulePeriod>? occupied, DateTime start, DateTime end,
+        IReadOnlySet<PrintSchedulePeriod>? ignoredReservations = null) =>
+        occupied?.Where(period => period.End > start && period.Start < end &&
+            ignoredReservations?.Contains(period) != true).MaxBy(period => period.End);
 
     private int PreparationMinutes(Guid printerId, bool printOnly) => PrintCycleTiming.Preparation(printOnly,
         preparationOverrides.TryGetValue(printerId, out var value) ? value : null, settings);

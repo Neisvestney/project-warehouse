@@ -83,6 +83,57 @@ public class PrintScheduleTests
         Assert.Equal(expectedReady, task.IsReady);
     }
 
+    [Theory]
+    [InlineData(10, 45, 0, false)]
+    [InlineData(11, 29, 0, false)]
+    [InlineData(11, 30, 0, true)]
+    [InlineData(11, 30, 5, false)]
+    public void OverduePinnedStartChecksTheFullCycleFromNowAgainstTheNextPin(
+        int nextHour, int nextMinute, int pauseMinutes, bool expectedReady)
+    {
+        var now = At(1, 10, 30);
+        var plannedAt = At(1, 9);
+        var overdue = Input(Printer, duration: 55, plannedAt: plannedAt, pinned: true);
+        var next = Input(Printer, duration: 30, plannedAt: At(1, nextHour, nextMinute), pinned: true);
+        var settings = WarehousePrintSettings.Default(false) with { BetweenRunsMinutes = pauseMinutes };
+        var planner = new PrintSchedulePlanner([new(At(1, 9), At(1, 17))], TimeZoneInfo.Utc, now, At(10, 0),
+            settings, new Dictionary<Guid, int>());
+        var placement = Assert.Single(planner.Build([overdue, next], [], false),
+            row => row.Input.Run.Id == overdue.Run.Id);
+        var row = new PrintScheduleRun(overdue.Run, placement.Slot, placement.IsPinned,
+            overdue.CompatiblePrinterIds, placement.Issues, []);
+
+        var task = Assert.IsType<PrintOperatorTask>(
+            PrintScheduleService.BuildStartTask(row, overdue.Run.PrinterName, now, new HashSet<Guid>(), canManage: true));
+
+        Assert.Equal(plannedAt, task.ExpectedAt);
+        Assert.Equal(At(1, 9, 55), placement.Slot!.PrintEndAt);
+        Assert.Equal(At(1, 10), placement.Slot.ReleaseAt);
+        Assert.Contains(PrintScheduleIssue.StartOverdue, placement.Issues);
+        Assert.Equal(!expectedReady, placement.Issues.Contains(PrintScheduleIssue.OverlappingBedUse));
+        Assert.Equal(expectedReady, task.IsReady);
+    }
+
+    [Theory]
+    [InlineData(10, true)]
+    [InlineData(16, false)]
+    public void OverduePinnedStartChecksCurrentWorkHoursEvenWhenTheOriginalShiftIsOutsideTheBoard(
+        int hour, bool expectedReady)
+    {
+        var now = At(2, hour);
+        var overdue = Input(Printer, duration: 60, plannedAt: At(1, 9), pinned: true);
+        var planner = Planner(now, false, new PrintSchedulePeriod(At(2, 9), At(2, 17)));
+        var placement = Assert.Single(planner.Build([overdue], [], false));
+        var row = new PrintScheduleRun(overdue.Run, placement.Slot, placement.IsPinned,
+            overdue.CompatiblePrinterIds, placement.Issues, []);
+
+        var task = Assert.IsType<PrintOperatorTask>(
+            PrintScheduleService.BuildStartTask(row, overdue.Run.PrinterName, now, new HashSet<Guid>(), canManage: true));
+
+        Assert.Equal(At(1, 9), task.ExpectedAt);
+        Assert.Equal(expectedReady, task.IsReady);
+    }
+
     [Fact]
     public void NearRemovalsCanShareAnOperatorVisitAcrossPrinters()
     {
