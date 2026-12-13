@@ -141,7 +141,8 @@ public sealed class PrintDemandService(
     }
 
     internal async Task<ScheduleSource> LoadScheduleSourceAsync(
-        Guid warehouseId, IReadOnlyCollection<Guid>? lockedPrinters, DateTime now, CancellationToken ct)
+        Guid warehouseId, IReadOnlyCollection<Guid>? lockedPrinters, DateTime now, TimeZoneInfo zone,
+        WarehousePrintSettings settings, IReadOnlyDictionary<Guid, DateTime> recentReleases, CancellationToken ct)
     {
         var demands = await db.PrintDemands.Where(demand => demand.WarehouseId == warehouseId && demand.ClosedAt == null)
             .Select(demand => new
@@ -156,9 +157,6 @@ public sealed class PrintDemandService(
                 new Dictionary<Guid, long>(), [], [], default, TimeZoneInfo.Utc);
         }
 
-        var timeZoneId = await db.Warehouses.Where(warehouse => warehouse.Id == warehouseId)
-            .Select(warehouse => warehouse.TimeZoneId).SingleAsync(ct);
-        var zone = WarehouseWorkSchedule.ResolveTimeZone(timeZoneId);
         var today = LocalDate(now, zone);
         var itemIds = demands.Select(demand => demand.Row.CatalogItemId).Distinct().ToList();
         var recipes = await db.PrintProductRecipes.Where(recipe => itemIds.Contains(recipe.Id) && !recipe.CatalogItem.IsArchived)
@@ -178,8 +176,8 @@ public sealed class PrintDemandService(
         var freeParts = supply.Where(row => row.Kind == SupplyKind.Part)
             .Select(row => new PrintPartSupply(row.ItemId, row.Quantity, today, null)).ToList();
         var runRows = supply.Where(row => row.Kind == SupplyKind.Run).ToList();
-        var (assignedParts, printerLoad) = EstimateQueue(runRows, now, zone);
-        var versions = await LoadCandidatesAsync(warehouseId, partIds, lockedPrinters, ct);
+        var (assignedParts, printerLoad) = EstimateQueue(runRows, now, zone, settings, recentReleases);
+        var versions = await LoadCandidatesAsync(warehouseId, partIds, lockedPrinters, settings, ct);
         return new ScheduleSource(demands.Select(demand => new PrintDemandInput(demand.Row, demand.OpeningStock,
                 recipes.GetValueOrDefault(demand.Row.CatalogItemId) ?? [])).ToList(),
             incomingProducts, stock, freeParts, versions, printerLoad, assignedParts,
@@ -200,12 +198,13 @@ public sealed class PrintDemandService(
             : version.CompatiblePrinters.Any(link => link.Printer.WarehouseId == warehouseId && link.Printer.IsActive)));
 
     private async Task<IReadOnlyList<PrintVersionCandidate>> LoadCandidatesAsync(
-        Guid warehouseId, IReadOnlyCollection<Guid> partIds, IReadOnlyCollection<Guid>? lockedPrinters, CancellationToken ct)
+        Guid warehouseId, IReadOnlyCollection<Guid> partIds, IReadOnlyCollection<Guid>? lockedPrinters,
+        WarehousePrintSettings settings, CancellationToken ct)
     {
         var printers = db.PrintPrinters.Where(printer => printer.WarehouseId == warehouseId && printer.IsActive);
         if (lockedPrinters is not null)
             printers = printers.Where(printer => lockedPrinters.Contains(printer.Id));
-        var active = await printers.Select(printer => new PrintPrinterOption(printer.Id, printer.Name, printer.Type))
+        var active = await printers.Select(printer => new { printer.Id, printer.Name, printer.PreparationMinutes })
             .ToListAsync(ct);
         if (active.Count == 0 || partIds.Count == 0)
             return [];
@@ -215,14 +214,21 @@ public sealed class PrintDemandService(
             .Select(version => new
             {
                 version.Id, version.Plate.Name, version.Number, version.DurationMinutes, version.AnyPrinter,
+                version.HasPrintOnlyDuration,
                 Output = version.Outputs.OrderBy(output => output.Part.Name).ThenBy(output => output.PartId)
                     .Select(output => new PrintPartQuantityDto(output.PartId, output.Part.Name, output.Quantity)).ToList(),
                 PrinterIds = version.CompatiblePrinters.Select(link => link.PrinterId).ToList(),
             }).ToListAsync(ct);
-        return versions.Select(version => new PrintVersionCandidate(version.Id, version.Name, version.Number,
-            version.DurationMinutes!.Value, version.Output,
-            active.Where(printer => version.AnyPrinter || version.PrinterIds.Contains(printer.Id)).ToList()))
-            .Where(candidate => candidate.Printers.Count > 0).ToList();
+        return versions.Select(version =>
+        {
+            var duration = version.DurationMinutes!.Value;
+            var compatible = active.Where(printer => version.AnyPrinter || version.PrinterIds.Contains(printer.Id))
+                .Select(printer => new PrintDemandPrinter(printer.Id, printer.Name,
+                    duration + settings.RemovalMinutes + settings.BetweenRunsMinutes +
+                    PrintCycleTiming.Preparation(version.HasPrintOnlyDuration, printer.PreparationMinutes, settings)))
+                .ToList();
+            return new PrintVersionCandidate(version.Id, version.Name, version.Number, duration, version.Output, compatible);
+        }).Where(candidate => candidate.Printers.Count > 0).ToList();
     }
 
     private Task<List<SupplyRow>> LoadSupplyAsync(
@@ -234,6 +240,7 @@ public sealed class PrintDemandService(
                 Kind = SupplyKind.Stock, ItemId = row.CatalogItemId, Quantity = row.Quantity,
                 AvailableOn = null, RunId = null, PrinterId = null, CreatedAt = null, StartedAt = null,
                 EndedAt = null, BedReleasedAt = null, DurationMinutes = 0, ExpectsOutput = false,
+                HasPrintOnlyDuration = false, PreparationMinutes = null, TracksTelemetry = false, ObservedPrintingAt = null,
             });
         var transit = db.ReceiptItems.Where(line => line.Receipt.WarehouseId == warehouseId &&
                 itemIds.Contains(line.CatalogItemId) &&
@@ -248,6 +255,7 @@ public sealed class PrintDemandService(
                 AvailableOn = line.Receipt.Status == ReceiptStatus.Planned ? line.Receipt.PlannedDeliveryDate : null,
                 RunId = null, PrinterId = null, CreatedAt = null, StartedAt = null, EndedAt = null,
                 BedReleasedAt = null, DurationMinutes = 0, ExpectsOutput = false,
+                HasPrintOnlyDuration = false, PreparationMinutes = null, TracksTelemetry = false, ObservedPrintingAt = null,
             });
         var assembled = db.PrintAssemblyReleases.Where(release => release.WarehouseId == warehouseId &&
                 itemIds.Contains(release.CatalogItemId) &&
@@ -257,6 +265,7 @@ public sealed class PrintDemandService(
                 Kind = SupplyKind.Assembled, ItemId = release.CatalogItemId, Quantity = release.Quantity,
                 AvailableOn = null, RunId = null, PrinterId = null, CreatedAt = null, StartedAt = null,
                 EndedAt = null, BedReleasedAt = null, DurationMinutes = 0, ExpectsOutput = false,
+                HasPrintOnlyDuration = false, PreparationMinutes = null, TracksTelemetry = false, ObservedPrintingAt = null,
             });
         var parts = db.PrintPartStocks.Where(row => row.WarehouseId == warehouseId && partIds.Contains(row.PartId))
             .Select(row => new SupplyRow
@@ -264,6 +273,7 @@ public sealed class PrintDemandService(
                 Kind = SupplyKind.Part, ItemId = row.PartId, Quantity = row.Quantity,
                 AvailableOn = null, RunId = null, PrinterId = null, CreatedAt = null, StartedAt = null,
                 EndedAt = null, BedReleasedAt = null, DurationMinutes = 0, ExpectsOutput = false,
+                HasPrintOnlyDuration = false, PreparationMinutes = null, TracksTelemetry = false, ObservedPrintingAt = null,
             });
         var runs =
             from run in db.PrintRuns
@@ -279,6 +289,8 @@ public sealed class PrintDemandService(
                 AvailableOn = null, RunId = run.Id, PrinterId = run.PrinterId, CreatedAt = run.CreatedAt,
                 StartedAt = run.StartedAt, EndedAt = run.EndedAt, BedReleasedAt = run.BedReleasedAt,
                 DurationMinutes = run.PlateVersion.DurationMinutes ?? 0, ExpectsOutput = expectsOutput,
+                HasPrintOnlyDuration = run.PlateVersion.HasPrintOnlyDuration, PreparationMinutes = run.Printer.PreparationMinutes,
+                TracksTelemetry = run.RemoteFileName != null, ObservedPrintingAt = run.ObservedPrintingAt,
             };
 
         // A release can move between these pools while a reader is running.
@@ -286,31 +298,39 @@ public sealed class PrintDemandService(
     }
 
     private static (IReadOnlyList<PrintPartSupply> Parts, IReadOnlyDictionary<Guid, long> Load) EstimateQueue(
-        IEnumerable<SupplyRow> runRows, DateTime now, TimeZoneInfo zone)
+        IEnumerable<SupplyRow> runRows, DateTime now, TimeZoneInfo zone, WarehousePrintSettings settings,
+        IReadOnlyDictionary<Guid, DateTime> recentReleases)
     {
         var lots = new List<PrintPartSupply>();
-        var load = new Dictionary<Guid, long>();
+        var load = recentReleases.ToDictionary(release => release.Key,
+            release => MinutesUntilAvailable(release.Value.AddMinutes(settings.BetweenRunsMinutes)));
         foreach (var printer in runRows.GroupBy(row => row.PrinterId!.Value))
         {
-            var available = now;
+            var available = recentReleases.TryGetValue(printer.Key, out var latestRelease)
+                ? Later(now, latestRelease.AddMinutes(settings.BetweenRunsMinutes)) : now;
             foreach (var run in printer.GroupBy(row => row.RunId!.Value)
                          .OrderByDescending(group => group.First().StartedAt.HasValue)
                          .ThenBy(group => group.First().CreatedAt).ThenBy(group => group.Key))
             {
                 var row = run.First();
-                var end = row.EndedAt ?? (row.StartedAt ?? available).AddMinutes(row.DurationMinutes);
-                var released = row.BedReleasedAt ?? (end < now ? now : end).AddMinutes(5);
-                if (released > available)
-                    available = released;
+                var preparation = PrintCycleTiming.Preparation(row.HasPrintOnlyDuration, row.PreparationMinutes, settings);
+                var printStart = PrintCycleTiming.PrintingStartsAt(row.StartedAt ?? available, preparation,
+                    row.HasPrintOnlyDuration, row.TracksTelemetry, row.ObservedPrintingAt, now);
+                var end = row.EndedAt ?? printStart.AddMinutes(row.DurationMinutes);
+                var released = row.BedReleasedAt ?? Later(end, now).AddMinutes(settings.RemovalMinutes);
+                available = Later(available, released.AddMinutes(settings.BetweenRunsMinutes));
                 if (!row.ExpectsOutput)
                     continue;
-                var ready = (released < now ? now : released).AddMinutes(15);
+                var ready = Later(released, now).AddMinutes(PrintCycleTiming.HandlingMinutes);
                 lots.AddRange(run.Select(part => new PrintPartSupply(part.ItemId, part.Quantity,
-                    LocalDate(ready, zone), run.Key)));
+                    LocalDate(ready, zone), run.Key, ready)));
             }
-            load[printer.Key] = (long)(available - now).TotalMinutes;
+            load[printer.Key] = MinutesUntilAvailable(available);
         }
         return (lots, load);
+
+        long MinutesUntilAvailable(DateTime available) => (long)Math.Ceiling((Later(available, now) - now).TotalMinutes);
+        static DateTime Later(DateTime left, DateTime right) => left > right ? left : right;
     }
 
     internal static PrintDemandPlan ToPlan(PrintDemandCalculation calculation, IReadOnlyList<Guid> activeRunIds)
@@ -382,5 +402,9 @@ public sealed class PrintDemandService(
         public DateTime? BedReleasedAt { get; init; }
         public int DurationMinutes { get; init; }
         public bool ExpectsOutput { get; init; }
+        public bool HasPrintOnlyDuration { get; init; }
+        public int? PreparationMinutes { get; init; }
+        public bool TracksTelemetry { get; init; }
+        public DateTime? ObservedPrintingAt { get; init; }
     }
 }

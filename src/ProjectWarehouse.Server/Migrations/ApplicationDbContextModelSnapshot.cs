@@ -2452,6 +2452,9 @@ namespace ProjectWarehouse.Server.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("PrintSettings")
+                        .HasColumnType("jsonb");
+
                     b.Property<int?>("StockWarningDays")
                         .HasColumnType("integer");
 
@@ -2832,6 +2835,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<Guid>("FileId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("HasPrintOnlyDuration")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("Number")
                         .HasColumnType("integer");
 
@@ -2919,6 +2925,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<bool>("IsSchedulePinned")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTime?>("ObservedPrintingAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int?>("Outcome")
                         .HasColumnType("integer");
 
@@ -2930,6 +2939,16 @@ namespace ProjectWarehouse.Server.Migrations
 
                     b.Property<Guid>("PrinterId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("RemoteFileName")
+                        .HasMaxLength(73)
+                        .HasColumnType("character varying(73)");
+
+                    b.Property<bool>("RemoteNeedsReview")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("RemoteStartUnconfirmed")
+                        .HasColumnType("boolean");
 
                     b.Property<DateTime?>("ScheduleUpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -2945,6 +2964,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.HasIndex("PlateVersionId");
 
                     b.HasIndex("WarehouseId", "CreatedAt");
+
+                    b.HasIndex(new[] { "StartedAt" }, "IX_PrintRuns_ActiveRemote")
+                        .HasFilter("\"RemoteFileName\" IS NOT NULL AND \"StartedAt\" IS NOT NULL AND \"Outcome\" IS NULL");
 
                     b.HasIndex(new[] { "PrinterId" }, "IX_PrintRuns_OccupiedPrinter")
                         .IsUnique()
@@ -2983,6 +3005,13 @@ namespace ProjectWarehouse.Server.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("GatewayId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Ip")
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -2995,6 +3024,16 @@ namespace ProjectWarehouse.Server.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<int?>("PreparationMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ProtectedCheckCode")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SerialNumber")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
                     b.Property<int>("Type")
                         .HasColumnType("integer");
 
@@ -3002,6 +3041,11 @@ namespace ProjectWarehouse.Server.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("GatewayId");
+
+                    b.HasIndex("SerialNumber")
+                        .IsUnique();
 
                     b.HasIndex("WarehouseId");
 
@@ -4511,11 +4555,18 @@ namespace ProjectWarehouse.Server.Migrations
 
             modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.Printer", b =>
                 {
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.WarehouseGateway", "Gateway")
+                        .WithMany()
+                        .HasForeignKey("GatewayId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("ProjectWarehouse.Server.Domain.Warehouse", "Warehouse")
                         .WithMany()
                         .HasForeignKey("WarehouseId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Gateway");
 
                     b.Navigation("Warehouse");
                 });

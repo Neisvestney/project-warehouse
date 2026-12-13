@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Models;
 
@@ -7,6 +8,8 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 public interface IPrintScheduleService
 {
     Task<PrintScheduleBoard?> GetAsync(Guid warehouseId, ClaimsPrincipal user, CancellationToken ct);
+    Task<(WarehousePrintSettings? Value, AppProblemDetails? Error)> UpdateSettingsAsync(
+        Guid warehouseId, WarehousePrintSettings request, CancellationToken ct);
     Task<(PrintSchedulePreview? Value, AppProblemDetails? Error)> PreviewAsync(Guid warehouseId,
         PreviewPrintScheduleRequest request, ClaimsPrincipal user, CancellationToken ct);
     Task<AppProblemDetails?> AcceptAsync(Guid warehouseId, AcceptPrintScheduleRequest request, CancellationToken ct);

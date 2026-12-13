@@ -217,13 +217,17 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
         {runs.map(({run, slot, isPinned, issues}) => {
           if (!slot) return null;
           const begin = Date.parse(slot.startAt);
+          const printStart = slot.printStartAt ? Date.parse(slot.printStartAt) : begin;
           const printEnd = Date.parse(slot.printEndAt);
           const release = slot.releaseAt ? Date.parse(slot.releaseAt) : Date.parse(board.endsAt);
           if (begin >= end || release <= start) return null;
           const active = run.startedAt !== null && run.outcome === null;
-          const progress = active
-            ? Math.min(1, Math.max(0, (now - begin) / (printEnd - begin)))
-            : 0;
+          const progress =
+            active &&
+            printEnd > printStart &&
+            (!run.tracksPrinterTelemetry || run.observedPrintingAt)
+              ? Math.min(1, Math.max(0, (now - printStart) / (printEnd - printStart)))
+              : 0;
           return (
             <Tooltip
               key={run.id}

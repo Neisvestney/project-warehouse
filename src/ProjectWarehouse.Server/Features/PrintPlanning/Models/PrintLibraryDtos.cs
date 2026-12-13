@@ -36,7 +36,8 @@ public sealed record PrintPlateVersionDto(
     DateTime? RetiredAt,
     bool AnyPrinter,
     IReadOnlyList<PrintPartQuantityDto> Outputs,
-    IReadOnlyList<PrintPrinterOption> CompatiblePrinters) : IHasIdentity
+    IReadOnlyList<PrintPrinterOption> CompatiblePrinters,
+    bool HasPrintOnlyDuration) : IHasIdentity
 {
     public static PrintPlateVersionDto From(PrintPlateVersion version, IReadOnlySet<Guid>? visiblePrinters = null) =>
         new(version.Id, version.PlateId, version.Plate.Name, version.Number, version.File.OriginalFileName,
@@ -47,7 +48,7 @@ public sealed record PrintPlateVersionDto(
                 .Where(compatibility => visiblePrinters is null || visiblePrinters.Contains(compatibility.PrinterId))
                 .OrderBy(compatibility => compatibility.Printer.Name).ThenBy(compatibility => compatibility.PrinterId)
                 .Select(compatibility => new PrintPrinterOption(compatibility.PrinterId, compatibility.Printer.Name,
-                    compatibility.Printer.Type)).ToList());
+                    compatibility.Printer.Type)).ToList(), version.HasPrintOnlyDuration);
 }
 
 public sealed class SavePrintPartRequest

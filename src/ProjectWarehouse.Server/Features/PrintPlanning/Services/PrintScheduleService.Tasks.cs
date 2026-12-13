@@ -25,6 +25,7 @@ internal sealed partial class PrintScheduleService
         foreach (var row in plan.Runs)
         {
             var (run, slot) = (row.Run, row.Slot);
+            var removalStartsAt = slot?.ReleaseAt?.AddMinutes(-source.Settings.RemovalMinutes);
             var printer = slot is null ? run.PrinterName : source.LocalPrinters
                 .FirstOrDefault(printer => printer.Id == slot.PrinterId)?.Name ?? run.PrinterName;
             if (run.StartedAt is null)
@@ -33,7 +34,7 @@ internal sealed partial class PrintScheduleService
                     continue;
                 var startReady = slot.StartAt <= source.AsOf && !occupied.Contains(slot.PrinterId);
                 tasks.Add(new(PrintOperatorTaskKind.Start, run.Id, printer, slot.StartAt, startReady, canManage));
-                tasks.Add(new(PrintOperatorTaskKind.ReleaseBed, run.Id, printer, slot.ReleaseAt, false, canManage));
+                tasks.Add(new(PrintOperatorTaskKind.ReleaseBed, run.Id, printer, removalStartsAt, false, canManage));
                 tasks.Add(new(PrintOperatorTaskKind.Inspect, run.Id, run.PlateName, slot.ReleaseAt, false, canConfirm));
                 continue;
             }
@@ -41,7 +42,7 @@ internal sealed partial class PrintScheduleService
                 tasks.Add(new(PrintOperatorTaskKind.RecordOutcome, run.Id, printer, slot?.PrintEndAt,
                     slot?.PrintEndAt <= source.AsOf, canManage));
             if (run.BedReleasedAt is null)
-                tasks.Add(new(PrintOperatorTaskKind.ReleaseBed, run.Id, printer, slot?.ReleaseAt,
+                tasks.Add(new(PrintOperatorTaskKind.ReleaseBed, run.Id, printer, removalStartsAt,
                     run.Outcome is not null, canManage));
             if (run.InspectedAt is null)
                 tasks.Add(new(PrintOperatorTaskKind.Inspect, run.Id, run.PlateName, slot?.ReleaseAt,

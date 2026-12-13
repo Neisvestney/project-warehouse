@@ -136,7 +136,8 @@ public sealed class PrintersController(
 
             var name = request.Name.Trim().ToLowerInvariant();
             var matches = await db.PrintPrinters
-                .Where(printer => printer.WarehouseId == request.WarehouseId && printer.Name.ToLower() == name)
+                .Where(printer => printer.WarehouseId == request.WarehouseId && printer.Type == PrinterType.Unmanaged &&
+                    printer.Name.ToLower() == name)
                 .OrderByDescending(printer => printer.IsActive)
                 .ThenBy(printer => printer.Id)
                 .Select(PrinterDto.Projection)
@@ -190,6 +191,14 @@ public sealed class PrintersController(
         var (warehouse, warehouseError) = await GetEditableWarehouseAsync(request.WarehouseId, ct);
         if (warehouseError is not null)
             return warehouseError;
+
+        if (printer.SerialNumber is not null && (printer.WarehouseId != request.WarehouseId ||
+                request.Type is PrinterType.Unmanaged))
+        {
+            if (await PrinterConnectionService.IsRemoteBedOccupiedAsync(db, id, ct))
+                return Problem(PrinterConnectionService.ConnectionInUse());
+            PrinterConnectionService.ClearConnection(printer);
+        }
 
         Apply(printer, request, warehouse!);
         await db.SaveChangesAsync(ct);
@@ -259,13 +268,15 @@ public sealed class PrintersController(
     {
         printer.WarehouseId = warehouse.Id;
         printer.Warehouse = warehouse;
-        printer.Name = request.Name.Trim();
+        if (printer.SerialNumber is null)
+            printer.Name = request.Name.Trim();
         printer.Type = request.Type ?? printer.Type;
         printer.Model = printer.Type switch
         {
-            PrinterType.FlashForgeAdventurer5M => "FlashForge Adventurer 5M",
+            PrinterType.FlashForgeAdventurer5M => Printer.Adventurer5MModel,
             _ => string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
         };
         printer.IsActive = request.IsActive;
+        printer.PreparationMinutes = request.PreparationMinutes;
     }
 }

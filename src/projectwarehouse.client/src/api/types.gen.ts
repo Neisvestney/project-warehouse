@@ -1251,6 +1251,14 @@ export type ConfirmPrintAssemblyRequest = {
   quantity: number;
 };
 
+export type ConnectPrinterRequest = {
+  gatewayId: string;
+  printerId?: null | string;
+  ip: string;
+  serialNumber: string;
+  checkCode: string;
+};
+
 export type ContentTypeStatDto = {
   contentType: string;
   count: number;
@@ -1468,6 +1476,17 @@ export type DataFileLinkRequest = {
   id?: null | string;
   fileId: string;
   order: number;
+};
+
+export type DiscoveredPrinter = {
+  ip: string;
+  serialNumber: string;
+  printerId: null | string;
+  registeredName: null | string;
+};
+
+export type DiscoverPrintersRequest = {
+  gatewayId: string;
 };
 
 export type DiscoverYandexMarketCampaignsRequest = {
@@ -1749,7 +1768,11 @@ export type ErrorCode =
   | "warehouseGatewayBusy"
   | "warehouseGatewayTimeout"
   | "warehouseGatewayDisconnected"
-  | "warehouseGatewayTransportError";
+  | "warehouseGatewayTransportError"
+  | "printerConnectionRejected"
+  | "printerSerialAlreadyRegistered"
+  | "printerDeviceNameUnavailable"
+  | "printerConnectionInUse";
 
 export type EventDto = {
   appEntity: AppEntity;
@@ -3516,6 +3539,16 @@ export type PrinterDto = {
   type: PrinterType;
   model?: null | string;
   isActive: boolean;
+  preparationMinutes?: null | number;
+  gatewayId?: null | string;
+  ip?: null | string;
+  serialNumber?: null | string;
+};
+
+export type PrinterRefreshResult = {
+  id: string;
+  name: string;
+  error: null | ErrorCode;
 };
 
 export type PrinterType = "unmanaged" | "flashForgeAdventurer5M";
@@ -3582,6 +3615,7 @@ export type PrintPlateVersionDto = {
   anyPrinter: boolean;
   outputs: Array<PrintPartQuantityDto>;
   compatiblePrinters: Array<PrintPrinterOption>;
+  hasPrintOnlyDuration: boolean;
 };
 
 export type PrintPrinterOption = {
@@ -3639,6 +3673,11 @@ export type PrintRunDto = {
   inspectedAt: null | string;
   status: PrintRunStatus;
   actualOutputs: Array<PrintRunOutputDto>;
+  canStartRemotely: boolean;
+  tracksPrinterTelemetry: boolean;
+  remoteStartUnconfirmed: boolean;
+  remoteNeedsReview: boolean;
+  observedPrintingAt?: null | string;
 };
 
 export type PrintRunListMeta = {
@@ -3697,6 +3736,7 @@ export type PrintScheduleBoard = {
   runs: Array<PrintScheduleRun>;
   demands: Array<PrintScheduleDemand>;
   tasks: Array<PrintOperatorTask>;
+  settings: WarehousePrintSettings;
 };
 
 export type PrintScheduleDemand = {
@@ -3736,6 +3776,7 @@ export type PrintSchedulePrinter = {
   name: string;
   type: PrinterType;
   isActive: boolean;
+  preparationMinutes?: null | number;
 };
 
 export type PrintScheduleRun = {
@@ -3754,6 +3795,7 @@ export type PrintScheduleSlot = {
   releaseAt: null | string;
   availableAt: null | string;
   reason: PrintSlotReason;
+  printStartAt?: null | string;
 };
 
 export type PrintSlotReason =
@@ -4258,6 +4300,7 @@ export type SavePrinterRequest = {
   type?: null | PrinterType;
   model?: null | string;
   isActive: boolean;
+  preparationMinutes?: null | number;
 };
 
 export type SavePrintPartRequest = {
@@ -5569,6 +5612,7 @@ export type WarehouseDto = {
    */
   timeZoneId?: null | string;
   workSchedule?: null | WarehouseWorkSchedule;
+  printSettings?: null | WarehousePrintSettings;
   stockWarningDays?: null | number;
   consumptionWindowDays?: null | number;
   useWeightedConsumption: boolean;
@@ -5608,6 +5652,15 @@ export type WarehouseLayoutElementItem = {
 };
 
 export type WarehouseLayoutObjectType = "wall" | "passage";
+
+export type WarehousePrintSettings = {
+  preparationMinutes: number;
+  shiftStartOffsetMinutes: number;
+  shiftEndOffsetMinutes: number;
+  betweenRunsMinutes: number;
+  removalMinutes: number;
+  allowUnattendedPrinting: boolean;
+};
 
 export type WarehouseSummaryDto = {
   id: string;
@@ -6018,6 +6071,151 @@ export type PrintDemandsAcceptResponses = {
 
 export type PrintDemandsAcceptResponse =
   PrintDemandsAcceptResponses[keyof PrintDemandsAcceptResponses];
+
+export type PrinterConnectionsDiscoverData = {
+  body: DiscoverPrintersRequest;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/warehouses/{warehouseId}/printers/discover";
+};
+
+export type PrinterConnectionsDiscoverErrors = {
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrinterConnectionsDiscoverError =
+  PrinterConnectionsDiscoverErrors[keyof PrinterConnectionsDiscoverErrors];
+
+export type PrinterConnectionsDiscoverResponses = {
+  /**
+   * OK
+   */
+  200: Array<DiscoveredPrinter>;
+};
+
+export type PrinterConnectionsDiscoverResponse =
+  PrinterConnectionsDiscoverResponses[keyof PrinterConnectionsDiscoverResponses];
+
+export type PrinterConnectionsConnectData = {
+  body: ConnectPrinterRequest;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/warehouses/{warehouseId}/printers/connect";
+};
+
+export type PrinterConnectionsConnectErrors = {
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrinterConnectionsConnectError =
+  PrinterConnectionsConnectErrors[keyof PrinterConnectionsConnectErrors];
+
+export type PrinterConnectionsConnectResponses = {
+  /**
+   * OK
+   */
+  200: PrinterDto;
+};
+
+export type PrinterConnectionsConnectResponse =
+  PrinterConnectionsConnectResponses[keyof PrinterConnectionsConnectResponses];
+
+export type PrinterConnectionsDisconnectData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+    printerId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/warehouses/{warehouseId}/printers/{printerId}/connection";
+};
+
+export type PrinterConnectionsDisconnectErrors = {
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrinterConnectionsDisconnectError =
+  PrinterConnectionsDisconnectErrors[keyof PrinterConnectionsDisconnectErrors];
+
+export type PrinterConnectionsDisconnectResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type PrinterConnectionsDisconnectResponse =
+  PrinterConnectionsDisconnectResponses[keyof PrinterConnectionsDisconnectResponses];
+
+export type PrinterConnectionsRefreshData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/warehouses/{warehouseId}/printers/refresh";
+};
+
+export type PrinterConnectionsRefreshErrors = {
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrinterConnectionsRefreshError =
+  PrinterConnectionsRefreshErrors[keyof PrinterConnectionsRefreshErrors];
+
+export type PrinterConnectionsRefreshResponses = {
+  /**
+   * OK
+   */
+  200: Array<PrinterRefreshResult>;
+};
+
+export type PrinterConnectionsRefreshResponse =
+  PrinterConnectionsRefreshResponses[keyof PrinterConnectionsRefreshResponses];
 
 export type PrintersGetAllData = {
   body?: never;
@@ -7439,6 +7637,63 @@ export type PrintRunsStartResponses = {
 
 export type PrintRunsStartResponse = PrintRunsStartResponses[keyof PrintRunsStartResponses];
 
+export type PrintRunsStartRemoteData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/runs/{id}/start-remote";
+};
+
+export type PrintRunsStartRemoteErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+  /**
+   * Bad Gateway
+   */
+  502: AppProblemDetails;
+  /**
+   * Service Unavailable
+   */
+  503: AppProblemDetails;
+  /**
+   * Gateway Timeout
+   */
+  504: AppProblemDetails;
+};
+
+export type PrintRunsStartRemoteError =
+  PrintRunsStartRemoteErrors[keyof PrintRunsStartRemoteErrors];
+
+export type PrintRunsStartRemoteResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunDto;
+};
+
+export type PrintRunsStartRemoteResponse =
+  PrintRunsStartRemoteResponses[keyof PrintRunsStartRemoteResponses];
+
 export type PrintRunsSetOutcomeData = {
   body: SetPrintRunOutcomeRequest;
   path: {
@@ -7640,6 +7895,43 @@ export type PrintSchedulesGetResponses = {
 
 export type PrintSchedulesGetResponse =
   PrintSchedulesGetResponses[keyof PrintSchedulesGetResponses];
+
+export type PrintSchedulesUpdateSettingsData = {
+  body: WarehousePrintSettings;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/schedule/{warehouseId}/settings";
+};
+
+export type PrintSchedulesUpdateSettingsErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintSchedulesUpdateSettingsError =
+  PrintSchedulesUpdateSettingsErrors[keyof PrintSchedulesUpdateSettingsErrors];
+
+export type PrintSchedulesUpdateSettingsResponses = {
+  /**
+   * OK
+   */
+  200: WarehousePrintSettings;
+};
+
+export type PrintSchedulesUpdateSettingsResponse =
+  PrintSchedulesUpdateSettingsResponses[keyof PrintSchedulesUpdateSettingsResponses];
 
 export type PrintSchedulesPreviewData = {
   body: PreviewPrintScheduleRequest;

@@ -460,6 +460,11 @@ public class ApplicationDbContext : IdentityDbContext<
                     schedule => System.Text.Json.JsonSerializer.Serialize(schedule, (System.Text.Json.JsonSerializerOptions?)null),
                     json => System.Text.Json.JsonSerializer.Deserialize<WarehouseWorkSchedule>(json, (System.Text.Json.JsonSerializerOptions?)null))
                 .HasColumnType("jsonb");
+            e.Property(x => x.PrintSettings)
+                .HasConversion(
+                    settings => System.Text.Json.JsonSerializer.Serialize(settings, (System.Text.Json.JsonSerializerOptions?)null),
+                    json => System.Text.Json.JsonSerializer.Deserialize<WarehousePrintSettings>(json, (System.Text.Json.JsonSerializerOptions?)null))
+                .HasColumnType("jsonb");
             e.HasMany(x => x.StoragePlaces).WithOne(x => x.Warehouse).HasForeignKey(x => x.WarehouseId);
             e.OwnsMany(x => x.LayoutObjects, lo => { lo.ToJson(); });
             e.HasOne(x => x.DefaultStoragePlaceNode)

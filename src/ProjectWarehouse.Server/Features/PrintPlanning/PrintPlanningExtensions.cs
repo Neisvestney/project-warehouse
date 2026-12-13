@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
+using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge;
 using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Features.PrintPlanning.Services;
@@ -22,6 +23,11 @@ public static class PrintPlanningExtensions
         services.AddScoped<IChangeLogService<WarehouseGatewayDto>, WarehouseGatewayChangelogService>();
         services.AddSingleton<GatewaySessions>();
         services.AddScoped<WarehouseGatewayCommands>();
+        services.AddScoped<FlashForgeCredentials>();
+        services.AddScoped<IPrinterConnectionService, PrinterConnectionService>();
+        services.AddScoped<IFlashForgeRunService, FlashForgeRunService>();
+        if (configuration.GetValue<bool>(PrintPlanningOptions.SectionName + ":Enabled"))
+            services.AddHostedService<FlashForgeMonitor>();
         services.AddScoped<IChangeLogService<PrintPartDto>, PrintPartChangelogService>();
         services.AddScoped<IChangeLogService<PrintProductRecipeDto>, PrintProductRecipeChangelogService>();
         services.AddScoped<IChangeLogService<PrintPlateDto>, PrintPlateChangelogService>();

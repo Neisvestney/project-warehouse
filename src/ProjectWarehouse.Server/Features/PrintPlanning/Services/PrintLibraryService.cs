@@ -67,6 +67,7 @@ public sealed class PrintLibraryService(ApplicationDbContext db, IListUpdater li
                 "A compatible printer does not exist.");
 
         version.DurationMinutes = request.DurationMinutes;
+        version.HasPrintOnlyDuration = true;
         version.AnyPrinter = request.AnyPrinter;
         listUpdater.UpdateList(request.Outputs.ToList(), version.Outputs, db.Set<PrintPlateOutput>(),
             (output, input) => output.PartId == input.PartId,

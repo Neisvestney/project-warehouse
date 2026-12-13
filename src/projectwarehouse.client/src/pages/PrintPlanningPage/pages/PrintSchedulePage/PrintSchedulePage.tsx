@@ -17,6 +17,7 @@ import {
   printRunsReleaseBedMutation,
   printRunsSetOutcomeMutation,
   printRunsStartMutation,
+  printRunsStartRemoteMutation,
   printSchedulesAcceptMutation,
   printSchedulesGetOptions,
   printSchedulesPreviewMutation,
@@ -28,6 +29,7 @@ import type {
   PrintRunDto,
   PrintSchedulePreview,
   PrintScheduleRun,
+  WarehousePrintSettings,
 } from "@/api/types.gen";
 import AppBreadcrumbs from "@/components/AppBreadcrumbs";
 import PageGenericHeader from "@/components/PageGenericHeader";
@@ -43,6 +45,7 @@ import {byOperation} from "@/utils/queryKeys";
 import PrintOperatorTasks from "./PrintOperatorTasks";
 import PrintScheduleDetails, {PrintScheduleImpacts} from "./PrintScheduleDetails";
 import {PrintMoveDialog, PrintTaskDialog} from "./PrintScheduleDialogs";
+import PrintScheduleSettingsDialog from "./PrintScheduleSettingsDialog";
 import PrintTimeline from "./PrintTimeline";
 
 type Proposed = {value: PrintSchedulePreview; move?: MovePrintScheduleRunRequest};
@@ -151,6 +154,7 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
     (value) => value,
   );
   const [moving, setMoving] = useState<PrintScheduleRun | null>(null);
+  const [settings, setSettings] = useState<WarehousePrintSettings | null>(null);
   const [proposal, setProposal] = useState<Proposed | null>(null);
   const [showProposal, setShowProposal] = useState(true);
   const [action, setAction] = useState<CurrentAction | null>(null);
@@ -179,6 +183,11 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
   };
   const start = useMutation({
     ...printRunsStartMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: onMutationSuccess,
+  });
+  const startRemote = useMutation({
+    ...printRunsStartRemoteMutation(),
     meta: {suppressGlobalError: true},
     onSuccess: onMutationSuccess,
   });
@@ -215,14 +224,18 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
   const actual = schedule.data;
   const board = proposal && showProposal ? proposal.value.schedule : actual;
   const selected = board.runs.find((row) => row.run.id === selectedId);
-  const actionError = start.error ?? outcome.error ?? release.error;
-  const actionPending = start.isPending || outcome.isPending || release.isPending;
+  const actionError = start.error ?? startRemote.error ?? outcome.error ?? release.error;
+  const actionPending =
+    start.isPending || startRemote.isPending || outcome.isPending || release.isPending;
 
   return (
     <>
       {schedule.isRefetchError && <Alert severity="warning">Не удалось обновить расписание</Alert>}
       {!actual.isWorkScheduleConfigured && (
         <Alert severity="info">Задайте рабочий график склада для подбора слотов</Alert>
+      )}
+      {actual.isWorkScheduleConfigured && !actual.workPeriods.length && (
+        <Alert severity="info">На ближайшие дни нет рабочих окон для обслуживания принтеров</Alert>
       )}
       {actual.printers.length === 0 && (
         <Alert severity="info">На складе нет принтеров для расписания</Alert>
@@ -236,6 +249,11 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
         {canEdit && !proposal && (
           <Button variant="contained" disabled={preview.isPending} onClick={() => buildPreview()}>
             Рассчитать расписание
+          </Button>
+        )}
+        {canEdit && (
+          <Button variant="outlined" onClick={() => setSettings(actual.settings)}>
+            Настройки 3D-печати склада
           </Button>
         )}
       </Stack>
@@ -305,6 +323,7 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
             if (task.kind === "inspect") setInspecting(row.run);
             else {
               start.reset();
+              startRemote.reset();
               outcome.reset();
               release.reset();
               setAction({task, run: row.run});
@@ -323,14 +342,25 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
         }}
         onPreview={buildPreview}
       />
+      <PrintScheduleSettingsDialog
+        warehouseId={warehouseId}
+        settings={settings}
+        onClose={() => setSettings(null)}
+        onSaved={() => {
+          setSettings(null);
+          setProposal(null);
+          invalidateSchedules();
+        }}
+      />
       <PrintTaskDialog
         action={action}
         busy={actionPending}
         onClose={() => setAction(null)}
         error={actionError ? extractErrorMessage(actionError) : undefined}
-        onConfirm={({task, run}, value) => {
+        onConfirm={({task, run}, value, remote) => {
           const path = {id: run.id};
-          if (task.kind === "start") start.mutate({path});
+          if (task.kind === "start" && remote) startRemote.mutate({path});
+          else if (task.kind === "start") start.mutate({path});
           else if (task.kind === "releaseBed") release.mutate({path});
           else outcome.mutate({path, body: {outcome: value}});
         }}

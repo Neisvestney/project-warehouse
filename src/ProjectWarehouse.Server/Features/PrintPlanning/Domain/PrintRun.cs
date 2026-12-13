@@ -17,6 +17,10 @@ public sealed class PrintRun
     public bool IsSchedulePinned { get; set; }
     public DateTime? ScheduleUpdatedAt { get; set; }
     public DateTime? StartedAt { get; set; }
+    public string? RemoteFileName { get; set; }
+    public bool RemoteStartUnconfirmed { get; set; }
+    public bool RemoteNeedsReview { get; set; }
+    public DateTime? ObservedPrintingAt { get; set; }
     public PrintRunOutcome? Outcome { get; set; }
     public DateTime? EndedAt { get; set; }
     public DateTime? BedReleasedAt { get; set; }

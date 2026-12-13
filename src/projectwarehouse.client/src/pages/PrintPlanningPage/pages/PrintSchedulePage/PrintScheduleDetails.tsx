@@ -35,8 +35,12 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
           {slot && (
             <Stack direction="row" sx={{gap: 2, flexWrap: "wrap"}}>
               <Typography variant="body2">
-                {selected.run.startedAt ? "Фактический старт" : "Старт"} {at(slot.startAt)}
+                {selected.run.startedAt ? "Фактический запуск" : "Начало подготовки"}{" "}
+                {at(slot.startAt)}
               </Typography>
+              {slot.printStartAt && slot.printStartAt !== slot.startAt && (
+                <Typography variant="body2">Начало печати {at(slot.printStartAt)}</Typography>
+              )}
               <Typography variant="body2">Окончание {at(slot.printEndAt)}</Typography>
               <Typography variant="body2">Стол свободен {at(slot.releaseAt)}</Typography>
               <Typography variant="body2">Выпуск доступен {at(slot.availableAt)}</Typography>

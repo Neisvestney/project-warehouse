@@ -6,9 +6,10 @@ internal sealed record PrintDemandInput(PrintDemandDto Demand, int OpeningStock,
 internal sealed record PrintProductSupply(Guid CatalogItemId, long Quantity, DateOnly AvailableOn, bool IsAssembled);
 internal sealed record PrintPartSupply(
     Guid PartId, long Quantity, DateOnly AvailableOn, Guid? RunId, DateTime? AvailableAt = null);
+internal sealed record PrintDemandPrinter(Guid Id, string Name, int CycleMinutes);
 internal sealed record PrintVersionCandidate(
     Guid Id, string PlateName, int Number, int DurationMinutes,
-    IReadOnlyList<PrintPartQuantityDto> Output, IReadOnlyList<PrintPrinterOption> Printers);
+    IReadOnlyList<PrintPartQuantityDto> Output, IReadOnlyList<PrintDemandPrinter> Printers);
 internal sealed record PrintDemandRunAllocation(Guid RunId, Guid DemandId, Guid PartId, long Quantity);
 internal sealed record PrintDemandCalculation(
     IReadOnlyList<PrintDemandCoverage> Demands, IReadOnlyList<PrintProposedBatch> Batches,
@@ -105,17 +106,20 @@ internal static class PrintDemandPlanner
                 if (largestDeficit == 0)
                     break;
 
-                var version = compatibleVersions
+                var choice = compatibleVersions
                     .Where(candidate => candidate.Output.Any(output =>
                         kitDeficits.GetValueOrDefault(output.PartId) == largestDeficit))
-                    .Select(candidate => (Version: candidate, Benefit: candidate.Output.Sum(output =>
-                        (decimal)Math.Min(output.Quantity, row.Missing.GetValueOrDefault(output.PartId)))))
-                    .OrderByDescending(candidate => candidate.Benefit / candidate.Version.DurationMinutes)
+                    .Select(candidate => (Version: candidate,
+                        Printer: candidate.Printers.OrderBy(printer => loads.GetValueOrDefault(printer.Id) + printer.CycleMinutes)
+                            .ThenBy(printer => printer.Id).First(),
+                        Benefit: candidate.Output.Sum(output =>
+                            (decimal)Math.Min(output.Quantity, row.Missing.GetValueOrDefault(output.PartId)))))
+                    .OrderByDescending(candidate => candidate.Benefit / candidate.Printer.CycleMinutes)
                     .ThenByDescending(candidate => candidate.Benefit)
                     .ThenByDescending(candidate => candidate.Version.Number)
                     .ThenBy(candidate => candidate.Version.Id)
-                    .Select(candidate => candidate.Version).FirstOrDefault();
-                if (version is null)
+                    .FirstOrDefault();
+                if (choice.Version is null)
                     break;
                 if (possibleRuns == 0)
                 {
@@ -123,9 +127,8 @@ internal static class PrintDemandPlanner
                     break;
                 }
 
-                var printer = version.Printers.OrderBy(printer => loads.GetValueOrDefault(printer.Id))
-                    .ThenBy(printer => printer.Id).First();
-                loads[printer.Id] = loads.GetValueOrDefault(printer.Id) + version.DurationMinutes;
+                var (version, printer, _) = choice;
+                loads[printer.Id] = loads.GetValueOrDefault(printer.Id) + printer.CycleMinutes;
                 foreach (var output in version.Output)
                     availableProposalParts[output.PartId] = availableProposalParts.GetValueOrDefault(output.PartId) + output.Quantity;
                 ApplyProposalParts(row.Missing, availableProposalParts);

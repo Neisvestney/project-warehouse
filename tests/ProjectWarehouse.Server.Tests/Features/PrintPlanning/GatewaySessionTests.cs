@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
 using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 using ProjectWarehouse.Server.Infrastructure;
 using Xunit;
@@ -30,7 +31,7 @@ public sealed class GatewaySessionTests
         using var serverSocket = WebSocket.CreateFromStream(server.GetStream(), true, GatewayProtocol.Subprotocol,
             Timeout.InfiniteTimeSpan);
 
-        var session = new GatewaySession(Guid.NewGuid());
+        var session = new GatewaySession(Guid.NewGuid(), NullLogger.Instance);
         var receive = session.RunAsync(serverSocket, ct);
         try
         {
@@ -43,8 +44,9 @@ public sealed class GatewaySessionTests
             Assert.Equal("udp.discover", json.RootElement.GetProperty("type").GetString());
             Assert.Equal(command.RequestId, json.RootElement.GetProperty("requestId").GetGuid());
 
-            var (_, busy) = await session.ExecuteAsync(command, null, ct);
-            Assert.Equal(ErrorCode.WarehouseGatewayBusy, Assert.Single(busy!.Errors["root"]).Code);
+            var next = command with { RequestId = Guid.NewGuid() };
+            var queued = session.ExecuteAsync(next, null, ct);
+            Assert.False(queued.IsCompleted);
 
             var replyId = matchingId ? command.RequestId : Guid.NewGuid();
             var reply = $"{{\"type\":\"udp.result\",\"requestId\":\"{replyId}\",\"datagrams\":[]}}";
@@ -57,11 +59,19 @@ public sealed class GatewaySessionTests
             {
                 Assert.Null(error);
                 Assert.Empty(result!.Datagrams!);
+
+                var nextMessage = await deviceSocket.ReceiveAsync(commandBytes.AsMemory(), ct);
+                using var nextJson = JsonDocument.Parse(commandBytes.AsMemory(0, nextMessage.Count));
+                Assert.Equal(next.RequestId, nextJson.RootElement.GetProperty("requestId").GetGuid());
+                var nextReply = $"{{\"type\":\"udp.result\",\"requestId\":\"{next.RequestId}\",\"datagrams\":[]}}";
+                await deviceSocket.SendAsync(Encoding.UTF8.GetBytes(nextReply).AsMemory(), WebSocketMessageType.Text, true, ct);
+                Assert.Null((await queued).Error);
             }
             else
             {
                 Assert.Null(result);
                 Assert.Equal(ErrorCode.WarehouseGatewayDisconnected, Assert.Single(error!.Errors["root"]).Code);
+                Assert.Equal(ErrorCode.WarehouseGatewayOffline, Assert.Single((await queued).Error!.Errors["root"]).Code);
             }
         }
         finally

@@ -158,7 +158,7 @@ type TaskProps = {
   busy: boolean;
   error?: string;
   onClose: () => void;
-  onConfirm: (action: Action, outcome: PrintRunOutcome) => void;
+  onConfirm: (action: Action, outcome: PrintRunOutcome, remote?: boolean) => void;
 };
 
 export function PrintTaskDialog({action, busy, error, onClose, onConfirm}: TaskProps) {
@@ -183,6 +183,7 @@ function TaskForm({
   onConfirm,
 }: Omit<TaskProps, "action"> & {action: Action}) {
   const [outcome, setOutcome] = useState<PrintRunOutcome>("completed");
+  const canStartRemotely = action.task.kind === "start" && action.run.canStartRemotely;
   return (
     <>
       <DialogContent>
@@ -193,7 +194,9 @@ function TaskForm({
           {action.task.kind === "start" && (
             <Stack sx={{alignItems: "flex-start"}} spacing={1}>
               <Typography>
-                Проверьте стол и материал. Запустите печать на принтере и подтвердите старт.
+                {canStartRemotely
+                  ? "Проверьте свободный стол и материал перед запуском."
+                  : "Проверьте стол и материал. Запустите печать на принтере и подтвердите старт."}
               </Typography>
               <PrintGCodeButton
                 versionId={action.run.plateVersionId}
@@ -224,9 +227,22 @@ function TaskForm({
         <Button disabled={busy} onClick={onClose}>
           Отмена
         </Button>
-        <Button variant="contained" disabled={busy} onClick={() => onConfirm(action, outcome)}>
-          Подтвердить
+        <Button
+          variant={canStartRemotely ? "outlined" : "contained"}
+          disabled={busy}
+          onClick={() => onConfirm(action, outcome)}
+        >
+          {canStartRemotely ? "Отметить ручной запуск" : "Подтвердить"}
         </Button>
+        {canStartRemotely && (
+          <Button
+            variant="contained"
+            disabled={busy}
+            onClick={() => onConfirm(action, outcome, true)}
+          >
+            Запустить на принтере
+          </Button>
+        )}
       </DialogActions>
     </>
   );

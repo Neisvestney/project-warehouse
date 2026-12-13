@@ -137,6 +137,10 @@ import {
   printDemandsGetEligible,
   printDemandsGetPlan,
   printDemandsUpdate,
+  printerConnectionsConnect,
+  printerConnectionsDisconnect,
+  printerConnectionsDiscover,
+  printerConnectionsRefresh,
   printersCreate,
   printersDelete,
   printersGetAll,
@@ -177,10 +181,12 @@ import {
   printRunsReleaseBed,
   printRunsSetOutcome,
   printRunsStart,
+  printRunsStartRemote,
   printRunsUpdateAssignment,
   printSchedulesAccept,
   printSchedulesGet,
   printSchedulesPreview,
+  printSchedulesUpdateSettings,
   realtimeAcquireLock,
   realtimeHeartbeat,
   realtimeReleaseLock,
@@ -678,6 +684,18 @@ import type {
   PrintDemandsUpdateData,
   PrintDemandsUpdateError,
   PrintDemandsUpdateResponse,
+  PrinterConnectionsConnectData,
+  PrinterConnectionsConnectError,
+  PrinterConnectionsConnectResponse,
+  PrinterConnectionsDisconnectData,
+  PrinterConnectionsDisconnectError,
+  PrinterConnectionsDisconnectResponse,
+  PrinterConnectionsDiscoverData,
+  PrinterConnectionsDiscoverError,
+  PrinterConnectionsDiscoverResponse,
+  PrinterConnectionsRefreshData,
+  PrinterConnectionsRefreshError,
+  PrinterConnectionsRefreshResponse,
   PrintersCreateData,
   PrintersCreateError,
   PrintersCreateResponse,
@@ -796,6 +814,9 @@ import type {
   PrintRunsSetOutcomeResponse,
   PrintRunsStartData,
   PrintRunsStartError,
+  PrintRunsStartRemoteData,
+  PrintRunsStartRemoteError,
+  PrintRunsStartRemoteResponse,
   PrintRunsStartResponse,
   PrintRunsUpdateAssignmentData,
   PrintRunsUpdateAssignmentError,
@@ -809,6 +830,9 @@ import type {
   PrintSchedulesPreviewData,
   PrintSchedulesPreviewError,
   PrintSchedulesPreviewResponse,
+  PrintSchedulesUpdateSettingsData,
+  PrintSchedulesUpdateSettingsError,
+  PrintSchedulesUpdateSettingsResponse,
   RealtimeAcquireLockData,
   RealtimeAcquireLockError,
   RealtimeAcquireLockResponse,
@@ -1409,6 +1433,123 @@ export const printDemandsAcceptMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const {data} = await printDemandsAccept({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Find Adventurer 5M printers and match serial numbers to the selected warehouse.
+ *
+ * Returns 404 `warehouseGatewayNotFound` if the gateway is not registered in this warehouse.
+ */
+export const printerConnectionsDiscoverMutation = (
+  options?: Partial<Options<PrinterConnectionsDiscoverData>>,
+): UseMutationOptions<
+  PrinterConnectionsDiscoverResponse,
+  PrinterConnectionsDiscoverError,
+  Options<PrinterConnectionsDiscoverData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrinterConnectionsDiscoverResponse,
+    PrinterConnectionsDiscoverError,
+    Options<PrinterConnectionsDiscoverData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printerConnectionsDiscover({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Authenticate to a printer and register or replace its warehouse connection.
+ *
+ * Returns 422 `printerConnectionRejected` for invalid credentials or incompatible hardware and
+ * `printerDeviceNameUnavailable` when the device name is unavailable. Returns 409
+ * `printerSerialAlreadyRegistered` when another printer owns the serial and `printerConnectionInUse`
+ * when changing an occupied printer's connection.
+ */
+export const printerConnectionsConnectMutation = (
+  options?: Partial<Options<PrinterConnectionsConnectData>>,
+): UseMutationOptions<
+  PrinterConnectionsConnectResponse,
+  PrinterConnectionsConnectError,
+  Options<PrinterConnectionsConnectData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrinterConnectionsConnectResponse,
+    PrinterConnectionsConnectError,
+    Options<PrinterConnectionsConnectData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printerConnectionsConnect({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Remove a printer's network connection and stored check code.
+ *
+ * Returns 409 `printerConnectionInUse` while a remotely tracked print occupies the bed.
+ */
+export const printerConnectionsDisconnectMutation = (
+  options?: Partial<Options<PrinterConnectionsDisconnectData>>,
+): UseMutationOptions<
+  PrinterConnectionsDisconnectResponse,
+  PrinterConnectionsDisconnectError,
+  Options<PrinterConnectionsDisconnectData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrinterConnectionsDisconnectResponse,
+    PrinterConnectionsDisconnectError,
+    Options<PrinterConnectionsDisconnectData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printerConnectionsDisconnect({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Refresh registered printer names from the devices and return each printer's result.
+ */
+export const printerConnectionsRefreshMutation = (
+  options?: Partial<Options<PrinterConnectionsRefreshData>>,
+): UseMutationOptions<
+  PrinterConnectionsRefreshResponse,
+  PrinterConnectionsRefreshError,
+  Options<PrinterConnectionsRefreshData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrinterConnectionsRefreshResponse,
+    PrinterConnectionsRefreshError,
+    Options<PrinterConnectionsRefreshData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printerConnectionsRefresh({
         ...options,
         ...fnOptions,
         throwOnError: true,
@@ -3055,6 +3196,37 @@ export const printRunsStartMutation = (
 };
 
 /**
+ * Start a print run on a connected FlashForge printer.
+ *
+ * Returns 409 `printPrinterBedOccupied` for a busy printer or occupied bed,
+ * and `printRunInvalidState` when remote start is unavailable. An uncertain dispatch keeps
+ * the bed reserved while WMS reconciles the physical printer state.
+ */
+export const printRunsStartRemoteMutation = (
+  options?: Partial<Options<PrintRunsStartRemoteData>>,
+): UseMutationOptions<
+  PrintRunsStartRemoteResponse,
+  PrintRunsStartRemoteError,
+  Options<PrintRunsStartRemoteData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsStartRemoteResponse,
+    PrintRunsStartRemoteError,
+    Options<PrintRunsStartRemoteData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsStartRemote({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
  * Record completion, cancellation or failure. A started run keeps the bed occupied.
  *
  * Before start only cancellation is valid, and it does not occupy the bed.
@@ -3197,6 +3369,33 @@ export const printSchedulesGetOptions = (options: Options<PrintSchedulesGetData>
     },
     queryKey: printSchedulesGetQueryKey(options),
   });
+
+/**
+ * Set preparation, operator hours, turnaround and unattended printing for the warehouse.
+ */
+export const printSchedulesUpdateSettingsMutation = (
+  options?: Partial<Options<PrintSchedulesUpdateSettingsData>>,
+): UseMutationOptions<
+  PrintSchedulesUpdateSettingsResponse,
+  PrintSchedulesUpdateSettingsError,
+  Options<PrintSchedulesUpdateSettingsData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintSchedulesUpdateSettingsResponse,
+    PrintSchedulesUpdateSettingsError,
+    Options<PrintSchedulesUpdateSettingsData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printSchedulesUpdateSettings({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
 
 /**
  * Preview a recalculation or a manual move, including changed demand availability.

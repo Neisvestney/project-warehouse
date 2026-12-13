@@ -22,6 +22,7 @@ public sealed class PrintPlateVersion
     public DataFile File { get; set; } = null!;
     public string Sha256 { get; set; } = null!;
     public int? DurationMinutes { get; set; }
+    public bool HasPrintOnlyDuration { get; set; }
     public bool AnyPrinter { get; set; }
     public DateTime? PublishedAt { get; set; }
     public DateTime? RetiredAt { get; set; }

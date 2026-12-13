@@ -388,6 +388,18 @@ import type {
   PrintDemandsUpdateData,
   PrintDemandsUpdateErrors,
   PrintDemandsUpdateResponses,
+  PrinterConnectionsConnectData,
+  PrinterConnectionsConnectErrors,
+  PrinterConnectionsConnectResponses,
+  PrinterConnectionsDisconnectData,
+  PrinterConnectionsDisconnectErrors,
+  PrinterConnectionsDisconnectResponses,
+  PrinterConnectionsDiscoverData,
+  PrinterConnectionsDiscoverErrors,
+  PrinterConnectionsDiscoverResponses,
+  PrinterConnectionsRefreshData,
+  PrinterConnectionsRefreshErrors,
+  PrinterConnectionsRefreshResponses,
   PrintersCreateData,
   PrintersCreateErrors,
   PrintersCreateResponses,
@@ -507,6 +519,9 @@ import type {
   PrintRunsSetOutcomeResponses,
   PrintRunsStartData,
   PrintRunsStartErrors,
+  PrintRunsStartRemoteData,
+  PrintRunsStartRemoteErrors,
+  PrintRunsStartRemoteResponses,
   PrintRunsStartResponses,
   PrintRunsUpdateAssignmentData,
   PrintRunsUpdateAssignmentErrors,
@@ -520,6 +535,9 @@ import type {
   PrintSchedulesPreviewData,
   PrintSchedulesPreviewErrors,
   PrintSchedulesPreviewResponses,
+  PrintSchedulesUpdateSettingsData,
+  PrintSchedulesUpdateSettingsErrors,
+  PrintSchedulesUpdateSettingsResponses,
   RealtimeAcquireLockData,
   RealtimeAcquireLockErrors,
   RealtimeAcquireLockResponses,
@@ -1028,6 +1046,96 @@ export const printDemandsAccept = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * Find Adventurer 5M printers and match serial numbers to the selected warehouse.
+ *
+ * Returns 404 `warehouseGatewayNotFound` if the gateway is not registered in this warehouse.
+ */
+export const printerConnectionsDiscover = <ThrowOnError extends boolean = false>(
+  options: Options<PrinterConnectionsDiscoverData, ThrowOnError>,
+): RequestResult<
+  PrinterConnectionsDiscoverResponses,
+  PrinterConnectionsDiscoverErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PrinterConnectionsDiscoverResponses,
+    PrinterConnectionsDiscoverErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/warehouses/{warehouseId}/printers/discover",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Authenticate to a printer and register or replace its warehouse connection.
+ *
+ * Returns 422 `printerConnectionRejected` for invalid credentials or incompatible hardware and
+ * `printerDeviceNameUnavailable` when the device name is unavailable. Returns 409
+ * `printerSerialAlreadyRegistered` when another printer owns the serial and `printerConnectionInUse`
+ * when changing an occupied printer's connection.
+ */
+export const printerConnectionsConnect = <ThrowOnError extends boolean = false>(
+  options: Options<PrinterConnectionsConnectData, ThrowOnError>,
+): RequestResult<
+  PrinterConnectionsConnectResponses,
+  PrinterConnectionsConnectErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PrinterConnectionsConnectResponses,
+    PrinterConnectionsConnectErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/warehouses/{warehouseId}/printers/connect",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Remove a printer's network connection and stored check code.
+ *
+ * Returns 409 `printerConnectionInUse` while a remotely tracked print occupies the bed.
+ */
+export const printerConnectionsDisconnect = <ThrowOnError extends boolean = false>(
+  options: Options<PrinterConnectionsDisconnectData, ThrowOnError>,
+): RequestResult<
+  PrinterConnectionsDisconnectResponses,
+  PrinterConnectionsDisconnectErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    PrinterConnectionsDisconnectResponses,
+    PrinterConnectionsDisconnectErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/warehouses/{warehouseId}/printers/{printerId}/connection",
+    ...options,
+  });
+
+/**
+ * Refresh registered printer names from the devices and return each printer's result.
+ */
+export const printerConnectionsRefresh = <ThrowOnError extends boolean = false>(
+  options: Options<PrinterConnectionsRefreshData, ThrowOnError>,
+): RequestResult<
+  PrinterConnectionsRefreshResponses,
+  PrinterConnectionsRefreshErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PrinterConnectionsRefreshResponses,
+    PrinterConnectionsRefreshErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/warehouses/{warehouseId}/printers/refresh", ...options});
 
 /**
  * List printers in warehouses available to the caller.
@@ -1661,6 +1769,22 @@ export const printRunsStart = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * Start a print run on a connected FlashForge printer.
+ *
+ * Returns 409 `printPrinterBedOccupied` for a busy printer or occupied bed,
+ * and `printRunInvalidState` when remote start is unavailable. An uncertain dispatch keeps
+ * the bed reserved while WMS reconciles the physical printer state.
+ */
+export const printRunsStartRemote = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsStartRemoteData, ThrowOnError>,
+): RequestResult<PrintRunsStartRemoteResponses, PrintRunsStartRemoteErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintRunsStartRemoteResponses,
+    PrintRunsStartRemoteErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/runs/{id}/start-remote", ...options});
+
+/**
  * Record completion, cancellation or failure. A started run keeps the bed occupied.
  *
  * Before start only cancellation is valid, and it does not occupy the bed.
@@ -1745,6 +1869,29 @@ export const printSchedulesGet = <ThrowOnError extends boolean = false>(
   (options.client ?? client).get<PrintSchedulesGetResponses, PrintSchedulesGetErrors, ThrowOnError>(
     {url: "/api/print-planning/schedule/{warehouseId}", ...options},
   );
+
+/**
+ * Set preparation, operator hours, turnaround and unattended printing for the warehouse.
+ */
+export const printSchedulesUpdateSettings = <ThrowOnError extends boolean = false>(
+  options: Options<PrintSchedulesUpdateSettingsData, ThrowOnError>,
+): RequestResult<
+  PrintSchedulesUpdateSettingsResponses,
+  PrintSchedulesUpdateSettingsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    PrintSchedulesUpdateSettingsResponses,
+    PrintSchedulesUpdateSettingsErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/schedule/{warehouseId}/settings",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * Preview a recalculation or a manual move, including changed demand availability.

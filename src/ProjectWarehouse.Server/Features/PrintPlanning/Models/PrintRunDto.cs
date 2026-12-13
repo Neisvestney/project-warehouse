@@ -31,6 +31,12 @@ public sealed record PrintRunDto(
     PrintRunStatus Status,
     IReadOnlyList<PrintRunOutputDto> ActualOutputs) : IHasIdentity
 {
+    public bool CanStartRemotely { get; init; }
+    public bool TracksPrinterTelemetry { get; init; }
+    public bool RemoteStartUnconfirmed { get; init; }
+    public bool RemoteNeedsReview { get; init; }
+    public DateTime? ObservedPrintingAt { get; init; }
+
     public static Expression<Func<PrintRun, PrintRunDto>> Projection { get; } = run =>
         new PrintRunDto(run.Id, run.WarehouseId, run.Warehouse.Name, run.PrinterId, run.Printer.Name,
             run.Printer.Type,
@@ -42,7 +48,15 @@ public sealed record PrintRunDto(
             run.BedReleasedAt, run.InspectedAt, run.Status,
             run.ActualOutputs.OrderBy(output => output.Part.Name).ThenBy(output => output.PartId)
                 .Select(output => new PrintRunOutputDto(output.PartId, output.Part.Name, output.GoodCount,
-                    output.RejectedCount)).ToList());
+                    output.RejectedCount)).ToList())
+        {
+            CanStartRemotely = run.Printer.Type == PrinterType.FlashForgeAdventurer5M && run.Printer.GatewayId != null &&
+                run.Printer.WarehouseId == run.WarehouseId,
+            TracksPrinterTelemetry = run.RemoteFileName != null,
+            RemoteStartUnconfirmed = run.RemoteStartUnconfirmed,
+            RemoteNeedsReview = run.RemoteNeedsReview,
+            ObservedPrintingAt = run.ObservedPrintingAt,
+        };
 }
 
 public sealed record PrintRunListMeta(

@@ -25,6 +25,7 @@ import {
   printRunsReleaseBedMutation,
   printRunsSetOutcomeMutation,
   printRunsStartMutation,
+  printRunsStartRemoteMutation,
   printRunsUpdateAssignmentMutation,
   printersCreateMutation,
   printersGetWarehousesOptions,
@@ -63,11 +64,12 @@ import {matchesSearchTokens, normalizeSearch, toSearchTokens} from "@/utils/sear
 import PrintRunAssignmentForm from "./PrintRunAssignmentForm";
 import PrintInspectionDialog from "@/features/printPlanning/PrintInspectionDialog";
 
-type RunAction = "start" | "releaseBed" | PrintRunOutcome;
+type RunAction = "start" | "startRemote" | "releaseBed" | PrintRunOutcome;
 type ActionTarget = {run: PrintRunDto; action: RunAction};
 
 const actionLabels: Record<RunAction, string> = {
   start: "Отметить запуск",
+  startRemote: "Запустить на принтере",
   releaseBed: "Стол свободен",
   completed: "Завершить печать",
   canceled: "Отменить прогон",
@@ -147,6 +149,10 @@ export default function PrintRunsPage() {
   );
   const runs = useQuery({
     ...printRunsGetAllOptions({query: pagination.fetchParams}),
+    refetchInterval: (query) =>
+      query.state.data?.items.some((run) => run.tracksPrinterTelemetry && !run.outcome)
+        ? 10000
+        : false,
     meta: {suppressGlobalError: true},
   });
   const selection = useSelectedItems(getRunId, runs.data?.items);
@@ -252,6 +258,7 @@ export default function PrintRunsPage() {
     },
   });
   const start = useMutation({...printRunsStartMutation(), onSuccess: actionSaved});
+  const startRemote = useMutation({...printRunsStartRemoteMutation(), onSuccess: actionSaved});
   const release = useMutation({...printRunsReleaseBedMutation(), onSuccess: actionSaved});
   const setOutcome = useMutation({...printRunsSetOutcomeMutation(), onSuccess: actionSaved});
   const batchCancel = useMutation({
@@ -272,7 +279,8 @@ export default function PrintRunsPage() {
     },
   });
   const savingAssignment = create.isPending || update.isPending || createPrinter.isPending;
-  const savingAction = start.isPending || release.isPending || setOutcome.isPending;
+  const savingAction =
+    start.isPending || startRemote.isPending || release.isPending || setOutcome.isPending;
 
   function confirmAction() {
     if (!actionTarget) return;
@@ -281,6 +289,7 @@ export default function PrintRunsPage() {
       run: {id},
     } = actionTarget;
     if (action === "start") start.mutate({path: {id}});
+    else if (action === "startRemote") startRemote.mutate({path: {id}});
     else if (action === "releaseBed") release.mutate({path: {id}});
     else setOutcome.mutate({path: {id}, body: {outcome: action}});
   }
@@ -545,6 +554,8 @@ export default function PrintRunsPage() {
 }
 
 function RunActionMessage({run, action}: ActionTarget) {
+  if (action === "startRemote")
+    return <>Проверьте, что стол принтера «{run.printerName}» свободен и материал загружен.</>;
   if (action === "start")
     return (
       <>
@@ -555,7 +566,7 @@ function RunActionMessage({run, action}: ActionTarget) {
   if (action === "releaseBed")
     return <>Подтвердите, что стол принтера «{run.printerName}» физически свободен.</>;
   if (run.startedAt)
-    return <>После фиксации исхода стол останется занят до подтверждения освобождения.</>;
+    return <>Сверьте исход на принтере. Стол останется занят до подтверждения освобождения.</>;
   return <>Запланированный прогон будет отменён.</>;
 }
 
@@ -584,7 +595,9 @@ function RunRow({
   const isPrinting = !!run.startedAt && !run.outcome;
   const awaitsRelease = !!run.startedAt && !!run.outcome && !run.bedReleasedAt;
   const actions: RunAction[] = isPending
-    ? ["start", "canceled"]
+    ? run.canStartRemotely
+      ? ["startRemote", "start", "canceled"]
+      : ["start", "canceled"]
     : isPrinting
       ? ["completed", "failed", "canceled"]
       : awaitsRelease
@@ -605,7 +618,15 @@ function RunRow({
           <Chip
             size="small"
             variant="outlined"
-            label={statusLabels[run.status]}
+            label={
+              run.remoteNeedsReview
+                ? "Требуется сверка"
+                : run.remoteStartUnconfirmed
+                  ? "Проверяем запуск"
+                  : isPrinting && run.tracksPrinterTelemetry && !run.observedPrintingAt
+                    ? "Подготовка"
+                    : statusLabels[run.status]
+            }
             color={awaitsRelease ? "warning" : isPrinting ? "info" : "default"}
           />
           {awaitsRelease && run.outcome && (

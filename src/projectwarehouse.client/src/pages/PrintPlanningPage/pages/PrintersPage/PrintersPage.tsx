@@ -18,10 +18,13 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import LanOutlinedIcon from "@mui/icons-material/LanOutlined";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import RouterOutlinedIcon from "@mui/icons-material/RouterOutlined";
+import SearchIcon from "@mui/icons-material/Search";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {
+  printerConnectionsRefreshMutation,
   printersDeleteMutation,
   printersGetAllOptions,
   printersGetWarehousesOptions,
@@ -41,9 +44,10 @@ import {printerTypeLabels} from "@/features/printPlanning/printerTypes";
 import {useHasPermission, useHasWarehousePermission} from "@/hooks/usePermission";
 import {usePaginatedParams} from "@/hooks/usePaginatedParams";
 import {useSyncedWithQueryState} from "@/hooks/useSyncedWithQueryState";
-import {extractErrorMessage} from "@/utils/errorUtils";
+import {errorCodeMessages, extractErrorMessage} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
 import PrinterDialog, {type PrinterFormTarget} from "./PrinterDialog";
+import PrinterDiscoveryDialog, {type PrinterDiscoveryTarget} from "./PrinterDiscoveryDialog";
 import WarehouseGatewaysDrawer from "./WarehouseGatewaysDrawer";
 
 const COLUMN_COUNT = 5;
@@ -51,6 +55,7 @@ const COLUMN_COUNT = 5;
 function PrintersPage() {
   const [dialog, setDialog] = useState<PrinterFormTarget | null>(null);
   const [gatewayTarget, setGatewayTarget] = useState<{warehouseId: string | null} | null>(null);
+  const [discovery, setDiscovery] = useState<PrinterDiscoveryTarget | null>(null);
   const [deleting, setDeleting] = useState<PrinterDto | null>(null);
   const [warehouseId, setWarehouseId] = useSyncedWithQueryState(
     "warehouseId",
@@ -73,6 +78,11 @@ function PrintersPage() {
       ? {id: warehouseId, name: warehouseQuery.isPending ? "Загрузка склада…" : "Склад недоступен"}
       : null;
   const canManage = useHasPermission([printPlanningManage, printPlanningManageAssigned]);
+  const canRefresh = useHasWarehousePermission(
+    printPlanningManage,
+    printPlanningManageAssigned,
+    knownWarehouse?.id,
+  );
   const queryClient = useQueryClient();
   const remove = useMutation({
     ...printersDeleteMutation(),
@@ -84,6 +94,17 @@ function PrintersPage() {
         queryClient.invalidateQueries({queryKey: byOperation("printSchedulesGet")}),
         queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")}),
         queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetEligible")}),
+      ]);
+    },
+  });
+  const refresh = useMutation({
+    ...printerConnectionsRefreshMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({queryKey: byOperation("printersGetAll")}),
+        queryClient.invalidateQueries({queryKey: byOperation("printSchedulesGet")}),
+        queryClient.invalidateQueries({queryKey: byOperation("printRunsGetAll")}),
       ]);
     },
   });
@@ -112,6 +133,26 @@ function PrintersPage() {
               <Button
                 variant="outlined"
                 size="small"
+                startIcon={<SearchIcon />}
+                onClick={() => setDiscovery({warehouseId})}
+              >
+                Найти принтеры
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<RefreshIcon />}
+                loading={refresh.isPending}
+                disabled={!canRefresh}
+                onClick={() => {
+                  if (knownWarehouse) refresh.mutate({path: {warehouseId: knownWarehouse.id}});
+                }}
+              >
+                Обновить данные принтеров
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
                 endIcon={<AddIcon />}
                 onClick={() => setDialog({printer: null, warehouseId})}
               >
@@ -135,6 +176,29 @@ function PrintersPage() {
           loadingText="Загрузка складов…"
         />
       </PageGenericHeader>
+      {refresh.variables?.path.warehouseId === warehouseId && refresh.error && (
+        <Alert severity="error" onClose={() => refresh.reset()}>
+          {extractErrorMessage(refresh.error)}
+        </Alert>
+      )}
+      {refresh.variables?.path.warehouseId === warehouseId && refresh.data && (
+        <Alert
+          severity={refresh.data.some((item) => item.error) ? "warning" : "success"}
+          onClose={() => refresh.reset()}
+        >
+          {refresh.data.length ? (
+            <Stack spacing={0.25}>
+              {refresh.data.map((item) => (
+                <Typography key={item.id} variant="body2">
+                  {item.name} — {item.error ? errorCodeMessages[item.error] : "данные получены"}
+                </Typography>
+              ))}
+            </Stack>
+          ) : (
+            "На складе нет подключённых принтеров"
+          )}
+        </Alert>
+      )}
       {printers.isError ? (
         <Alert severity="error">Не удалось загрузить список принтеров</Alert>
       ) : (
@@ -164,6 +228,7 @@ function PrintersPage() {
                   <PrinterRow
                     key={printer.id}
                     printer={printer}
+                    onConnect={() => setDiscovery({warehouseId: printer.warehouseId, printer})}
                     onEdit={() => setDialog({printer, warehouseId: printer.warehouseId})}
                     onDelete={() => {
                       remove.reset();
@@ -179,6 +244,7 @@ function PrintersPage() {
         </DataTableContainer>
       )}
       <PrinterDialog target={dialog} onClose={() => setDialog(null)} />
+      <PrinterDiscoveryDialog target={discovery} onClose={() => setDiscovery(null)} />
       <WarehouseGatewaysDrawer target={gatewayTarget} onClose={() => setGatewayTarget(null)} />
       <ConfirmDialog
         open={deleting !== null}
@@ -210,10 +276,12 @@ function PrinterRow({
   printer,
   onEdit,
   onDelete,
+  onConnect,
 }: {
   printer: PrinterDto;
   onEdit: () => void;
   onDelete: () => void;
+  onConnect: () => void;
 }) {
   const canEdit = useHasWarehousePermission(
     printPlanningManage,
@@ -231,6 +299,12 @@ function PrinterRow({
         <Typography variant="body2" sx={{fontWeight: 600}}>
           {printer.name}
         </Typography>
+        {printer.serialNumber && (
+          <Typography variant="caption" color="text.secondary" sx={{display: "block"}}>
+            {printer.serialNumber}
+            {printer.gatewayId && printer.ip ? ` · ${printer.ip}` : " · шлюз не привязан"}
+          </Typography>
+        )}
         <Box sx={{display: {xs: "block", sm: "none"}}}>
           <Typography variant="caption" color="text.secondary">
             {typeAndModel} · {printer.warehouseName}
@@ -252,6 +326,15 @@ function PrinterRow({
       <TableCell align="right" padding="none">
         {canEdit && (
           <Stack direction="row" sx={{justifyContent: "flex-end"}}>
+            {printer.type === "flashForgeAdventurer5M" && (
+              <IconButton
+                size="small"
+                onClick={onConnect}
+                aria-label={`Подключение ${printer.name}`}
+              >
+                <LanOutlinedIcon fontSize="small" />
+              </IconButton>
+            )}
             <IconButton size="small" onClick={onEdit} aria-label={`Редактировать ${printer.name}`}>
               <EditOutlinedIcon fontSize="small" />
             </IconButton>

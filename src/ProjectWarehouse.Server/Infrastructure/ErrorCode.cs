@@ -266,4 +266,8 @@ public enum ErrorCode
     WarehouseGatewayTimeout = 221,
     WarehouseGatewayDisconnected = 222,
     WarehouseGatewayTransportError = 223,
+    PrinterConnectionRejected = 230,
+    PrinterSerialAlreadyRegistered = 231,
+    PrinterDeviceNameUnavailable = 232,
+    PrinterConnectionInUse = 233,
 }

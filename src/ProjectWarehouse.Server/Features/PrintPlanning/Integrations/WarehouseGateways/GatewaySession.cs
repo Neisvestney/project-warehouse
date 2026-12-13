@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text.Json;
 using ProjectWarehouse.Server.Infrastructure;
@@ -5,9 +6,10 @@ using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 
-internal sealed class GatewaySession(Guid warehouseId)
+internal sealed class GatewaySession(Guid warehouseId, ILogger logger)
 {
     private readonly Lock _gate = new();
+    private readonly SemaphoreSlim _commandSlot = new(1);
     private WebSocket? _socket;
     private PendingCommand? _pending;
     private bool _stopped;
@@ -45,15 +47,21 @@ internal sealed class GatewaySession(Guid warehouseId)
                 {
                     if (_pending is not { } pending || !reply.IsValidFor(pending.Command) ||
                         !pending.Reply.TrySetResult(reply))
+                    {
+                        logger.LogWarning("Unexpected gateway reply {GatewayReplyId} for {GatewayRequestId}",
+                            reply.RequestId, _pending?.Command.RequestId);
                         return;
+                    }
                 }
             }
         }
         catch (JsonException)
         {
+            logger.LogWarning("Gateway sent an invalid JSON reply");
         }
         catch (WebSocketException)
         {
+            logger.LogDebug("Gateway WebSocket receive failed");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || socket.State == WebSocketState.Aborted)
         {
@@ -78,28 +86,52 @@ internal sealed class GatewaySession(Guid warehouseId)
     public async Task<(GatewayReply? Reply, AppProblemDetails? Error)> ExecuteAsync(
         GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody, CancellationToken ct)
     {
+        var queuedAt = Stopwatch.GetTimestamp();
+        if (!await _commandSlot.WaitAsync(TimeSpan.FromSeconds(15), ct))
+        {
+            logger.LogWarning("Gateway request {GatewayRequestId} timed out waiting for the command slot after {QueueMs} ms",
+                command.RequestId, Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds);
+            return (null, AppProblems.Conflict(ErrorCode.WarehouseGatewayBusy, "The gateway is processing a command."));
+        }
+
+        try
+        {
+            logger.LogDebug("Gateway request {GatewayRequestId} acquired command slot after {QueueMs} ms",
+                command.RequestId, Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds);
+            return await ExecuteCommandAsync(command, sendBody, ct);
+        }
+        finally
+        {
+            _commandSlot.Release();
+        }
+    }
+
+    private async Task<(GatewayReply? Reply, AppProblemDetails? Error)> ExecuteCommandAsync(
+        GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody, CancellationToken ct)
+    {
         WebSocket socket;
         var pending = new PendingCommand(command);
         lock (_gate)
         {
             if (_socket is not { State: WebSocketState.Open } openSocket)
                 return (null, Offline());
-            if (_pending is not null)
-                return (null, AppProblems.Conflict(ErrorCode.WarehouseGatewayBusy, "The gateway is processing a command."));
-
             socket = openSocket;
             _pending = pending;
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(command.TimeoutMs);
+        var stage = "send command";
+        var started = Stopwatch.GetTimestamp();
         try
         {
             var json = JsonSerializer.SerializeToUtf8Bytes(command, command.GetType(), GatewayProtocol.Json);
             await socket.SendAsync(json.AsMemory(), WebSocketMessageType.Text, true, timeout.Token);
+            stage = "send body";
             if (sendBody is not null)
                 await sendBody(socket, timeout.Token);
 
+            stage = "receive reply";
             var reply = await pending.Reply.Task.WaitAsync(timeout.Token);
             return reply switch
             {
@@ -112,6 +144,8 @@ internal sealed class GatewaySession(Guid warehouseId)
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
+            logger.LogWarning("Gateway request {GatewayRequestId} interrupted at {GatewayStage}; caller canceled: {CallerCanceled}",
+                command.RequestId, stage, ct.IsCancellationRequested);
             Stop();
             ct.ThrowIfCancellationRequested();
             return (null, AppProblems.Root(StatusCodes.Status504GatewayTimeout,
@@ -119,6 +153,8 @@ internal sealed class GatewaySession(Guid warehouseId)
         }
         catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException or OperationCanceledException)
         {
+            logger.LogWarning("Gateway request {GatewayRequestId} disconnected at {GatewayStage} ({ExceptionType})",
+                command.RequestId, stage, ex.GetType().Name);
             Stop();
             ct.ThrowIfCancellationRequested();
             return (null, Disconnected());
@@ -132,6 +168,8 @@ internal sealed class GatewaySession(Guid warehouseId)
         {
             lock (_gate)
                 _pending = null;
+            logger.LogDebug("Gateway request {GatewayRequestId} ended at {GatewayStage} after {ExecutionMs} ms",
+                command.RequestId, stage, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }
     }
 
@@ -141,18 +179,24 @@ internal sealed class GatewaySession(Guid warehouseId)
     private static AppProblemDetails Disconnected() => AppProblems.Root(StatusCodes.Status502BadGateway,
         ErrorCode.WarehouseGatewayDisconnected, "The gateway connection closed before the command completed.");
 
-    private static async Task<GatewayReply?> ReadReplyAsync(WebSocket socket, byte[] buffer, CancellationToken ct)
+    private async Task<GatewayReply?> ReadReplyAsync(WebSocket socket, byte[] buffer, CancellationToken ct)
     {
         var length = 0;
         while (true)
         {
             var received = await socket.ReceiveAsync(buffer.AsMemory(length), ct);
             if (received.MessageType != WebSocketMessageType.Text)
+            {
+                logger.LogDebug("Gateway reply ended with WebSocket message type {MessageType}", received.MessageType);
                 return null;
+            }
 
             length += received.Count;
             if (length > GatewayProtocol.MaxReplySize)
+            {
+                logger.LogWarning("Gateway reply exceeded the limit of {ReplyLimit} bytes", GatewayProtocol.MaxReplySize);
                 return null;
+            }
             if (received.EndOfMessage)
                 return JsonSerializer.Deserialize<GatewayReply>(buffer.AsSpan(0, length), GatewayProtocol.Json);
         }

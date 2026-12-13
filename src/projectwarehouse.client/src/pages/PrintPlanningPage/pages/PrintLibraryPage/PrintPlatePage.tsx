@@ -233,7 +233,8 @@ function VersionRow({
         </Stack>
         <Typography variant="body2" color="text.secondary">
           {version.fileName}
-          {version.durationMinutes !== null && ` · ${version.durationMinutes} мин`}
+          {version.durationMinutes !== null &&
+            ` · ${version.durationMinutes} мин ${version.hasPrintOnlyDuration ? "печати" : "на цикл"}`}
         </Typography>
         {!!version.outputs.length && (
           <Typography variant="body2">

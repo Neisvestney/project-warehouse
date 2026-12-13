@@ -6,6 +6,7 @@ using ProjectWarehouse.Server.Controllers;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Features.PrintPlanning.Services;
 using ProjectWarehouse.Server.Infrastructure;
@@ -23,6 +24,7 @@ public sealed class PrintRunsController(
     ApplicationDbContext db,
     EntityAccessRegistry access,
     IPrintRunService service,
+    IFlashForgeRunService flashForge,
     IPrintOutputService output,
     IEntityLockService locks,
     IChangeLogService<PrintRunDto> changeLog) : AppControllerBase
@@ -190,6 +192,32 @@ public sealed class PrintRunsController(
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public Task<IActionResult> Start(Guid id, CancellationToken ct) =>
         MutateAsync(id, run => service.StartAsync(run, ct), ct);
+
+    /// <summary>Start a print run on a connected FlashForge printer.</summary>
+    /// <remarks>Returns 409 <c>printPrinterBedOccupied</c> for a busy printer or occupied bed,
+    /// and <c>printRunInvalidState</c> when remote start is unavailable. An uncertain dispatch keeps
+    /// the bed reserved while WMS reconciles the physical printer state.</remarks>
+    [HttpPost("{id:guid}/start-remote")]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status502BadGateway)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status504GatewayTimeout)]
+    public async Task<IActionResult> StartRemote(Guid id, CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.Edit, ct)) is { } denied)
+            return denied;
+        var run = await db.PrintRuns.AsNoTracking().SingleOrDefaultAsync(run => run.Id == id, ct);
+        if (run is null)
+            return NotFound(ErrorCode.PrintRunNotFound, "Print run not found.");
+        if (AccessError(await Rule.CheckAsync(User, AccessLevel.Edit, run, ct)) is { } error)
+            return error;
+
+        var (result, problem) = await flashForge.StartAsync(id, ct);
+        return problem is null ? Ok(result) : Problem(problem);
+    }
 
     /// <summary>Record completion, cancellation or failure. A started run keeps the bed occupied.</summary>
     /// <remarks>

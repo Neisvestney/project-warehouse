@@ -9,7 +9,7 @@ public class PrintDemandPlannerTests
     private static readonly DateOnly Today = new(2026, 12, 12);
     private static readonly Guid Right = Guid.NewGuid();
     private static readonly Guid Left = Guid.NewGuid();
-    private static readonly PrintPrinterOption Printer = new(Guid.NewGuid(), "1", PrinterType.Unmanaged);
+    private static readonly PrintDemandPrinter Printer = new(Guid.NewGuid(), "1", 125);
 
     [Theory]
     [InlineData(1, 0, 50, 50, 50)]
@@ -49,6 +49,43 @@ public class PrintDemandPlannerTests
         Assert.Equal(right.Id, batch.PlateVersionId);
         Assert.Equal(3, batch.RunCount);
         Assert.Equal(Left, Assert.Single(Assert.Single(plan.Demands).MissingParts).PartId);
+    }
+
+    [Fact]
+    public void ThroughputUsesCycleMinutesInsteadOfPrintMinutes()
+    {
+        var demand = Demand(1, 1) with { Recipe = [new(Right, "Right", 1)] };
+        var shortPrint = Version(Right, 2) with
+        {
+            DurationMinutes = 10,
+            Printers = [Printer with { CycleMinutes = 60 }],
+        };
+        var shortCycle = Version(Right, 1) with
+        {
+            DurationMinutes = 15,
+            Printers = [Printer with { CycleMinutes = 30 }],
+        };
+
+        var plan = PrintDemandPlanner.Calculate([demand], new Dictionary<Guid, long>(), [], [],
+            [shortPrint, shortCycle], new Dictionary<Guid, long>(), Today);
+
+        var batch = Assert.Single(plan.Batches);
+        Assert.Equal(shortCycle.Id, batch.PlateVersionId);
+        Assert.Equal(shortCycle.DurationMinutes, batch.DurationMinutes);
+    }
+
+    [Fact]
+    public void ChoosesPrinterByQueueAndCycleThenAddsTheFullCycleToLoad()
+    {
+        var demand = Demand(3, 1) with { Recipe = [new(Right, "Right", 1)] };
+        var fast = Printer with { CycleMinutes = 20 };
+        var slow = new PrintDemandPrinter(Guid.NewGuid(), "Slow", 55);
+        var version = Version(Right, 1) with { DurationMinutes = 10, Printers = [slow, fast] };
+
+        var plan = PrintDemandPlanner.Calculate([demand], new Dictionary<Guid, long>(), [], [],
+            [version], new Dictionary<Guid, long> { [fast.Id] = 25 }, Today);
+
+        Assert.Equal(new[] { fast.Id, slow.Id, fast.Id }, plan.Batches.Select(batch => batch.PrinterId));
     }
 
     private static PrintDemandInput Demand(int quantity, int rightPerKit) =>

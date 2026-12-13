@@ -1,12 +1,13 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
+using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Models;
 
 public sealed record PrintSchedulePeriod(DateTime Start, DateTime End);
 
-public sealed record PrintSchedulePrinter(Guid Id, string Name, PrinterType Type, bool IsActive);
+public sealed record PrintSchedulePrinter(Guid Id, string Name, PrinterType Type, bool IsActive, int? PreparationMinutes = null);
 
 public sealed record PrintScheduleDemand(
     PrintDemandDto Demand, int UncoveredQuantity, int LateQuantity, DateTime? AvailableAt);
@@ -37,7 +38,7 @@ public enum PrintScheduleIssue
 
 public sealed record PrintScheduleSlot(
     Guid PrinterId, DateTime StartAt, DateTime PrintEndAt, DateTime? ReleaseAt, DateTime? AvailableAt,
-    PrintSlotReason Reason);
+    PrintSlotReason Reason, DateTime? PrintStartAt = null);
 
 public sealed record PrintScheduleRun(
     PrintRunDto Run, PrintScheduleSlot? Slot, bool IsPinned, IReadOnlyList<Guid> CompatiblePrinterIds,
@@ -63,7 +64,7 @@ public sealed record PrintScheduleBoard(
     IReadOnlyList<DateTime> DayBoundaries,
     IReadOnlyList<PrintSchedulePeriod> WorkPeriods, IReadOnlyList<PrintSchedulePrinter> Printers,
     IReadOnlyList<PrintScheduleRun> Runs, IReadOnlyList<PrintScheduleDemand> Demands,
-    IReadOnlyList<PrintOperatorTask> Tasks);
+    IReadOnlyList<PrintOperatorTask> Tasks, WarehousePrintSettings Settings);
 
 public sealed class MovePrintScheduleRunRequest
 {

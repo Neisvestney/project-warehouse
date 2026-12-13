@@ -13,6 +13,10 @@ public sealed class PrinterDto : IHasIdentity
     public PrinterType Type { get; init; }
     public string? Model { get; init; }
     public bool IsActive { get; init; }
+    public int? PreparationMinutes { get; init; }
+    public Guid? GatewayId { get; init; }
+    public string? Ip { get; init; }
+    public string? SerialNumber { get; init; }
 
     public static Expression<Func<Printer, PrinterDto>> Projection { get; } = printer => new PrinterDto
     {
@@ -23,6 +27,10 @@ public sealed class PrinterDto : IHasIdentity
         Type = printer.Type,
         Model = printer.Model,
         IsActive = printer.IsActive,
+        PreparationMinutes = printer.PreparationMinutes,
+        GatewayId = printer.GatewayId,
+        Ip = printer.Ip,
+        SerialNumber = printer.SerialNumber,
     };
 
     private static readonly Func<Printer, PrinterDto> Map = Projection.Compile();

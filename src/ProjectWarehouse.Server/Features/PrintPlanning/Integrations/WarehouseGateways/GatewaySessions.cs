@@ -8,7 +8,8 @@ using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 
-public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicationLifetime lifetime)
+public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicationLifetime lifetime,
+    ILogger<GatewaySessions> logger)
 {
     private readonly ConcurrentDictionary<Guid, GatewaySession> _sessions = new();
 
@@ -35,7 +36,7 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
             return AppProblems.Root(StatusCodes.Status400BadRequest, ErrorCode.ValidationError,
                 "A WebSocket upgrade with the warehouse-gateway.v1 subprotocol is required.");
 
-        var session = new GatewaySession(gateway.WarehouseId);
+        var session = new GatewaySession(gateway.WarehouseId, logger);
         if (!_sessions.TryAdd(gateway.Id, session))
             return AppProblems.Conflict(ErrorCode.WarehouseGatewayBusy, "The gateway already has a connection.");
 
@@ -46,6 +47,7 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
                 return InvalidToken();
 
             using var socket = await context.WebSockets.AcceptWebSocketAsync(GatewayProtocol.Subprotocol);
+            logger.LogInformation("Gateway {GatewayId} connected for warehouse {WarehouseId}", gateway.Id, gateway.WarehouseId);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
             await session.RunAsync(socket, stop.Token);
             return null;
@@ -53,6 +55,7 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
         finally
         {
             _sessions.TryRemove(gateway.Id, out _);
+            logger.LogInformation("Gateway {GatewayId} session closed for warehouse {WarehouseId}", gateway.Id, gateway.WarehouseId);
         }
     }
 

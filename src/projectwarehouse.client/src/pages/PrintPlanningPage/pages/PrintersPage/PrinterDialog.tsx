@@ -122,12 +122,14 @@ function PrinterForm({target, pending, onCancel, onSave}: PrinterFormProps) {
 
   return (
     <PrinterFields
+      deviceName={Boolean(printer?.serialNumber)}
       defaultValues={{
         warehouseId: defaultWarehouseId,
         name: printer?.name ?? "",
         type: printer?.type ?? "unmanaged",
         model: printer?.type === "unmanaged" ? (printer.model ?? "") : "",
         isActive: printer?.isActive ?? true,
+        preparationMinutes: printer?.preparationMinutes?.toString() ?? "",
       }}
       warehouses={warehouses.data}
       title={printer ? "Редактировать принтер" : "Добавить принтер"}
@@ -139,7 +141,8 @@ function PrinterForm({target, pending, onCancel, onSave}: PrinterFormProps) {
 }
 
 interface PrinterFieldsProps extends Omit<PrinterFormProps, "target"> {
-  defaultValues: SavePrinterRequest;
+  defaultValues: Omit<SavePrinterRequest, "preparationMinutes"> & {preparationMinutes: string};
+  deviceName: boolean;
   warehouses: {id: string; name: string}[];
   title: string;
 }
@@ -148,6 +151,7 @@ function PrinterFields({
   defaultValues,
   warehouses,
   title,
+  deviceName,
   pending,
   onCancel,
   onSave,
@@ -161,7 +165,13 @@ function PrinterFields({
     <form
       onSubmit={handleSubmit((body) =>
         onSave(
-          {...body, name: body.name.trim(), model: body.type === "unmanaged" ? body.model : null},
+          {
+            ...body,
+            name: body.name.trim(),
+            model: body.type === "unmanaged" ? body.model : null,
+            preparationMinutes:
+              body.preparationMinutes === "" ? null : Number(body.preparationMinutes),
+          },
           setApiError,
         ),
       )}
@@ -175,7 +185,8 @@ function PrinterFields({
             name="name"
             label="Название"
             autoFocus
-            disabled={pending}
+            disabled={pending || deviceName}
+            helperText={deviceName ? "Название синхронизируется с принтера" : undefined}
             rules={{
               validate: (value) =>
                 (typeof value === "string" && value.trim().length > 0) || "Укажите название",
@@ -219,6 +230,24 @@ function PrinterFields({
               </MenuItem>
             ))}
           </FormTextField>
+          <FormTextField
+            control={control}
+            name="preparationMinutes"
+            label="Подготовка, мин"
+            type="number"
+            disabled={pending}
+            helperText="Пустое поле использует настройку склада"
+            slotProps={{htmlInput: {min: 0, max: 1440, step: 1}}}
+            rules={{
+              validate: (value) => {
+                const minutes = Number(value);
+                return (
+                  (Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440) ||
+                  "Укажите целое число от 0 до 1440"
+                );
+              },
+            }}
+          />
           <Controller
             control={control}
             name="isActive"

@@ -1,3 +1,4 @@
+using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Features.PrintPlanning.Services;
@@ -81,6 +82,44 @@ public class PrintScheduleTests
     }
 
     [Fact]
+    public void PreparationRemovalAndPauseReserveSeparatePartsOfThePrinterTimeline()
+    {
+        var first = Input(Printer, duration: 30, priority: PrintDemandPriority.Urgent) with { HasPrintOnlyDuration = true };
+        var second = Input(Printer, duration: 20);
+        var settings = WarehousePrintSettings.Default(false) with { BetweenRunsMinutes = 7, RemovalMinutes = 8 };
+        var planner = new PrintSchedulePlanner([new(At(1, 9, 30), At(1, 16, 40))], TimeZoneInfo.Utc, At(1, 9),
+            At(1, 17), settings, new Dictionary<Guid, int> { [Printer] = 15 });
+
+        var plan = planner.Build([second, first], [], true,
+            recentReleases: new Dictionary<Guid, DateTime> { [Printer] = At(1, 9, 26) });
+
+        Assert.Equal(At(1, 9, 33), plan[0].Slot!.StartAt);
+        Assert.Equal(At(1, 9, 48), plan[0].Slot!.PrintStartAt);
+        Assert.Equal(At(1, 10, 18), plan[0].Slot!.PrintEndAt);
+        Assert.Equal(At(1, 10, 26), plan[0].Slot!.ReleaseAt);
+        Assert.Equal(At(1, 10, 33), plan[1].Slot!.StartAt);
+        Assert.Equal(At(1, 10, 53), plan[1].Slot!.PrintEndAt);
+    }
+
+    [Fact]
+    public void TrackedPreparationKeepsFullPrintDurationUntilTheFirstObservedLayer()
+    {
+        var initial = Input(Printer, duration: 30, startedAt: At(1, 9));
+        var tracking = initial with
+        {
+            Run = initial.Run with { TracksPrinterTelemetry = true },
+            HasPrintOnlyDuration = true,
+        };
+        var planner = Planner(At(1, 9, 20), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+
+        var preparing = Assert.Single(planner.Build([tracking], [], false));
+        var started = Assert.Single(planner.Build([tracking with { ObservedPrintingAt = At(1, 9, 18) }], [], false));
+
+        Assert.Equal(At(1, 9, 50), preparing.Slot!.PrintEndAt);
+        Assert.Equal(At(1, 9, 48), started.Slot!.PrintEndAt);
+    }
+
+    [Fact]
     public void ForwardClockShiftClipsMissingTimeAndFallBackUsesBothOccurrences()
     {
         var zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
@@ -108,7 +147,8 @@ public class PrintScheduleTests
     }
 
     private static PrintSchedulePlanner Planner(DateTime now, bool unattended, params PrintSchedulePeriod[] periods) =>
-        new(periods, TimeZoneInfo.Utc, now, At(10, 0), unattended);
+        new(periods, TimeZoneInfo.Utc, now, At(10, 0), WarehousePrintSettings.Default(unattended),
+            new Dictionary<Guid, int>());
 
     private static PrintScheduleRunInput Input(Guid id, int duration, DateTime? startedAt = null,
         DateTime? plannedAt = null, bool pinned = false, PrintDemandPriority priority = PrintDemandPriority.Normal,

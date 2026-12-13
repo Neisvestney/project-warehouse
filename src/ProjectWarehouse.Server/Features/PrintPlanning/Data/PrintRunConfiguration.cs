@@ -12,8 +12,11 @@ public sealed class PrintRunConfiguration : IEntityTypeConfiguration<PrintRun>
         builder.HasOne(run => run.Printer).WithMany().OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(run => run.PlateVersion).WithMany().OnDelete(DeleteBehavior.Restrict);
         builder.HasMany(run => run.ActualOutputs).WithOne().HasForeignKey(output => output.RunId);
+        builder.Property(run => run.RemoteFileName).HasMaxLength(73);
         builder.HasIndex(run => run.PrinterId, "IX_PrintRuns_OccupiedPrinter").IsUnique()
             .HasFilter("\"StartedAt\" IS NOT NULL AND \"BedReleasedAt\" IS NULL");
+        builder.HasIndex(run => run.StartedAt, "IX_PrintRuns_ActiveRemote")
+            .HasFilter("\"RemoteFileName\" IS NOT NULL AND \"StartedAt\" IS NOT NULL AND \"Outcome\" IS NULL");
         builder.HasIndex(run => new { run.WarehouseId, run.CreatedAt });
     }
 }

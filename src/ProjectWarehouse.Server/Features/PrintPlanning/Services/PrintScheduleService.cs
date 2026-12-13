@@ -1,6 +1,8 @@
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Json;
+using AutoMapper;
+using AutoMapper.QueryableExtensions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using ProjectWarehouse.Server.Data;
@@ -11,6 +13,7 @@ using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Access;
 using ProjectWarehouse.Server.Infrastructure.ChangeLog;
 using ProjectWarehouse.Server.Models;
+using ProjectWarehouse.Server.Models.Warehouses;
 using ProjectWarehouse.Server.Services;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
@@ -24,6 +27,8 @@ internal sealed partial class PrintScheduleService(
     EntityAccessRegistry access,
     IEntityLockService locks,
     IChangeLogService<PrintRunDto> runLog,
+    IChangeLogService<WarehouseDto> warehouseLog,
+    IMapper mapper,
     IOptions<PrintPlanningOptions> options) : IPrintScheduleService
 {
     internal const int HorizonDays = 14;
@@ -33,6 +38,22 @@ internal sealed partial class PrintScheduleService(
     {
         var source = await LoadAsync(warehouseId, Minute(DateTime.UtcNow), ct);
         return source is null ? null : await BoardAsync(source, source.Build(false), user, ct);
+    }
+
+    public async Task<(WarehousePrintSettings? Value, AppProblemDetails? Error)> UpdateSettingsAsync(
+        Guid warehouseId, WarehousePrintSettings request, CancellationToken ct)
+    {
+        var warehouse = await db.Warehouses.FindAsync([warehouseId], ct);
+        if (warehouse is null)
+            return (null, WarehouseMissing());
+
+        var snapshots = db.Warehouses.Where(row => row.Id == warehouseId)
+            .ProjectTo<WarehouseDto>(mapper.ConfigurationProvider).AsSplitQuery();
+        var before = await snapshots.SingleAsync(ct);
+        warehouse.PrintSettings = request;
+        await db.SaveChangesAsync(ct);
+        await warehouseLog.CompareAndSaveToChangelog(before, await snapshots.SingleAsync(ct));
+        return (request, null);
     }
 
     public Task<PrintDemandPlan?> GetDemandPlanAsync(Guid warehouseId, CancellationToken ct) =>
@@ -160,7 +181,8 @@ internal sealed partial class PrintScheduleService(
     private static string Token(ScheduleSource source, SchedulePlan before, SchedulePlan after) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            source.AsOf, source.Unattended, source.Periods, source.External, source.Inputs, source.LocalPrinters,
+            source.AsOf, source.Settings, source.Periods, source.External, source.Inputs, source.LocalPrinters,
+            source.RecentReleases,
             Before = before.Demands, After = after.Demands, after.Runs,
         })));
 

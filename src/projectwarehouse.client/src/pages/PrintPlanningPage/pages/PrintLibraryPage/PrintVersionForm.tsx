@@ -39,7 +39,9 @@ type Props = {
 export default function PrintVersionForm({version, busy, onClose, onSave}: Props) {
   const form = useForm({
     defaultValues: {
-      durationMinutes: version.durationMinutes?.toString() ?? "",
+      durationMinutes: version.hasPrintOnlyDuration
+        ? (version.durationMinutes?.toString() ?? "")
+        : "",
       outputs: version.outputs,
       anyPrinter: version.anyPrinter,
       compatiblePrinterIds: version.compatiblePrinters,
@@ -76,7 +78,8 @@ export default function PrintVersionForm({version, busy, onClose, onSave}: Props
           <FormTextField
             control={form.control}
             name="durationMinutes"
-            label="Длительность, мин"
+            label="Время печати, мин"
+            helperText="От первого слоя до окончания печати. Подготовка и снятие учитываются отдельно."
             type="number"
             disabled={busy}
             slotProps={{htmlInput: {min: 1, max: 525600, step: 1}}}
