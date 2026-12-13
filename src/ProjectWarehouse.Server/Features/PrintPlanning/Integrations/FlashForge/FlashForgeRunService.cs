@@ -26,11 +26,14 @@ internal sealed class FlashForgeRunService(
 {
     private static readonly TimeSpan DispatchGrace = TimeSpan.FromSeconds(30);
 
-    public async Task<(PrintRunDto? Run, AppProblemDetails? Error)> StartAsync(Guid id, CancellationToken ct)
+    public async Task<(PrintRunDto? Run, AppProblemDetails? Error)> StartAsync(
+        Guid id, StartPrintRunRequest request, CancellationToken ct)
     {
         var target = await LoadAsync(id, ct);
         if (target is null)
             return (null, AppProblems.NotFound(ErrorCode.PrintRunNotFound, "Print run not found."));
+        if (PrintRunService.CheckExpectedAssignment(request, target.PrinterId, target.PlateVersionId) is { } changed)
+            return (null, changed);
         if (target.Outcome is not null)
             return (null, InvalidState("The print run already has an outcome."));
         if (target.StartedAt is not null)
@@ -69,8 +72,10 @@ internal sealed class FlashForgeRunService(
             await locks.LockAsync<PrintRun>(id, ct);
             await locks.LockAsync<Printer>(target.PrinterId, ct);
             var run = await db.PrintRuns.FindAsync([id], ct);
-            if (run is null || run.PrinterId != target.PrinterId || run.PlateVersionId != target.PlateVersionId)
-                return (null, InvalidState("The print assignment changed during printer preparation."));
+            if (run is null)
+                return (null, AppProblems.NotFound(ErrorCode.PrintRunNotFound, "Print run not found."));
+            if (PrintRunService.CheckExpectedAssignment(request, run.PrinterId, run.PlateVersionId) is { } assignmentError)
+                return (null, assignmentError);
             if (run.StartedAt is not null)
                 return (null, run.RemoteFileName is null ? InvalidState("The print run was started manually.") : null);
             if (!await db.PrintPrinters.AnyAsync(printer => printer.Id == target.PrinterId &&
@@ -80,7 +85,7 @@ internal sealed class FlashForgeRunService(
                 return (null, InvalidState("The printer connection changed during preparation."));
 
             var before = await SnapshotAsync(id, ct);
-            if (await runs.StartAsync(run, ct) is { } error)
+            if (await runs.StartAsync(run, request, ct) is { } error)
                 return (null, error);
 
             run.RemoteFileName = fileName;

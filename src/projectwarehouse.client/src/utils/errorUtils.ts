@@ -71,6 +71,7 @@ export const errorCodeMessages: Record<ErrorCode, string> = {
   printRunNotFound: "Прогон не найден",
   printRunNotAssignedToWarehouse: "Нет доступа к складу прогона",
   printRunInvalidState: "Действие недоступно в текущем состоянии прогона",
+  printRunAssignmentChanged: "Принтер или версия платы изменились. Откройте диалог запуска заново.",
   printPrinterBedOccupied: "Стол занят. Подтвердите его освобождение в предыдущем прогоне",
   warehouseHasPrintRuns: "Нельзя удалить склад с историей прогонов",
   printProductRecipeNotFound: "Состав товара не задан",

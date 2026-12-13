@@ -270,4 +270,5 @@ public enum ErrorCode
     PrinterSerialAlreadyRegistered = 231,
     PrinterDeviceNameUnavailable = 232,
     PrinterConnectionInUse = 233,
+    PrintRunAssignmentChanged = 234,
 }

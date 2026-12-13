@@ -89,6 +89,10 @@ public sealed class UpdatePrintRunAssignmentRequest
     public Guid PlateVersionId { get; init; }
 }
 
+public sealed record StartPrintRunRequest(
+    [property: JsonRequired] Guid ExpectedPrinterId,
+    [property: JsonRequired] Guid ExpectedPlateVersionId);
+
 public sealed class SetPrintRunOutcomeRequest
 {
     [JsonRequired]

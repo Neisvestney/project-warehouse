@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Services;
@@ -41,12 +42,14 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
         return null;
     }
 
-    public async Task<AppProblemDetails?> StartAsync(PrintRun run, CancellationToken ct)
+    public async Task<AppProblemDetails?> StartAsync(PrintRun run, StartPrintRunRequest request, CancellationToken ct)
     {
+        if (CheckExpectedAssignment(request, run.PrinterId, run.PlateVersionId) is { } changed)
+            return changed;
         if (run.Outcome is not null)
             return InvalidState("A finished or canceled print run cannot be started.");
         if (run.StartedAt is not null)
-            return null;
+            return InvalidState("The print run has already been started.");
 
         if (await CheckAssignmentAsync(run.WarehouseId, run.PrinterId, run.PlateVersionId,
                 requireActiveVersion: false, ct) is { } error)
@@ -126,6 +129,12 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
         return version.Compatible ? null : AppProblems.UnprocessableEntity(
             "plateVersionId", ErrorCode.PrintPrinterIncompatible, "This version is incompatible with the printer.");
     }
+
+    internal static AppProblemDetails? CheckExpectedAssignment(
+        StartPrintRunRequest request, Guid printerId, Guid plateVersionId) =>
+        request.ExpectedPrinterId == printerId && request.ExpectedPlateVersionId == plateVersionId
+            ? null
+            : AppProblems.Conflict(ErrorCode.PrintRunAssignmentChanged, "The printer or plate version has changed.");
 
     private static AppProblemDetails InvalidState(string message) =>
         AppProblems.Conflict(ErrorCode.PrintRunInvalidState, message);

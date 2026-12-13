@@ -3171,9 +3171,11 @@ export const printRunsUpdateAssignmentMutation = (
 };
 
 /**
- * Record a manual start and reserve the printer bed.
+ * Reserve the assignment and printer bed before a manual start.
  *
- * Returns 409 `printPrinterBedOccupied` until the previous run's bed has been released.
+ * Start the physical printer only after a successful response. Returns 409 `printRunAssignmentChanged`
+ * if the printer or plate version differs, `printRunInvalidState` if the run has already started or ended,
+ * or `printPrinterBedOccupied` until the previous run's bed has been released.
  */
 export const printRunsStartMutation = (
   options?: Partial<Options<PrintRunsStartData>>,
@@ -3198,8 +3200,9 @@ export const printRunsStartMutation = (
 /**
  * Start a print run on a connected FlashForge printer.
  *
- * Returns 409 `printPrinterBedOccupied` for a busy printer or occupied bed,
- * and `printRunInvalidState` when remote start is unavailable. An uncertain dispatch keeps
+ * Returns 409 `printRunAssignmentChanged` if the printer or plate version differs,
+ * `printPrinterBedOccupied` for a busy printer or occupied bed,
+ * or `printRunInvalidState` when remote start is unavailable. An uncertain dispatch keeps
  * the bed reserved while WMS reconciles the physical printer state.
  */
 export const printRunsStartRemoteMutation = (

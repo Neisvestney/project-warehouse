@@ -1772,7 +1772,8 @@ export type ErrorCode =
   | "printerConnectionRejected"
   | "printerSerialAlreadyRegistered"
   | "printerDeviceNameUnavailable"
-  | "printerConnectionInUse";
+  | "printerConnectionInUse"
+  | "printRunAssignmentChanged";
 
 export type EventDto = {
   appEntity: AppEntity;
@@ -4390,6 +4391,11 @@ export type SkippedOrderInfo = {
 };
 
 export type SortOrder = "asc" | "desc";
+
+export type StartPrintRunRequest = {
+  expectedPrinterId: string;
+  expectedPlateVersionId: string;
+};
 
 export type StartSyncRequest = {
   scope: MarketplaceSyncScope;
@@ -7595,7 +7601,7 @@ export type PrintRunsUpdateAssignmentResponse =
   PrintRunsUpdateAssignmentResponses[keyof PrintRunsUpdateAssignmentResponses];
 
 export type PrintRunsStartData = {
-  body?: never;
+  body: StartPrintRunRequest;
   path: {
     id: string;
   };
@@ -7638,7 +7644,7 @@ export type PrintRunsStartResponses = {
 export type PrintRunsStartResponse = PrintRunsStartResponses[keyof PrintRunsStartResponses];
 
 export type PrintRunsStartRemoteData = {
-  body?: never;
+  body: StartPrintRunRequest;
   path: {
     id: string;
   };

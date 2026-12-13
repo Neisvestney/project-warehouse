@@ -189,14 +189,15 @@ function TaskForm({
       <DialogContent>
         <Stack spacing={2} sx={{pt: 0.5}}>
           <Typography>
-            {action.task.subject} · {action.run.plateName} · версия {action.run.plateVersionNumber}
+            {action.task.kind === "start" ? action.run.printerName : action.task.subject} ·{" "}
+            {action.run.plateName} · версия {action.run.plateVersionNumber}
           </Typography>
           {action.task.kind === "start" && (
             <Stack sx={{alignItems: "flex-start"}} spacing={1}>
+              <Typography>Проверьте свободный стол и материал перед запуском.</Typography>
               <Typography>
-                {canStartRemotely
-                  ? "Проверьте свободный стол и материал перед запуском."
-                  : "Проверьте стол и материал. Запустите печать на принтере и подтвердите старт."}
+                При ручном запуске дождитесь подтверждения, что WMS заняла стол, затем запустите
+                печать на принтере.
               </Typography>
               <PrintGCodeButton
                 versionId={action.run.plateVersionId}
@@ -232,7 +233,7 @@ function TaskForm({
           disabled={busy}
           onClick={() => onConfirm(action, outcome)}
         >
-          {canStartRemotely ? "Отметить ручной запуск" : "Подтвердить"}
+          {action.task.kind === "start" ? "Занять стол для ручного запуска" : "Подтвердить"}
         </Button>
         {canStartRemotely && (
           <Button

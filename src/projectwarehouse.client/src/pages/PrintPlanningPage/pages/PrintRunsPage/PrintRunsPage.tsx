@@ -17,6 +17,7 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import BlockIcon from "@mui/icons-material/Block";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
+import {useSnackbar} from "notistack";
 import {Link} from "react-router";
 import {
   printRunsBatchCancelMutation,
@@ -68,7 +69,7 @@ type RunAction = "start" | "startRemote" | "releaseBed" | PrintRunOutcome;
 type ActionTarget = {run: PrintRunDto; action: RunAction};
 
 const actionLabels: Record<RunAction, string> = {
-  start: "Отметить запуск",
+  start: "Занять стол для ручного запуска",
   startRemote: "Запустить на принтере",
   releaseBed: "Стол свободен",
   completed: "Завершить печать",
@@ -217,6 +218,7 @@ export default function PrintRunsPage() {
       !matchesSearchTokens(normalizeSearch(run.plateName), searchTokens),
   ).length;
   const queryClient = useQueryClient();
+  const {enqueueSnackbar} = useSnackbar();
 
   function invalidateRuns(run?: PrintRunDto) {
     if (run) selection.updateSelected(run);
@@ -257,8 +259,21 @@ export default function PrintRunsPage() {
       void queryClient.invalidateQueries({queryKey: byOperation("printersGetAll")});
     },
   });
-  const start = useMutation({...printRunsStartMutation(), onSuccess: actionSaved});
-  const startRemote = useMutation({...printRunsStartRemoteMutation(), onSuccess: actionSaved});
+  const start = useMutation({
+    ...printRunsStartMutation(),
+    onSuccess: (run) => {
+      actionSaved(run);
+      enqueueSnackbar(`Стол занят. Запустите печать на принтере «${run.printerName}».`, {
+        variant: "success",
+      });
+    },
+    onError: () => void invalidateRuns(),
+  });
+  const startRemote = useMutation({
+    ...printRunsStartRemoteMutation(),
+    onSuccess: actionSaved,
+    onError: () => void invalidateRuns(),
+  });
   const release = useMutation({...printRunsReleaseBedMutation(), onSuccess: actionSaved});
   const setOutcome = useMutation({...printRunsSetOutcomeMutation(), onSuccess: actionSaved});
   const batchCancel = useMutation({
@@ -286,11 +301,13 @@ export default function PrintRunsPage() {
     if (!actionTarget) return;
     const {
       action,
-      run: {id},
+      run: {id, printerId, plateVersionId},
     } = actionTarget;
-    if (action === "start") start.mutate({path: {id}});
-    else if (action === "startRemote") startRemote.mutate({path: {id}});
-    else if (action === "releaseBed") release.mutate({path: {id}});
+    if (action === "start" || action === "startRemote") {
+      const body = {expectedPrinterId: printerId, expectedPlateVersionId: plateVersionId};
+      if (action === "start") start.mutate({path: {id}, body});
+      else startRemote.mutate({path: {id}, body});
+    } else if (action === "releaseBed") release.mutate({path: {id}});
     else setOutcome.mutate({path: {id}, body: {outcome: action}});
   }
 
@@ -554,14 +571,19 @@ export default function PrintRunsPage() {
 }
 
 function RunActionMessage({run, action}: ActionTarget) {
-  if (action === "startRemote")
-    return <>Проверьте, что стол принтера «{run.printerName}» свободен и материал загружен.</>;
-  if (action === "start")
+  if (action === "start" || action === "startRemote")
     return (
-      <>
-        Убедитесь, что стол принтера «{run.printerName}» свободен и принтер подготовлен к ручному
-        запуску.
-      </>
+      <Stack spacing={1}>
+        <Typography>
+          {run.printerName} · {run.plateName} · версия {run.plateVersionNumber}
+        </Typography>
+        <Typography>Проверьте свободный стол и материал перед запуском.</Typography>
+        {action === "start" && (
+          <Typography>
+            Дождитесь подтверждения, что WMS заняла стол, затем запустите печать на принтере.
+          </Typography>
+        )}
+      </Stack>
     );
   if (action === "releaseBed")
     return <>Подтвердите, что стол принтера «{run.printerName}» физически свободен.</>;

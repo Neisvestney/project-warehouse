@@ -182,20 +182,25 @@ public sealed class PrintRunsController(
     public Task<IActionResult> UpdateAssignment(Guid id, UpdatePrintRunAssignmentRequest request, CancellationToken ct) =>
         MutateAsync(id, run => service.AssignAsync(run, request.PrinterId, request.PlateVersionId, ct), ct);
 
-    /// <summary>Record a manual start and reserve the printer bed.</summary>
-    /// <remarks>Returns 409 <c>printPrinterBedOccupied</c> until the previous run's bed has been released.</remarks>
+    /// <summary>Reserve the assignment and printer bed before a manual start.</summary>
+    /// <remarks>
+    /// Start the physical printer only after a successful response. Returns 409 <c>printRunAssignmentChanged</c>
+    /// if the printer or plate version differs, <c>printRunInvalidState</c> if the run has already started or ended,
+    /// or <c>printPrinterBedOccupied</c> until the previous run's bed has been released.
+    /// </remarks>
     [HttpPost("{id:guid}/start")]
     [LocksEntity<PrintRun>]
     [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
-    public Task<IActionResult> Start(Guid id, CancellationToken ct) =>
-        MutateAsync(id, run => service.StartAsync(run, ct), ct);
+    public Task<IActionResult> Start(Guid id, StartPrintRunRequest request, CancellationToken ct) =>
+        MutateAsync(id, run => service.StartAsync(run, request, ct), ct);
 
     /// <summary>Start a print run on a connected FlashForge printer.</summary>
-    /// <remarks>Returns 409 <c>printPrinterBedOccupied</c> for a busy printer or occupied bed,
-    /// and <c>printRunInvalidState</c> when remote start is unavailable. An uncertain dispatch keeps
+    /// <remarks>Returns 409 <c>printRunAssignmentChanged</c> if the printer or plate version differs,
+    /// <c>printPrinterBedOccupied</c> for a busy printer or occupied bed,
+    /// or <c>printRunInvalidState</c> when remote start is unavailable. An uncertain dispatch keeps
     /// the bed reserved while WMS reconciles the physical printer state.</remarks>
     [HttpPost("{id:guid}/start-remote")]
     [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
@@ -205,7 +210,7 @@ public sealed class PrintRunsController(
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status502BadGateway)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status504GatewayTimeout)]
-    public async Task<IActionResult> StartRemote(Guid id, CancellationToken ct)
+    public async Task<IActionResult> StartRemote(Guid id, StartPrintRunRequest request, CancellationToken ct)
     {
         if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.Edit, ct)) is { } denied)
             return denied;
@@ -215,7 +220,7 @@ public sealed class PrintRunsController(
         if (AccessError(await Rule.CheckAsync(User, AccessLevel.Edit, run, ct)) is { } error)
             return error;
 
-        var (result, problem) = await flashForge.StartAsync(id, ct);
+        var (result, problem) = await flashForge.StartAsync(id, request, ct);
         return problem is null ? Ok(result) : Problem(problem);
     }
 

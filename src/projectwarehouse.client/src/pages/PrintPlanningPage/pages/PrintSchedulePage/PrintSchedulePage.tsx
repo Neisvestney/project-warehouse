@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
+import {useSnackbar} from "notistack";
 import {
   printRunsReleaseBedMutation,
   printRunsSetOutcomeMutation,
@@ -137,6 +138,7 @@ export default function PrintSchedulePage() {
 
 function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
   const client = useQueryClient();
+  const {enqueueSnackbar} = useSnackbar();
   const canEdit = useHasWarehousePermission(
     printPlanningManage,
     printPlanningManageAssigned,
@@ -184,12 +186,19 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
   const start = useMutation({
     ...printRunsStartMutation(),
     meta: {suppressGlobalError: true},
-    onSuccess: onMutationSuccess,
+    onSuccess: (run) => {
+      onMutationSuccess();
+      enqueueSnackbar(`Стол занят. Запустите печать на принтере «${run.printerName}».`, {
+        variant: "success",
+      });
+    },
+    onError: invalidateSchedules,
   });
   const startRemote = useMutation({
     ...printRunsStartRemoteMutation(),
     meta: {suppressGlobalError: true},
     onSuccess: onMutationSuccess,
+    onError: invalidateSchedules,
   });
   const outcome = useMutation({
     ...printRunsSetOutcomeMutation(),
@@ -359,9 +368,14 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
         error={actionError ? extractErrorMessage(actionError) : undefined}
         onConfirm={({task, run}, value, remote) => {
           const path = {id: run.id};
-          if (task.kind === "start" && remote) startRemote.mutate({path});
-          else if (task.kind === "start") start.mutate({path});
-          else if (task.kind === "releaseBed") release.mutate({path});
+          if (task.kind === "start") {
+            const body = {
+              expectedPrinterId: run.printerId,
+              expectedPlateVersionId: run.plateVersionId,
+            };
+            if (remote) startRemote.mutate({path, body});
+            else start.mutate({path, body});
+          } else if (task.kind === "releaseBed") release.mutate({path});
           else outcome.mutate({path, body: {outcome: value}});
         }}
       />
