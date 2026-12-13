@@ -19,6 +19,7 @@ import AddIcon from "@mui/icons-material/Add";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import RefreshIcon from "@mui/icons-material/Refresh";
+import RouterOutlinedIcon from "@mui/icons-material/RouterOutlined";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {
   printersDeleteMutation,
@@ -43,11 +44,13 @@ import {useSyncedWithQueryState} from "@/hooks/useSyncedWithQueryState";
 import {extractErrorMessage} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
 import PrinterDialog, {type PrinterFormTarget} from "./PrinterDialog";
+import WarehouseGatewaysDrawer from "./WarehouseGatewaysDrawer";
 
 const COLUMN_COUNT = 5;
 
 function PrintersPage() {
   const [dialog, setDialog] = useState<PrinterFormTarget | null>(null);
+  const [gatewayTarget, setGatewayTarget] = useState<{warehouseId: string | null} | null>(null);
   const [deleting, setDeleting] = useState<PrinterDto | null>(null);
   const [warehouseId, setWarehouseId] = useSyncedWithQueryState(
     "warehouseId",
@@ -97,14 +100,24 @@ function PrintersPage() {
         }
         actions={
           canManage && (
-            <Button
-              variant="outlined"
-              size="small"
-              endIcon={<AddIcon />}
-              onClick={() => setDialog({printer: null, warehouseId})}
-            >
-              Добавить принтер
-            </Button>
+            <>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<RouterOutlinedIcon />}
+                onClick={() => setGatewayTarget({warehouseId})}
+              >
+                Шлюзы
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                endIcon={<AddIcon />}
+                onClick={() => setDialog({printer: null, warehouseId})}
+              >
+                Добавить принтер
+              </Button>
+            </>
           )
         }
       >
@@ -166,6 +179,7 @@ function PrintersPage() {
         </DataTableContainer>
       )}
       <PrinterDialog target={dialog} onClose={() => setDialog(null)} />
+      <WarehouseGatewaysDrawer target={gatewayTarget} onClose={() => setGatewayTarget(null)} />
       <ConfirmDialog
         open={deleting !== null}
         title="Удалить принтер?"

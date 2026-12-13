@@ -1,5 +1,5 @@
 import {useState} from "react";
-import {Alert, Button, Link, Stack, Tab, Tabs, Typography} from "@mui/material";
+import {Alert, Button, Link, Paper, Stack, Tab, Tabs, Typography} from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {Link as RouterLink, useNavigate} from "react-router";
@@ -15,6 +15,7 @@ import {
 import type {PrintPartDto, PrintPlateDto} from "@/api/types.gen";
 import AppBreadcrumbs from "@/components/AppBreadcrumbs";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import FiltersBar from "@/components/FiltersBar";
 import PageGenericHeader from "@/components/PageGenericHeader";
 import SearchInput from "@/components/SearchInput";
 import PrintFormDialog from "@/features/printPlanning/PrintFormDialog";
@@ -42,15 +43,19 @@ export default function PrintLibraryPage() {
     <Stack spacing={2}>
       <AppBreadcrumbs path={[{name: "3D-печать", link: "/print-planning"}, {name: "Библиотека"}]} />
       <PageGenericHeader title="Библиотека печати" />
-      <Tabs
-        value={tab}
-        onChange={(_, selected: LibraryTab) => setTab(selected)}
-        variant="scrollable"
-      >
-        <Tab value="plates" label="Платы" />
-        <Tab value="parts" label="Детали" />
-        <Tab value="recipes" label="Состав товаров" />
-      </Tabs>
+      <Paper>
+        <Tabs
+          value={tab}
+          onChange={(_, selected: LibraryTab) => setTab(selected)}
+          variant="scrollable"
+          scrollButtons="auto"
+          aria-label="Разделы библиотеки печати"
+        >
+          <Tab value="plates" label="Платы" />
+          <Tab value="parts" label="Детали" />
+          <Tab value="recipes" label="Состав товаров" />
+        </Tabs>
+      </Paper>
       {tab === "plates" && <PlatesTab canEdit={canEdit} />}
       {tab === "parts" && <PartsTab canEdit={canEdit} />}
       {tab === "recipes" && <PrintRecipesTab canEdit={canEdit} />}
@@ -104,22 +109,29 @@ function PlatesTab({canEdit}: {canEdit: boolean}) {
 
   return (
     <>
-      <Stack
-        direction={{xs: "column", sm: "row"}}
-        spacing={1}
-        sx={{justifyContent: "space-between"}}
+      <FiltersBar
+        activeCount={search ? 1 : 0}
+        onReset={() => setSearch("")}
+        actions={
+          canEdit && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<AddIcon />}
+              onClick={() => setCreateOpen(true)}
+            >
+              Создать плату
+            </Button>
+          )
+        }
       >
         <SearchInput
           label="Плата"
           value={search}
           onChange={(value) => setSearch(value.slice(0, 200))}
+          sx={{minWidth: 200, flexGrow: 1}}
         />
-        {canEdit && (
-          <Button startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>
-            Создать плату
-          </Button>
-        )}
-      </Stack>
+      </FiltersBar>
       <PrintList
         query={query}
         {...pagination}
@@ -247,22 +259,29 @@ function PartsTab({canEdit}: {canEdit: boolean}) {
 
   return (
     <>
-      <Stack
-        direction={{xs: "column", sm: "row"}}
-        spacing={1}
-        sx={{justifyContent: "space-between"}}
+      <FiltersBar
+        activeCount={search ? 1 : 0}
+        onReset={() => setSearch("")}
+        actions={
+          canEdit && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<AddIcon />}
+              onClick={() => setTarget({part: null})}
+            >
+              Добавить деталь
+            </Button>
+          )
+        }
       >
         <SearchInput
           label="Деталь"
           value={search}
           onChange={(value) => setSearch(value.slice(0, 200))}
+          sx={{minWidth: 200, flexGrow: 1}}
         />
-        {canEdit && (
-          <Button startIcon={<AddIcon />} onClick={() => setTarget({part: null})}>
-            Добавить деталь
-          </Button>
-        )}
-      </Stack>
+      </FiltersBar>
       <PrintList
         query={query}
         {...pagination}

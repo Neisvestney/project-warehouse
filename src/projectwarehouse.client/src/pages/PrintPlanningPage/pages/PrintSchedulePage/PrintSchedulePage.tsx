@@ -11,6 +11,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {
   printRunsReleaseBedMutation,
@@ -28,6 +29,8 @@ import type {
   PrintSchedulePreview,
   PrintScheduleRun,
 } from "@/api/types.gen";
+import AppBreadcrumbs from "@/components/AppBreadcrumbs";
+import PageGenericHeader from "@/components/PageGenericHeader";
 import PrintInspectionDialog from "@/features/printPlanning/PrintInspectionDialog";
 import {
   printPlanningManage,
@@ -85,13 +88,22 @@ export default function PrintSchedulePage() {
         },
       })}
     >
-      <Stack
-        direction={{xs: "column", sm: "row"}}
-        sx={{gap: 2, alignItems: {xs: "stretch", sm: "center"}}}
+      <AppBreadcrumbs path={[{name: "3D-печать", link: "/print-planning"}, {name: "Расписание"}]} />
+      <PageGenericHeader
+        title="Расписание 3D-печати"
+        actions={
+          document.fullscreenEnabled && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<FullscreenIcon />}
+              onClick={toggleFullscreen}
+            >
+              Полноэкранный режим
+            </Button>
+          )
+        }
       >
-        <Typography variant="h4" component="h1" sx={{mr: "auto"}}>
-          Расписание 3D-печати
-        </Typography>
         <Autocomplete
           options={options}
           value={selected ?? null}
@@ -99,17 +111,11 @@ export default function PrintSchedulePage() {
           getOptionLabel={(option) => option.name}
           getOptionKey={(option) => option.id}
           onChange={(_, option) => setWarehouseId(option?.id ?? null)}
-          sx={{minWidth: 225}}
           noOptionsText="Нет доступных складов"
           loadingText="Загрузка…"
           renderInput={(params) => <TextField {...params} size="small" label="Склад" />}
         />
-        {document.fullscreenEnabled && (
-          <Button variant="outlined" onClick={toggleFullscreen}>
-            Полноэкранный режим
-          </Button>
-        )}
-      </Stack>
+      </PageGenericHeader>
       {fullscreenError && (
         <Alert severity="info" onClose={() => setFullscreenError(false)}>
           Полноэкранный режим недоступен

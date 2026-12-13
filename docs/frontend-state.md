@@ -424,6 +424,9 @@ component itself is a bare shell holding the `<Dialog>`/`<Drawer>` and the retai
 stateful lives in a `…Content` child rendered only while the value is held. The child then mounts on open and
 unmounts on `onExited` — a fresh form every time, one animation later than before.
 
+When a MUI `Drawer` mounts already open, set `slotProps.transition.appear` to `true` for the
+entrance animation.
+
 The `pointerEvents: "none"` belongs to the same pattern and is mandatory whenever the overlay is interactive.
 The retained body outlives whatever the raw id guarded — an edit lock, a permission check, a mutation's
 `enabled` flag — so for the length of the exit animation the user is looking at a live form whose guards are
