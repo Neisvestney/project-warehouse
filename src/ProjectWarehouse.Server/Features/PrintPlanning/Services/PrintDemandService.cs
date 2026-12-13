@@ -241,7 +241,7 @@ public sealed class PrintDemandService(
                 AvailableOn = null, RunId = null, PrinterId = null, CreatedAt = null, StartedAt = null,
                 EndedAt = null, BedReleasedAt = null, DurationMinutes = 0, ExpectsOutput = false,
                 HasPrintOnlyDuration = false, PreparationMinutes = null, TracksTelemetry = false, ObservedPrintingAt = null,
-                IsUnconfirmed = false,
+                IsUnconfirmed = false, RequiresReassignment = false,
             });
         var transit = db.ReceiptItems.Where(line => line.Receipt.WarehouseId == warehouseId &&
                 itemIds.Contains(line.CatalogItemId) &&
@@ -257,7 +257,7 @@ public sealed class PrintDemandService(
                 RunId = null, PrinterId = null, CreatedAt = null, StartedAt = null, EndedAt = null,
                 BedReleasedAt = null, DurationMinutes = 0, ExpectsOutput = false,
                 HasPrintOnlyDuration = false, PreparationMinutes = null, TracksTelemetry = false, ObservedPrintingAt = null,
-                IsUnconfirmed = false,
+                IsUnconfirmed = false, RequiresReassignment = false,
             });
         var assembled = db.PrintAssemblyReleases.Where(release => release.WarehouseId == warehouseId &&
                 itemIds.Contains(release.CatalogItemId) &&
@@ -268,7 +268,7 @@ public sealed class PrintDemandService(
                 AvailableOn = null, RunId = null, PrinterId = null, CreatedAt = null, StartedAt = null,
                 EndedAt = null, BedReleasedAt = null, DurationMinutes = 0, ExpectsOutput = false,
                 HasPrintOnlyDuration = false, PreparationMinutes = null, TracksTelemetry = false, ObservedPrintingAt = null,
-                IsUnconfirmed = false,
+                IsUnconfirmed = false, RequiresReassignment = false,
             });
         var parts = db.PrintPartStocks.Where(row => row.WarehouseId == warehouseId && partIds.Contains(row.PartId))
             .Select(row => new SupplyRow
@@ -277,13 +277,19 @@ public sealed class PrintDemandService(
                 AvailableOn = null, RunId = null, PrinterId = null, CreatedAt = null, StartedAt = null,
                 EndedAt = null, BedReleasedAt = null, DurationMinutes = 0, ExpectsOutput = false,
                 HasPrintOnlyDuration = false, PreparationMinutes = null, TracksTelemetry = false, ObservedPrintingAt = null,
-                IsUnconfirmed = false,
+                IsUnconfirmed = false, RequiresReassignment = false,
             });
+        var activePrinters = db.PrintPrinters.Where(printer => printer.WarehouseId == warehouseId && printer.IsActive);
         var runs =
             from run in db.PrintRuns
+            let assignedPrinterAvailable = run.Printer.WarehouseId == warehouseId && run.Printer.IsActive
             let expectsOutput = run.WarehouseId == warehouseId && run.InspectedAt == null &&
                 (run.Outcome == null || run.Outcome == PrintRunOutcome.Completed) &&
-                (run.StartedAt != null || run.Printer.WarehouseId == warehouseId && run.Printer.IsActive)
+                (run.StartedAt != null || assignedPrinterAvailable ||
+                    (run.Outcome == null && (run.PlateVersion.AnyPrinter
+                        ? activePrinters.Any()
+                        : run.PlateVersion.CompatiblePrinters.Any(link =>
+                            link.Printer.WarehouseId == warehouseId && link.Printer.IsActive))))
             where expectsOutput ||
                   (run.Printer.WarehouseId == warehouseId && run.StartedAt != null && run.BedReleasedAt == null)
             from output in run.PlateVersion.Outputs
@@ -296,6 +302,7 @@ public sealed class PrintDemandService(
                 HasPrintOnlyDuration = run.PlateVersion.HasPrintOnlyDuration, PreparationMinutes = run.Printer.PreparationMinutes,
                 TracksTelemetry = run.RemoteFileName != null, ObservedPrintingAt = run.ObservedPrintingAt,
                 IsUnconfirmed = run.RemoteStartUnconfirmed || run.RemoteNeedsReview,
+                RequiresReassignment = run.StartedAt == null && !assignedPrinterAvailable,
             };
 
         // A release can move between these pools while a reader is running.
@@ -318,6 +325,13 @@ public sealed class PrintDemandService(
                          .ThenBy(group => group.First().CreatedAt).ThenBy(group => group.Key))
             {
                 var row = run.First();
+                if (row.RequiresReassignment)
+                {
+                    lots.AddRange(run.Select(part => new PrintPartSupply(part.ItemId, part.Quantity,
+                        DateOnly.MaxValue, run.Key)));
+                    continue;
+                }
+
                 var preparation = PrintCycleTiming.Preparation(row.HasPrintOnlyDuration, row.PreparationMinutes, settings);
                 var printStart = PrintCycleTiming.PrintingStartsAt(row.StartedAt ?? available, preparation,
                     row.HasPrintOnlyDuration, row.TracksTelemetry && !row.IsUnconfirmed, row.ObservedPrintingAt, now);
@@ -328,7 +342,7 @@ public sealed class PrintDemandService(
                     continue;
                 var ready = Later(released, now).AddMinutes(PrintCycleTiming.HandlingMinutes);
                 lots.AddRange(run.Select(part => row.IsUnconfirmed
-                    ? new PrintPartSupply(part.ItemId, part.Quantity, DateOnly.MaxValue, run.Key)
+                    ? new PrintPartSupply(part.ItemId, part.Quantity, DateOnly.MaxValue, run.Key, IsUnconfirmed: true)
                     : new PrintPartSupply(part.ItemId, part.Quantity, LocalDate(ready, zone), run.Key, ready)));
             }
             load[printer.Key] = MinutesUntilAvailable(available);
@@ -383,9 +397,9 @@ public sealed class PrintDemandService(
             bool includeUnscheduled = false)
         {
             var parts = availability is null ? EstimatedParts : EstimatedParts
-                .Where(part => includeUnscheduled || part.AvailableOn == DateOnly.MaxValue ||
+                .Where(part => includeUnscheduled || part.IsUnconfirmed ||
                     availability.ContainsKey(part.RunId!.Value))
-                .Select(part => part.AvailableOn != DateOnly.MaxValue &&
+                .Select(part => !part.IsUnconfirmed &&
                     availability.TryGetValue(part.RunId!.Value, out var ready)
                     ? part with { AvailableAt = ready, AvailableOn = LocalDate(ready, Zone) }
                     : part with { AvailableAt = null, AvailableOn = DateOnly.MaxValue });
@@ -415,5 +429,6 @@ public sealed class PrintDemandService(
         public bool TracksTelemetry { get; init; }
         public DateTime? ObservedPrintingAt { get; init; }
         public bool IsUnconfirmed { get; init; }
+        public bool RequiresReassignment { get; init; }
     }
 }

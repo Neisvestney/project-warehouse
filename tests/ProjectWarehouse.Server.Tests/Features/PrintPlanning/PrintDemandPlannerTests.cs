@@ -97,7 +97,8 @@ public class PrintDemandPlannerTests
         var ready = Today.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc);
         var source = new PrintDemandService.ScheduleSource([demand], [], new Dictionary<Guid, long>(), [],
             [Version(Right, 1), Version(Left, 1)], new Dictionary<Guid, long>(),
-            [new(Right, 1, Today, confirmedRun, ready), new(Left, 1, DateOnly.MaxValue, unconfirmedRun)],
+            [new(Right, 1, Today, confirmedRun, ready),
+                new(Left, 1, DateOnly.MaxValue, unconfirmedRun, IsUnconfirmed: true)],
             [confirmedRun, unconfirmedRun], Today, TimeZoneInfo.Utc);
 
         var plan = source.Calculate(new Dictionary<Guid, DateTime> { [confirmedRun] = ready });

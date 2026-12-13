@@ -149,7 +149,7 @@ internal sealed partial class PrintScheduleService
                 .Build(Inputs, External, propose, move, RecentReleases);
             var readyByRun = placements.Where(row => row.Slot?.AvailableAt is not null)
                 .ToDictionary(row => row.Input.Run.Id, row => row.Slot!.AvailableAt!.Value);
-            foreach (var part in Demand.EstimatedParts.Where(part => part.AvailableOn == DateOnly.MaxValue))
+            foreach (var part in Demand.EstimatedParts.Where(part => part.IsUnconfirmed))
                 readyByRun.Remove(part.RunId!.Value);
             var coverage = Demand.Calculate(readyByRun);
             var demands = coverage.Demands.Select(row => new PrintScheduleDemand(row.Demand, row.RemainingQuantity,

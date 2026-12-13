@@ -5,7 +5,8 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 internal sealed record PrintDemandInput(PrintDemandDto Demand, int OpeningStock, IReadOnlyList<PrintPartQuantityDto> Recipe);
 internal sealed record PrintProductSupply(Guid CatalogItemId, long Quantity, DateOnly AvailableOn, bool IsAssembled);
 internal sealed record PrintPartSupply(
-    Guid PartId, long Quantity, DateOnly AvailableOn, Guid? RunId, DateTime? AvailableAt = null);
+    Guid PartId, long Quantity, DateOnly AvailableOn, Guid? RunId, DateTime? AvailableAt = null,
+    bool IsUnconfirmed = false);
 internal sealed record PrintDemandPrinter(Guid Id, string Name, int CycleMinutes);
 internal sealed record PrintVersionCandidate(
     Guid Id, string PlateName, int Number, int DurationMinutes,

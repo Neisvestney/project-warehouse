@@ -82,6 +82,37 @@ public class PrintScheduleTests
     }
 
     [Fact]
+    public void RunQueuedForReassignmentPreventsDuplicateProposalAndGetsAnAvailabilityDateAfterScheduling()
+    {
+        var input = Input(Printer, duration: 60, plannedAt: At(1, 10), compatible: [Alternative]);
+        var part = new PrintPartQuantityDto(Guid.NewGuid(), "Part", 1);
+        var demand = new PrintDemandInput(new(Guid.NewGuid(), Warehouse, Guid.NewGuid(), "Product", 1,
+            new(2026, 12, 1), PrintDemandPriority.Normal, At(1, 8), null), 0, [part]);
+        var version = new PrintVersionCandidate(input.Run.PlateVersionId, "Plate", 1, 60, [part],
+            [new(Alternative, "Alternative", 65)]);
+        var source = new PrintDemandService.ScheduleSource([demand], [], new Dictionary<Guid, long>(), [],
+            [version], new Dictionary<Guid, long>(), [new(part.PartId, 1, DateOnly.MaxValue, input.Run.Id)],
+            [input.Run.Id], demand.Demand.DueDate, TimeZoneInfo.Utc);
+        var planner = Planner(At(1, 9), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+
+        var current = Assert.Single(planner.Build([input], [], false));
+        Assert.Null(current.Slot);
+        Assert.Contains(PrintScheduleIssue.PrinterUnavailable, current.Issues);
+
+        var demandPlan = source.Calculate(new Dictionary<Guid, DateTime>(), includeUnscheduled: true);
+        Assert.Empty(demandPlan.Batches);
+        Assert.Equal(1, Assert.Single(demandPlan.Demands).UnscheduledAssignedQuantity);
+
+        var proposed = Assert.Single(planner.Build([input], [], true));
+        var slot = Assert.IsType<PrintScheduleSlot>(proposed.Slot);
+        Assert.Equal(Alternative, slot.PrinterId);
+        var ready = Assert.IsType<DateTime>(slot.AvailableAt);
+        var scheduled = source.Calculate(new Dictionary<Guid, DateTime> { [input.Run.Id] = ready });
+        Assert.Equal(0, Assert.Single(scheduled.Demands).UnscheduledAssignedQuantity);
+        Assert.Equal(ready, scheduled.AssignedAvailability[demand.Demand.Id]);
+    }
+
+    [Fact]
     public void PreparationRemovalAndPauseReserveSeparatePartsOfThePrinterTimeline()
     {
         var first = Input(Printer, duration: 30, priority: PrintDemandPriority.Urgent) with { HasPrintOnlyDuration = true };
