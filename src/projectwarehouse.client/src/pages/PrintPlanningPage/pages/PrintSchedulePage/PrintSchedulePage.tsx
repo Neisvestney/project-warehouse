@@ -10,6 +10,7 @@ import {
   Stack,
   TextField,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
@@ -140,6 +141,7 @@ export default function PrintSchedulePage() {
 function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
   const client = useQueryClient();
   const {enqueueSnackbar} = useSnackbar();
+  const isPhone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
   const canEdit = useHasWarehousePermission(
     printPlanningManage,
     printPlanningManageAssigned,
@@ -254,6 +256,48 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
     release.isPending ||
     notStarted.isPending;
 
+  const timeline = (
+    <Box key="timeline" sx={{gridColumn: "1 / -1"}}>
+      <PrintTimeline board={board} selected={selectedId} onSelect={setSelectedId} />
+    </Box>
+  );
+  const details = (
+    <PrintScheduleDetails
+      key="details"
+      board={board}
+      warehouseId={warehouseId}
+      selected={selected}
+      onMove={
+        canEdit && !proposal && selected && !selected.run.startedAt
+          ? () => {
+              preview.reset();
+              setMoving(selected);
+            }
+          : null
+      }
+    />
+  );
+  const operatorTasks = (
+    <PrintOperatorTasks
+      key="operatorTasks"
+      warehouseId={warehouseId}
+      board={actual}
+      onAction={(task) => {
+        const row = actual.runs.find((row) => row.run.id === task.id);
+        if (!row) return;
+        if (task.kind === "inspect") setInspecting(row.run);
+        else {
+          start.reset();
+          startRemote.reset();
+          outcome.reset();
+          release.reset();
+          notStarted.reset();
+          setAction({task, run: row.run});
+        }
+      }}
+    />
+  );
+
   return (
     <>
       {schedule.isRefetchError && <Alert severity="warning">Не удалось обновить расписание</Alert>}
@@ -325,38 +369,14 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
           <PrintScheduleImpacts preview={proposal.value} />
         </Stack>
       )}
-      <PrintTimeline board={board} selected={selectedId} onSelect={setSelectedId} />
-      <Box sx={{display: "grid", gap: 2, gridTemplateColumns: {xs: "1fr", lg: "1fr 1fr"}}}>
-        <PrintScheduleDetails
-          board={board}
-          warehouseId={warehouseId}
-          selected={selected}
-          onMove={
-            canEdit && !proposal && selected && !selected.run.startedAt
-              ? () => {
-                  preview.reset();
-                  setMoving(selected);
-                }
-              : null
-          }
-        />
-        <PrintOperatorTasks
-          warehouseId={warehouseId}
-          board={actual}
-          onAction={(task) => {
-            const row = actual.runs.find((row) => row.run.id === task.id);
-            if (!row) return;
-            if (task.kind === "inspect") setInspecting(row.run);
-            else {
-              start.reset();
-              startRemote.reset();
-              outcome.reset();
-              release.reset();
-              notStarted.reset();
-              setAction({task, run: row.run});
-            }
-          }}
-        />
+      <Box
+        sx={{
+          display: "grid",
+          gap: 2,
+          gridTemplateColumns: {xs: "minmax(0, 1fr)", lg: "repeat(2, minmax(0, 1fr))"},
+        }}
+      >
+        {isPhone ? [operatorTasks, timeline, details] : [timeline, details, operatorTasks]}
       </Box>
       <PrintMoveDialog
         target={moving}

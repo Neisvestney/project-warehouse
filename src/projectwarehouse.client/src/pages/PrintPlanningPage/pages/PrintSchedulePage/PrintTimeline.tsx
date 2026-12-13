@@ -17,14 +17,21 @@ export default function PrintTimeline({board, selected, onSelect}: Props) {
   const [offset, setOffset] = useState(0);
   const [days, setDays] = useState(1);
   const maxDay = board.dayBoundaries.length - 1;
+  const endDay = Math.min(offset + days, maxDay);
   const start = Date.parse(board.dayBoundaries[offset]);
-  const end = Date.parse(board.dayBoundaries[Math.min(offset + days, maxDay)]);
-  const tickHours = days === 1 ? 2 : 6;
-  const ticks = Array.from(
-    {length: Math.ceil((end - start) / (tickHours * HOUR))},
-    (_, index) => start + index * tickHours * HOUR,
-  );
+  const end = Date.parse(board.dayBoundaries[endDay]);
+  const isWeek = days === 7;
+  const tickInterval = (days === 1 ? 2 : 6) * HOUR;
+  const ticks = isWeek
+    ? board.dayBoundaries.slice(offset, endDay).map((boundary) => Date.parse(boundary))
+    : Array.from(
+        {length: Math.ceil((end - start) / tickInterval)},
+        (_, index) => start + index * tickInterval,
+      );
   const format = scheduleDateTime(board.timeZoneId);
+  const tickFormat = isWeek
+    ? new Intl.DateTimeFormat("ru-RU", {timeZone: board.timeZoneId, day: "numeric", month: "short"})
+    : format;
   const now = Date.parse(board.asOf);
   const percentage = (at: number) => ((at - start) / (end - start)) * 100;
   const unscheduled = board.runs.filter((row) => row.slot === null);
@@ -78,7 +85,7 @@ export default function PrintTimeline({board, selected, onSelect}: Props) {
                   color: "text.secondary",
                 }}
               >
-                {format.format(tick)}
+                {tickFormat.format(tick)}
               </Typography>
             ))}
           </Box>
