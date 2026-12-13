@@ -230,11 +230,13 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
           if (begin >= end || release <= start) return null;
           const unconfirmed = run.remoteStartUnconfirmed || run.remoteNeedsReview;
           const active = !unconfirmed && run.startedAt !== null && run.outcome === null;
-          const status = run.remoteNeedsReview
-            ? "Требуется сверка"
-            : run.remoteStartUnconfirmed
-              ? "Запуск не подтверждён"
-              : null;
+          const status = run.remotePrinterError
+            ? "Ошибка принтера · требуется сверка"
+            : run.remoteNeedsReview
+              ? "Требуется сверка"
+              : run.remoteStartUnconfirmed
+                ? "Запуск не подтверждён"
+                : null;
           const progress =
             active &&
             printEnd > printStart &&
@@ -262,11 +264,12 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
                   borderRadius: 1,
                   border: 1,
                   overflow: "hidden",
-                  borderColor: unconfirmed
-                    ? "warning.main"
-                    : issues.length
+                  borderColor:
+                    run.remotePrinterError || issues.length
                       ? "error.main"
-                      : "primary.main",
+                      : unconfirmed
+                        ? "warning.main"
+                        : "primary.main",
                   bgcolor: alpha(theme.palette.primary.main, 0.18),
                   color: "text.primary",
                   cursor: "pointer",

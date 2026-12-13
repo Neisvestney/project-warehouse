@@ -650,15 +650,25 @@ function RunRow({
             size="small"
             variant="outlined"
             label={
-              run.remoteNeedsReview
-                ? "Требуется сверка"
-                : run.remoteStartUnconfirmed
-                  ? "Проверяем запуск"
-                  : isPrinting && run.tracksPrinterTelemetry && !run.observedPrintingAt
-                    ? "Подготовка"
-                    : statusLabels[run.status]
+              run.remotePrinterError
+                ? "Ошибка принтера · требуется сверка"
+                : run.remoteNeedsReview
+                  ? "Требуется сверка"
+                  : run.remoteStartUnconfirmed
+                    ? "Проверяем запуск"
+                    : isPrinting && run.tracksPrinterTelemetry && !run.observedPrintingAt
+                      ? "Подготовка"
+                      : statusLabels[run.status]
             }
-            color={awaitsRelease ? "warning" : isPrinting ? "info" : "default"}
+            color={
+              run.remotePrinterError
+                ? "error"
+                : awaitsRelease
+                  ? "warning"
+                  : isPrinting
+                    ? "info"
+                    : "default"
+            }
           />
           {awaitsRelease && run.outcome && (
             <Typography variant="caption" color="text.secondary">
@@ -686,6 +696,15 @@ function RunRow({
       </Stack>
       <Stack direction="row" sx={{flexWrap: "wrap"}} useFlexGap spacing={0.5}>
         <PrintGCodeButton versionId={run.plateVersionId} fileName={run.fileName} />
+        {canEdit && run.remotePrinterError && (
+          <Button
+            size="small"
+            component={Link}
+            to={`/print-planning/schedule?warehouseId=${run.warehouseId}&runId=${run.id}`}
+          >
+            К сверке в расписании
+          </Button>
+        )}
         {canConfirm && run.bedReleasedAt && !run.inspectedAt && (
           <Button size="small" onClick={onInspect}>
             Проверить детали

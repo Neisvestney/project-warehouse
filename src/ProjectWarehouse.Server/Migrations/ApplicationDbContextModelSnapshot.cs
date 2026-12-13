@@ -2947,6 +2947,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<bool>("RemoteNeedsReview")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("RemotePrinterError")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("RemoteStartUnconfirmed")
                         .HasColumnType("boolean");
 

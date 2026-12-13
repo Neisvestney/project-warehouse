@@ -34,7 +34,8 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
             {selected.run.durationMinutes} мин
           </Typography>
           {unconfirmed && (
-            <Alert severity="warning">
+            <Alert severity={selected.run.remotePrinterError ? "error" : "warning"}>
+              {selected.run.remotePrinterError && "Принтер сообщил об ошибке. "}
               {selected.run.remoteNeedsReview
                 ? "Требуется сверка. Выпуск учитывается как неподтверждённое покрытие."
                 : "Ожидается подтверждение запуска. Покрытие неподтверждено."}

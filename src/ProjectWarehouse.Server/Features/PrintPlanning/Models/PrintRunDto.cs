@@ -35,6 +35,7 @@ public sealed record PrintRunDto(
     public bool TracksPrinterTelemetry { get; init; }
     public bool RemoteStartUnconfirmed { get; init; }
     public bool RemoteNeedsReview { get; init; }
+    public bool RemotePrinterError { get; init; }
     public DateTime? ObservedPrintingAt { get; init; }
 
     public static Expression<Func<PrintRun, PrintRunDto>> Projection { get; } = run =>
@@ -55,6 +56,7 @@ public sealed record PrintRunDto(
             TracksPrinterTelemetry = run.RemoteFileName != null,
             RemoteStartUnconfirmed = run.RemoteStartUnconfirmed,
             RemoteNeedsReview = run.RemoteNeedsReview,
+            RemotePrinterError = run.RemotePrinterError,
             ObservedPrintingAt = run.ObservedPrintingAt,
         };
 }

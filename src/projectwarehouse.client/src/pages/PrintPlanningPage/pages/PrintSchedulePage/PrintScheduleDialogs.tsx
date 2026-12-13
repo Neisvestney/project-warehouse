@@ -199,7 +199,11 @@ function TaskForm({
   onNotStarted,
 }: Omit<TaskProps, "action"> & {action: Action}) {
   const isReview = action.task.kind === "reconcileRun";
-  const [outcome, setOutcome] = useState<PrintRunOutcome | "">(isReview ? "" : "completed");
+  const isManualOutcome =
+    action.task.kind === "recordOutcome" && !action.run.tracksPrinterTelemetry;
+  const [outcome, setOutcome] = useState<PrintRunOutcome | "">(
+    isReview || isManualOutcome ? "" : "completed",
+  );
   const canStartRemotely = action.task.kind === "start" && action.run.canStartRemotely;
   return (
     <>
@@ -230,6 +234,9 @@ function TaskForm({
               Проверьте состояние принтера, стол и историю задания. Если этот прогон не печатался и
               стол свободен, верните его в очередь. Если печать закончилась, укажите её исход.
             </Typography>
+          )}
+          {isReview && action.run.remotePrinterError && (
+            <Alert severity="error">Принтер сообщил об ошибке при выполнении этого прогона.</Alert>
           )}
           {(action.task.kind === "recordOutcome" || isReview) && (
             <TextField

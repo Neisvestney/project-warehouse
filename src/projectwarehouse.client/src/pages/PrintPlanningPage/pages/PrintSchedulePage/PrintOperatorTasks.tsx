@@ -83,6 +83,9 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
 
   const format = scheduleDateTime(board.timeZoneId);
   const issuesByRun = new Map(board.runs.map(({run, issues}) => [run.id, issues]));
+  const printerErrors = new Set(
+    board.runs.filter(({run}) => run.remotePrinterError).map(({run}) => run.id),
+  );
   const demandsById = new Map(board.demands.map(({demand}) => [demand.id, demand]));
   const upcoming = board.tasks
     .filter(
@@ -153,6 +156,7 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
           .map((issue) => issueLabels[issue])
           .join(" · ");
         const expected = task.expectedAt && format.format(new Date(task.expectedAt));
+        const printerError = task.kind === "reconcileRun" && printerErrors.has(task.id);
         const demand = task.demandId ? demandsById.get(task.demandId) : undefined;
         const href =
           task.kind === "assemble"
@@ -184,14 +188,18 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
                   {issueLabels.startOverdue} · {expected}
                 </Typography>
               )}
-              <Typography variant="caption" color="text.secondary">
-                {task.isReady
-                  ? task.quantity
-                    ? `Доступно к сборке: ${task.quantity}`
-                    : "Можно выполнить"
-                  : [!overdue && expected, blockers || futureConditions[task.kind]]
-                      .filter(Boolean)
-                      .join(" · ")}
+              <Typography variant="caption" color={printerError ? "error.main" : "text.secondary"}>
+                {printerError
+                  ? "Ошибка принтера"
+                  : task.isReady
+                    ? task.quantity
+                      ? `Доступно к сборке: ${task.quantity}`
+                      : task.kind === "recordOutcome" && expected
+                        ? `Ожидаемое окончание · ${expected}`
+                        : "Можно выполнить"
+                    : [!overdue && expected, blockers || futureConditions[task.kind]]
+                        .filter(Boolean)
+                        .join(" · ")}
               </Typography>
             </Stack>
             {task.isReady && task.canAct ? (
@@ -201,7 +209,7 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
                 </Button>
               ) : (
                 <Button size="small" onClick={() => onAction(task)}>
-                  Выполнить
+                  {task.kind === "reconcileRun" ? "Сверить" : "Выполнить"}
                 </Button>
               )
             ) : (

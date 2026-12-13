@@ -78,6 +78,7 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
         run.EndedAt = DateTime.UtcNow;
         run.RemoteStartUnconfirmed = false;
         run.RemoteNeedsReview = false;
+        run.RemotePrinterError = false;
         return null;
     }
 

@@ -20,6 +20,7 @@ public sealed class PrintRun
     public string? RemoteFileName { get; set; }
     public bool RemoteStartUnconfirmed { get; set; }
     public bool RemoteNeedsReview { get; set; }
+    public bool RemotePrinterError { get; set; }
     public DateTime? ObservedPrintingAt { get; set; }
     public PrintRunOutcome? Outcome { get; set; }
     public DateTime? EndedAt { get; set; }

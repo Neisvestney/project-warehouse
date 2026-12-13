@@ -42,7 +42,7 @@ internal sealed partial class PrintScheduleService
                 tasks.Add(new(PrintOperatorTaskKind.ReconcileRun, run.Id, printer, null, true, canManage));
             else if (run.Outcome is null)
                 tasks.Add(new(PrintOperatorTaskKind.RecordOutcome, run.Id, printer, slot?.PrintEndAt,
-                    slot?.PrintEndAt <= source.AsOf, canManage));
+                    !run.TracksPrinterTelemetry || slot?.PrintEndAt <= source.AsOf, canManage));
             if (run.BedReleasedAt is null)
                 tasks.Add(new(PrintOperatorTaskKind.ReleaseBed, run.Id, printer, removalStartsAt,
                     run.Outcome is not null, canManage));

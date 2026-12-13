@@ -143,6 +143,7 @@ internal sealed class FlashForgeRunService(
         run.RemoteFileName = null;
         run.RemoteStartUnconfirmed = false;
         run.RemoteNeedsReview = false;
+        run.RemotePrinterError = false;
         run.PlannedStartAt = null;
         run.IsSchedulePinned = false;
         run.ScheduleUpdatedAt = null;
@@ -168,32 +169,39 @@ internal sealed class FlashForgeRunService(
         {
             var (response, _) = await gateway.GetPrinterDetailsAsync(target.WarehouseId, target.Printer.GatewayId!.Value,
                 credentials, ct);
-            if (FlashForgeResponse.Read(response) is { Code: 0 } status)
-                detail = status.Detail;
+            if (FlashForgeResponse.Read(response) is { Code: 0 } result)
+                detail = result.Detail;
         }
         var now = DateTime.UtcNow;
-        var expectedFile = string.Equals(detail?.PrintFileName, fileName, StringComparison.Ordinal);
-        var active = expectedFile && detail?.Status is "printing" or "pausing" or "pause" or "canceling";
-        var terminal = expectedFile ? detail?.Status switch
+        var status = string.Equals(detail?.PrintFileName, fileName, StringComparison.Ordinal) ? detail?.Status : null;
+        var active = status is "printing" or "pausing" or "pause" or "canceling";
+        var printerError = status is "error";
+        var terminal = status switch
         {
             "completed" => PrintRunOutcome.Completed,
             "cancel" => PrintRunOutcome.Canceled,
             _ => (PrintRunOutcome?)null,
-        } : null;
-        var review = now - started >= DispatchGrace && !active && terminal is null;
-        var sawFirstLayer = active && detail is not null && (detail.PrintLayer > 0 || detail.PrintDuration > 0);
-        if (terminal is null && !review && !active)
+        };
+        var acknowledged = active || terminal is not null;
+        var reviewAfterGrace = !acknowledged && now - started >= DispatchGrace;
+        var sawFirstLayer = (active || printerError) && detail is not null &&
+            (detail.PrintLayer > 0 || detail.PrintDuration > 0);
+        if (!acknowledged && !printerError && !reviewAfterGrace)
             return;
 
         var run = (await db.PrintRuns.FindAsync([id], ct))!;
-        if (terminal is null && (!active || !run.RemoteStartUnconfirmed) && review == run.RemoteNeedsReview &&
+        var hasPrinterError = printerError || run.RemotePrinterError && status != "printing" && terminal is null;
+        var review = hasPrinterError || reviewAfterGrace;
+        if (terminal is null && (!active || !run.RemoteStartUnconfirmed) &&
+            review == run.RemoteNeedsReview && hasPrinterError == run.RemotePrinterError &&
             (!sawFirstLayer || run.ObservedPrintingAt is not null))
             return;
 
         var before = await SnapshotAsync(id, ct);
-        if (active || terminal is not null)
+        if (acknowledged)
             run.RemoteStartUnconfirmed = false;
         run.RemoteNeedsReview = review;
+        run.RemotePrinterError = hasPrinterError;
         if (sawFirstLayer && run.ObservedPrintingAt is null)
         {
             var elapsed = Math.Clamp(detail!.PrintDuration, 0, Math.Max(0, (now - started).TotalSeconds));

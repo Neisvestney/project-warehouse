@@ -3689,6 +3689,7 @@ export type PrintRunDto = {
   tracksPrinterTelemetry: boolean;
   remoteStartUnconfirmed: boolean;
   remoteNeedsReview: boolean;
+  remotePrinterError: boolean;
   observedPrintingAt?: null | string;
 };
 
