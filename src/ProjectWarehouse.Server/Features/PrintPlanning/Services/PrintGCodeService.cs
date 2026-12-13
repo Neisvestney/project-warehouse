@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using Microsoft.Extensions.Options;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Files;
@@ -7,18 +6,19 @@ using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
-public sealed class PrintGCodeService(IDataFileFactory files, IOptions<DataFilesOptions> options) : IPrintGCodeService
+public sealed class PrintGCodeService(IDataFileFactory files) : IPrintGCodeService
 {
+    public const int MaxFileSizeBytes = 32 * 1024 * 1024;
+
     public async Task<(DataFile? File, string? Sha256, AppProblemDetails? Error)> StoreAsync(
         IFormFile? input, Guid? createdById, CancellationToken ct)
     {
         if (input is null || input.Length == 0)
             return (null, null, AppProblems.UnprocessableEntity("file", ErrorCode.DataFileEmpty, "File is empty."));
 
-        var maxBytes = options.Value.MaxFileSizeBytes;
-        if (input.Length > maxBytes)
+        if (input.Length > MaxFileSizeBytes)
             return (null, null, AppProblems.UnprocessableEntity("file", ErrorCode.DataFileTooLarge,
-                "File exceeds the upload limit.", new Dictionary<string, object> { ["maxBytes"] = maxBytes }));
+                "File exceeds the upload limit.", new Dictionary<string, object> { ["maxBytes"] = MaxFileSizeBytes }));
 
         var fileName = DataFileNames.Sanitize(input.FileName);
         var extension = Path.GetExtension(fileName).ToLowerInvariant();

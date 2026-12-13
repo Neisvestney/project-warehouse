@@ -151,13 +151,13 @@ public sealed class PrintPlatesController(
     /// <remarks>
     /// Requires unscoped <c>print_planning.manage</c>. Send <c>file</c> as multipart/form-data.
     /// The upload is stored unchanged with a SHA-256 digest. Accepts text .gcode and .gco files
-    /// within the configured file size limit and a 32 MiB request limit.
+    /// up to 32 MiB within a 33 MiB request limit.
     /// Returns 404 <c>printPlateNotFound</c> for an unknown plate, or 422 <c>dataFileEmpty</c>,
     /// <c>dataFileTooLarge</c>, <c>dataFileTypeNotAllowed</c> or <c>dataFileStorageError</c> for rejected uploads.
     /// </remarks>
     [HttpPost("{id:guid}/versions")]
     [Consumes("multipart/form-data")]
-    [RequestSizeLimit(32 * 1024 * 1024)]
+    [RequestSizeLimit(PrintGCodeService.MaxFileSizeBytes + 1024 * 1024)]
     [ProducesResponseType<PrintPlateVersionDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
