@@ -45,13 +45,34 @@ internal sealed class PrinterConnectionService(
     {
         if (!await HasGatewayAsync(warehouseId, request.GatewayId, ct))
             return (null, GatewayMissing());
-        if (request.PrinterId is { } id && !await db.PrintPrinters.AnyAsync(
-                printer => printer.Id == id && printer.WarehouseId == warehouseId, ct))
-            return (null, PrinterMissing());
 
         var query = new GatewayPrinterRequest { Ip = request.Ip.Trim(), SerialNumber = request.SerialNumber, CheckCode = request.CheckCode };
         using var scope = request.PrinterId is { } knownId
             ? logger.BeginScope(new Dictionary<string, object> { ["PrinterId"] = knownId }) : null;
+        var addressVerified = false;
+        if (request.PrinterId is { } id)
+        {
+            var current = await db.PrintPrinters.AsNoTracking().Where(printer => printer.Id == id && printer.WarehouseId == warehouseId)
+                .Select(printer => new { printer.GatewayId, printer.Ip, printer.SerialNumber }).SingleOrDefaultAsync(ct);
+            if (current is null)
+                return (null, PrinterMissing());
+            if (current.GatewayId == request.GatewayId && current.Ip != query.Ip && GatewayProtocol.IsPrivateIpv4(query.Ip) &&
+                string.Equals(current.SerialNumber, query.SerialNumber, StringComparison.OrdinalIgnoreCase) &&
+                await IsRemoteBedOccupiedAsync(db, id, ct))
+            {
+                var (datagrams, discoveryError) = await gateway.DiscoverAsync(warehouseId, request.GatewayId, ct);
+                if (discoveryError is not null)
+                    return (null, discoveryError);
+
+                addressVerified = (datagrams ?? []).Select(FlashForgeDiscovery.Read).OfType<DiscoveredPrinter>()
+                    .Any(device => device.Ip == query.Ip &&
+                        device.SerialNumber.Equals(query.SerialNumber, StringComparison.OrdinalIgnoreCase));
+                if (!addressVerified)
+                    return (null, AppProblems.UnprocessableEntity("ip", ErrorCode.PrinterConnectionRejected,
+                        "The gateway did not find this printer at the requested address."));
+            }
+        }
+
         var (name, error) = await ReadNameAsync(warehouseId, request.GatewayId, query, ct);
         if (error is not null)
             return (null, error);
@@ -81,6 +102,7 @@ internal sealed class PrinterConnectionService(
                     return (null, AppProblems.ConflictField("serialNumber", ErrorCode.PrinterSerialAlreadyRegistered,
                         "Disconnect this printer before changing its serial number."));
                 if (printer.GatewayId is not null && (printer.GatewayId != request.GatewayId || printer.Ip != query.Ip) &&
+                    !(addressVerified && printer.GatewayId == request.GatewayId && printer.SerialNumber is not null) &&
                     await IsRemoteBedOccupiedAsync(db, printerId, ct))
                     return (null, ConnectionInUse());
                 before = PrinterDto.From(printer);

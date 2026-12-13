@@ -110,7 +110,10 @@ internal sealed class FlashForgeRunService(
 
             await locks.LockAsync<Printer>(target.PrinterId, ct);
             var before = await SnapshotAsync(id, ct);
-            var (ack, error) = await DispatchAsync(target, credentials, fileName, hadFile, ct);
+            var currentPrinter = await db.PrintPrinters.AsNoTracking().SingleAsync(printer => printer.Id == target.PrinterId, ct);
+            var (ack, error) = GetCredentials(currentPrinter) is { } currentCredentials
+                ? await DispatchAsync(target with { Printer = currentPrinter }, currentCredentials, fileName, hadFile, ct)
+                : ((bool?)false, InvalidState("The printer needs a valid connection before remote start."));
             if (ack is null && error is null)
                 return (before, null);
 
@@ -195,6 +198,11 @@ internal sealed class FlashForgeRunService(
         if (terminal is null && (!active || !run.RemoteStartUnconfirmed) &&
             review == run.RemoteNeedsReview && hasPrinterError == run.RemotePrinterError &&
             (!sawFirstLayer || run.ObservedPrintingAt is not null))
+            return;
+
+        await locks.LockAsync<Printer>(target.PrinterId, ct);
+        if (!await db.PrintPrinters.AnyAsync(printer => printer.Id == target.PrinterId &&
+                printer.GatewayId == target.Printer.GatewayId && printer.Ip == target.Printer.Ip, ct))
             return;
 
         var before = await SnapshotAsync(id, ct);

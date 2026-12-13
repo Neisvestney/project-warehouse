@@ -33,10 +33,11 @@ public sealed class PrinterConnectionsController(EntityAccessRegistry access, IP
 
     /// <summary>Authenticate to a printer and register or replace its warehouse connection.</summary>
     /// <remarks>
-    /// Returns 422 <c>printerConnectionRejected</c> for invalid credentials or incompatible hardware and
-    /// <c>printerDeviceNameUnavailable</c> when the device name is unavailable. Returns 409
-    /// <c>printerSerialAlreadyRegistered</c> when another printer owns the serial and <c>printerConnectionInUse</c>
-    /// when changing an occupied printer's connection.
+    /// With an occupied bed, changing the IP through the current gateway requires discovery of the registered serial
+    /// at the requested address. Returns 422 <c>printerConnectionRejected</c> if discovery does not confirm the address,
+    /// credentials are rejected, or the hardware is incompatible, and <c>printerDeviceNameUnavailable</c> when the
+    /// device name is unavailable. Returns 409 <c>printerSerialAlreadyRegistered</c> for a conflicting serial and
+    /// <c>printerConnectionInUse</c> when an occupied bed prevents a connection change.
     /// </remarks>
     [HttpPost("connect")]
     [ProducesResponseType<PrinterDto>(StatusCodes.Status200OK)]
