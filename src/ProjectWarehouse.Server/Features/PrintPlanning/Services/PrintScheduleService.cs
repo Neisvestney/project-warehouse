@@ -185,7 +185,7 @@ internal sealed partial class PrintScheduleService(
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             source.AsOf, source.Settings, source.Periods, source.External, source.Inputs, source.LocalPrinters,
-            source.RecentReleases,
+            source.LatestReleases,
             Before = before.Demands, After = after.Demands, after.Runs,
         })));
 

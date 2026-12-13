@@ -52,12 +52,14 @@ internal sealed partial class PrintScheduleService
                 run.PlateVersion.DurationMinutes!.Value, run.PlateVersion.HasPrintOnlyDuration, run.ObservedPrintingAt,
                 run.RemoteFileName != null, run.RemoteStartUnconfirmed || run.RemoteNeedsReview))
             .ToListAsync(ct);
-        var pauseThreshold = asOf.AddMinutes(-settings.BetweenRunsMinutes);
-        var recentReleases = await db.PrintRuns.Where(run => localPrinterIds.Contains(run.PrinterId) &&
-                run.BedReleasedAt > pauseThreshold)
+        var latestReleases = await db.PrintRuns.Where(run => localPrinterIds.Contains(run.PrinterId) &&
+                run.BedReleasedAt != null)
             .GroupBy(run => run.PrinterId)
             .Select(group => new { PrinterId = group.Key, At = group.Max(run => run.BedReleasedAt!.Value) })
+            .OrderBy(release => release.PrinterId)
             .ToDictionaryAsync(group => group.PrinterId, group => group.At, ct);
+        var pauseThreshold = asOf.AddMinutes(-settings.BetweenRunsMinutes);
+        var recentReleases = latestReleases.Where(release => release.Value > pauseThreshold).ToDictionary();
         var demand = await demandService.LoadScheduleSourceAsync(warehouseId, lockedPrinters, asOf, zone, settings,
             recentReleases, ct);
         var estimated = demand.Calculate();
@@ -78,7 +80,7 @@ internal sealed partial class PrintScheduleService
         }).ToList();
 
         return new ScheduleSource(warehouseId, zone, startsAt, endsAt, asOf, configured, periods, printers, inputs,
-            external, demand, settings, recentReleases);
+            external, demand, settings, latestReleases);
     }
 
     private async Task<(bool Configured, IReadOnlyList<PrintSchedulePeriod> Periods)> LoadPeriodsAsync(
@@ -139,14 +141,14 @@ internal sealed partial class PrintScheduleService
         IReadOnlyList<PrintSchedulePeriod> Periods, IReadOnlyList<PrintSchedulePrinter> LocalPrinters,
         IReadOnlyList<PrintScheduleRunInput> Inputs, IReadOnlyList<PrintScheduleOccupancy> External,
         PrintDemandService.ScheduleSource Demand, WarehousePrintSettings Settings,
-        IReadOnlyDictionary<Guid, DateTime> RecentReleases)
+        IReadOnlyDictionary<Guid, DateTime> LatestReleases)
     {
         internal SchedulePlan Build(bool propose, MovePrintScheduleRunRequest? move = null)
         {
             var preparation = LocalPrinters.Where(printer => printer.PreparationMinutes.HasValue)
                 .ToDictionary(printer => printer.Id, printer => printer.PreparationMinutes!.Value);
             var placements = new PrintSchedulePlanner(Periods, Zone, AsOf, EndsAt, Settings, preparation)
-                .Build(Inputs, External, propose, move, RecentReleases);
+                .Build(Inputs, External, propose, move, LatestReleases);
             var readyByRun = placements.Where(row => row.Slot?.AvailableAt is not null)
                 .ToDictionary(row => row.Input.Run.Id, row => row.Slot!.AvailableAt!.Value);
             foreach (var part in Demand.EstimatedParts.Where(part => part.IsUnconfirmed))

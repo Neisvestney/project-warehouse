@@ -148,7 +148,7 @@ public class PrintScheduleTests
             At(1, 17), settings, new Dictionary<Guid, int> { [Printer] = 15 });
 
         var plan = planner.Build([second, first], [], true,
-            recentReleases: new Dictionary<Guid, DateTime> { [Printer] = At(1, 9, 26) });
+            latestReleases: new Dictionary<Guid, DateTime> { [Printer] = At(1, 9, 26) });
 
         Assert.Equal(At(1, 9, 33), plan[0].Slot!.StartAt);
         Assert.Equal(At(1, 9, 48), plan[0].Slot!.PrintStartAt);
@@ -156,6 +156,27 @@ public class PrintScheduleTests
         Assert.Equal(At(1, 10, 26), plan[0].Slot!.ReleaseAt);
         Assert.Equal(At(1, 10, 33), plan[1].Slot!.StartAt);
         Assert.Equal(At(1, 10, 53), plan[1].Slot!.PrintEndAt);
+    }
+
+    [Theory]
+    [InlineData(45, 9)]
+    [InlineData(50, 9)]
+    [InlineData(55, 11)]
+    public void OvernightReleaseRecalculatesOnlyQueueSlotsSavedBeforeOrAtRelease(int updatedMinute, int expectedHour)
+    {
+        var now = At(2, 9);
+        var input = Input(Printer, duration: 30, plannedAt: At(2, 11)) with
+        {
+            ScheduleUpdatedAt = At(1, 23, updatedMinute),
+        };
+        var settings = WarehousePrintSettings.Default(false) with { BetweenRunsMinutes = 7 };
+        var planner = new PrintSchedulePlanner([new(now, At(2, 17))], TimeZoneInfo.Utc, now,
+            At(2, 17), settings, new Dictionary<Guid, int>());
+
+        var row = Assert.Single(planner.Build([input], [], false,
+            latestReleases: new Dictionary<Guid, DateTime> { [Printer] = At(1, 23, 50) }));
+
+        Assert.Equal(At(2, expectedHour), row.Slot!.StartAt);
     }
 
     [Fact]

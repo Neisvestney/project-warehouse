@@ -24,18 +24,16 @@ internal sealed class PrintSchedulePlanner(
     internal IReadOnlyList<PrintSchedulePlacement> Build(
         IReadOnlyList<PrintScheduleRunInput> inputs, IReadOnlyList<PrintScheduleOccupancy> external,
         bool propose, MovePrintScheduleRunRequest? move = null,
-        IReadOnlyDictionary<Guid, DateTime>? recentReleases = null)
+        IReadOnlyDictionary<Guid, DateTime>? latestReleases = null)
     {
         var placements = new Dictionary<Guid, PrintSchedulePlacement>();
         var busy = new Dictionary<Guid, List<PrintSchedulePeriod>>();
         var removals = new SortedSet<DateTime>();
-        var releases = inputs.Where(input => input.Run.BedReleasedAt.HasValue)
-            .GroupBy(input => input.Run.PrinterId)
-            .ToDictionary(group => group.Key, group => group.Max(input => input.Run.BedReleasedAt!.Value));
 
-        if (recentReleases is not null)
-            foreach (var (printerId, releasedAt) in recentReleases)
-                Reserve(printerId, releasedAt, releasedAt, combineRemoval: false);
+        if (latestReleases is not null)
+            foreach (var (printerId, releasedAt) in latestReleases)
+                if (WithPause(releasedAt) > now)
+                    Reserve(printerId, releasedAt, releasedAt, combineRemoval: false);
 
         foreach (var other in external)
         {
@@ -102,7 +100,8 @@ internal sealed class PrintSchedulePlanner(
                 .Where(id => id == run.PrinterId).ToArray();
             var earliest = now;
             if (!propose && run.PlannedStartAt is { } planned &&
-                (!releases.TryGetValue(run.PrinterId, out var latestRelease) || latestRelease < input.ScheduleUpdatedAt))
+                (latestReleases?.TryGetValue(run.PrinterId, out var latestRelease) != true ||
+                    latestRelease < (input.ScheduleUpdatedAt ?? run.CreatedAt)))
                 earliest = Later(now, planned);
 
             var slot = compatible.Select(id => FindSlot(id, earliest, run.DurationMinutes,
