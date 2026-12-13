@@ -3,7 +3,7 @@ import {useEffect, useRef, useState} from "react";
 import {Link} from "react-router";
 import {useSnackbar} from "notistack";
 import type {PrintOperatorTask, PrintOperatorTaskKind, PrintScheduleBoard} from "@/api/types.gen";
-import {scheduleDateTime} from "./scheduleTime";
+import {issueLabels, scheduleDateTime} from "./scheduleTime";
 
 const taskLabels: Record<PrintOperatorTaskKind, string> = {
   start: "Подготовить и запустить",
@@ -81,6 +81,7 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
   );
 
   const format = scheduleDateTime(board.timeZoneId);
+  const issuesByRun = new Map(board.runs.map(({run, issues}) => [run.id, issues]));
   const upcoming = board.tasks
     .filter(
       (task) =>
@@ -143,6 +144,13 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
       <Typography variant="h6">Задачи оператора</Typography>
       {board.tasks.length === 0 && <Typography color="text.secondary">Задач пока нет</Typography>}
       {board.tasks.map((task) => {
+        const issues = task.kind === "start" ? issuesByRun.get(task.id) : undefined;
+        const overdue = issues?.includes("startOverdue");
+        const blockers = issues
+          ?.filter((issue) => issue !== "startOverdue")
+          .map((issue) => issueLabels[issue])
+          .join(" · ");
+        const expected = task.expectedAt && format.format(new Date(task.expectedAt));
         const href =
           task.kind === "assemble"
             ? `/print-planning/output?warehouseId=${warehouseId}&tab=assembly`
@@ -159,15 +167,17 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
               <Typography variant="body2" color={task.isReady ? "text.primary" : "text.secondary"}>
                 {taskLabels[task.kind]} · {task.subject}
               </Typography>
+              {overdue && (
+                <Typography variant="caption" color="warning.main">
+                  {issueLabels.startOverdue} · {expected}
+                </Typography>
+              )}
               <Typography variant="caption" color="text.secondary">
                 {task.isReady
                   ? task.quantity
                     ? `Доступно к сборке: ${task.quantity}`
                     : "Можно выполнить"
-                  : [
-                      task.expectedAt && format.format(new Date(task.expectedAt)),
-                      futureConditions[task.kind],
-                    ]
+                  : [!overdue && expected, blockers || futureConditions[task.kind]]
                       .filter(Boolean)
                       .join(" · ")}
               </Typography>

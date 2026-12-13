@@ -57,6 +57,32 @@ public class PrintScheduleTests
         Assert.Equal(Alternative, plan[loose.Run.Id].Slot!.PrinterId);
     }
 
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    public void OverduePinnedStartRemainsVisibleAndRequiresAValidAssignmentAndFreeBed(
+        bool compatible, bool bedOccupied, bool expectedReady)
+    {
+        var now = At(1, 14, 1);
+        var plannedAt = At(1, 14);
+        var input = Input(Printer, duration: 30, plannedAt: plannedAt, pinned: true,
+            compatible: compatible ? [Printer] : [Alternative]);
+        var planner = Planner(now, false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+        var placement = Assert.Single(planner.Build([input], [], false));
+        var row = new PrintScheduleRun(input.Run, placement.Slot, placement.IsPinned,
+            input.CompatiblePrinterIds, placement.Issues, []);
+        var occupied = bedOccupied ? new HashSet<Guid> { Printer } : new HashSet<Guid>();
+
+        var task = Assert.IsType<PrintOperatorTask>(
+            PrintScheduleService.BuildStartTask(row, input.Run.PrinterName, now, occupied, canManage: true));
+
+        Assert.Contains(PrintScheduleIssue.StartOverdue, row.Issues);
+        Assert.Equal(PrintOperatorTaskKind.Start, task.Kind);
+        Assert.Equal(plannedAt, task.ExpectedAt);
+        Assert.Equal(expectedReady, task.IsReady);
+    }
+
     [Fact]
     public void NearRemovalsCanShareAnOperatorVisitAcrossPrinters()
     {

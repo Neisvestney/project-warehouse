@@ -30,10 +30,10 @@ internal sealed partial class PrintScheduleService
                 .FirstOrDefault(printer => printer.Id == slot.PrinterId)?.Name ?? run.PrinterName;
             if (run.StartedAt is null)
             {
+                if (BuildStartTask(row, printer, source.AsOf, occupied, canManage) is { } startTask)
+                    tasks.Add(startTask);
                 if (slot is null || row.Issues.Count != 0)
                     continue;
-                var startReady = slot.StartAt <= source.AsOf && !occupied.Contains(slot.PrinterId);
-                tasks.Add(new(PrintOperatorTaskKind.Start, run.Id, printer, slot.StartAt, startReady, canManage));
                 tasks.Add(new(PrintOperatorTaskKind.ReleaseBed, run.Id, printer, removalStartsAt, false, canManage));
                 tasks.Add(new(PrintOperatorTaskKind.Inspect, run.Id, run.PlateName, slot.ReleaseAt, false, canConfirm));
                 continue;
@@ -71,5 +71,19 @@ internal sealed partial class PrintScheduleService
             row.Name ?? $"ПРХ-{row.Number:D5}", null, true, canProcess)));
         return tasks.OrderByDescending(task => task.IsReady).ThenBy(task => task.ExpectedAt is null)
             .ThenBy(task => task.ExpectedAt).ThenBy(task => task.Kind).ThenBy(task => task.Id).ToList();
+    }
+
+    internal static PrintOperatorTask? BuildStartTask(PrintScheduleRun row, string printer, DateTime asOf,
+        IReadOnlySet<Guid> occupied, bool canManage)
+    {
+        if (row.Slot is not { } slot)
+            return null;
+
+        var blocked = row.Issues.Any(issue => issue != PrintScheduleIssue.StartOverdue);
+        if (blocked && !row.Issues.Contains(PrintScheduleIssue.StartOverdue))
+            return null;
+
+        var ready = !blocked && slot.StartAt <= asOf && !occupied.Contains(slot.PrinterId);
+        return new(PrintOperatorTaskKind.Start, row.Run.Id, printer, slot.StartAt, ready, canManage);
     }
 }
