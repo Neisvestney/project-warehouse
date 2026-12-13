@@ -1,8 +1,8 @@
 import React from "react";
 import InsightsIcon from "@mui/icons-material/Insights";
-import PrintIcon from "@mui/icons-material/Print";
 import SettingsIcon from "@mui/icons-material/Settings";
 import type {AuthFeatures, PermissionName} from "@/api/types.gen";
+import {Printer3dNozzleOutlinedIcon} from "@/components/icons/Printer3dNozzleOutlinedIcon";
 import {isGroup} from "@/layouts/SidebarLayout/navItems.ts";
 import type {SidebarNavItem, SidebarNavSection} from "@/layouts/SidebarLayout/navItems.ts";
 import {catalogSections} from "@/pages/CatalogPage/catalogConfig.tsx";
@@ -52,7 +52,7 @@ export const mainNavBlocks: MainNavNode[][] = [
     {
       kind: "group",
       label: "3D-печать",
-      icon: <PrintIcon fontSize="small" />,
+      icon: <Printer3dNozzleOutlinedIcon fontSize="small" />,
       module: printPlanningModule,
     },
   ],

@@ -4,10 +4,10 @@ import EditIcon from "@mui/icons-material/Edit";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
 import PushPinIcon from "@mui/icons-material/PushPin";
-import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturing";
 import {Link} from "react-router";
 import type {StockForecastRowDto} from "@/api/types.gen";
 import {AbcChip, XyzChip} from "@/components/analytics/abc/ClassChips";
+import {Printer3dNozzleOutlinedIcon} from "@/components/icons/Printer3dNozzleOutlinedIcon";
 import CatalogItemTypeChip from "@/components/catalog/CatalogItemTypeChip";
 import {CatalogItemLink} from "@/components/catalog/CatalogItemLink";
 import StockForecastChip from "@/components/forecast/StockForecastChip";
@@ -148,7 +148,7 @@ function ForecastTableRow({
                 to={printLink}
                 aria-label={`Запланировать 3D-печать: ${row.catalogItem.fullName}`}
               >
-                <PrecisionManufacturingIcon fontSize="small" />
+                <Printer3dNozzleOutlinedIcon fontSize="small" />
               </IconButton>
             </Tooltip>
           )}

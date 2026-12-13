@@ -1,5 +1,6 @@
 import React from "react";
-import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturing";
+import {mdiPrinter3d} from "@mdi/js";
+import SvgIcon from "@mui/material/SvgIcon";
 import FactoryOutlinedIcon from "@mui/icons-material/FactoryOutlined";
 import ViewInArOutlinedIcon from "@mui/icons-material/ViewInArOutlined";
 import Inventory2OutlinedIcon from "@mui/icons-material/Inventory2Outlined";
@@ -15,7 +16,11 @@ export const printPlanningModule: NavModule = {
     {
       label: "Принтеры",
       path: "printers",
-      icon: <PrecisionManufacturingIcon fontSize="small" />,
+      icon: (
+        <SvgIcon fontSize="small">
+          <path d={mdiPrinter3d} />
+        </SvgIcon>
+      ),
       requiredPermission: printPlanningReadPermissions,
       component: React.lazy(() => import("./pages/PrintersPage/PrintersPage")),
     },

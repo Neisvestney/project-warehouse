@@ -18,7 +18,6 @@ import {
 } from "@mui/material";
 import ArchiveIcon from "@mui/icons-material/Archive";
 import Inventory2Icon from "@mui/icons-material/Inventory2";
-import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturing";
 import LayersIcon from "@mui/icons-material/Layers";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import StarIcon from "@mui/icons-material/Star";
@@ -41,6 +40,7 @@ import WarehousesSelect from "@/components/WarehousesSelect";
 import CatalogTagsFilter from "@/components/catalog/CatalogTagsFilter";
 import CatalogTypesFilter from "@/components/catalog/CatalogTypesFilter";
 import {CatalogItemDrawer} from "@/components/catalog/CatalogItemDrawer";
+import {Printer3dNozzleOutlinedIcon} from "@/components/icons/Printer3dNozzleOutlinedIcon";
 import {NO_ITEM_TYPES, PHYSICAL_CATALOG_ITEMS} from "@/features/catalog";
 import {
   printPlanningManage,
@@ -513,7 +513,7 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
                 onChange={() => setOnlyPrintable(!onlyPrintable)}
                 sx={{gap: 0.5}}
               >
-                <PrecisionManufacturingIcon fontSize="small" />
+                <Printer3dNozzleOutlinedIcon fontSize="small" />
                 3D-печать
               </ToggleButton>
             </Tooltip>

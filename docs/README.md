@@ -207,3 +207,4 @@ Use the credentials set in `Seed:AdminPassword`. The admin user is seeded on sta
 ## Licence note
 
 Image resizing uses **NetVips** (MIT) over libvips (LGPL-2.1, dynamically linked via `NetVips.Native`).
+The 3D printer and nozzle icons come from [Pictogrammers Material Design Icons](https://pictogrammers.com/library/mdi/category/printer/) (Apache-2.0) via `@mdi/js`.
