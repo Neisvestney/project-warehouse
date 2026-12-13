@@ -105,7 +105,8 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
     public async Task<(GatewayDatagram[]? Result, AppProblemDetails? Error)> DiscoverAsync(
         Guid warehouseId, Guid id, CancellationToken ct)
     {
-        var command = new GatewayDiscoveryCommand(Guid.NewGuid(), 5000, 48899, [0], 1500);
+        var command = new GatewayDiscoveryCommand(Guid.NewGuid(), TimeoutMs: 20000, Port: 48899, Payload: [0],
+            WaitMs: 15000);
         var (reply, error) = await ExecuteAsync(warehouseId, id, command, null, null, ct);
         if (reply?.Datagrams is { } datagrams)
             logger.LogDebug("Gateway discovery {GatewayRequestId} received {@GatewayResponders}", command.RequestId,
