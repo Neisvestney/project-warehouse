@@ -23,7 +23,8 @@ public sealed class PrintersController(
     ApplicationDbContext db,
     EntityAccessRegistry access,
     IEntityLockService locks,
-    IChangeLogService<PrinterDto> changeLog) : AppControllerBase
+    IChangeLogService<PrinterDto> changeLog,
+    IPrinterConnectionService connections) : AppControllerBase
 {
     private PrinterAccessRule Rule => (PrinterAccessRule)access.For<Printer>();
 
@@ -56,6 +57,24 @@ public sealed class PrintersController(
 
         return Ok(await printers.OrderBy(printer => printer.Name).ThenBy(printer => printer.Id)
             .Select(PrinterDto.Projection).ToPaginatedAsync(page, pageSize, ct));
+    }
+
+    /// <summary>Read device activity and WMS bed occupancy for visible printers.</summary>
+    /// <remarks>Uses the list's view permissions. Missing printers and printers outside the caller's scope are omitted.</remarks>
+    [HttpGet("statuses")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<IReadOnlyList<PrinterStatusDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> GetStatuses([FromQuery, MaxLength(200)] Guid[] id, CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.View, ct)) is { } error)
+            return error;
+
+        var printers = await Rule.QueryAsync(User, AccessLevel.View, ct);
+        var visible = await printers.AsNoTracking().Where(printer => id.Contains(printer.Id)).ToListAsync(ct);
+        return Ok(await connections.GetStatusesAsync(visible, ct));
     }
 
     /// <summary>List warehouse choices in the print planning module.</summary>

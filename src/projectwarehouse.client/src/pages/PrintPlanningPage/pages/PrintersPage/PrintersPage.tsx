@@ -4,8 +4,8 @@ import {
   Autocomplete,
   Box,
   Button,
-  Chip,
   IconButton,
+  Link,
   Stack,
   Table,
   TableBody,
@@ -16,6 +16,7 @@ import {
   Typography,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import DeleteIcon from "@mui/icons-material/Delete";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import LanOutlinedIcon from "@mui/icons-material/LanOutlined";
@@ -23,13 +24,15 @@ import RefreshIcon from "@mui/icons-material/Refresh";
 import RouterOutlinedIcon from "@mui/icons-material/RouterOutlined";
 import SearchIcon from "@mui/icons-material/Search";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
+import {Link as RouterLink} from "react-router";
 import {
   printerConnectionsRefreshMutation,
   printersDeleteMutation,
   printersGetAllOptions,
+  printersGetStatusesOptions,
   printersGetWarehousesOptions,
 } from "@/api/@tanstack/react-query.gen";
-import type {PrinterDto} from "@/api/types.gen";
+import type {PrinterConnectionStatus, PrinterDto, PrinterStatusDto} from "@/api/types.gen";
 import AppBreadcrumbs from "@/components/AppBreadcrumbs";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import PageGenericHeader from "@/components/PageGenericHeader";
@@ -52,6 +55,45 @@ import WarehouseGatewaysDrawer from "./WarehouseGatewaysDrawer";
 
 const COLUMN_COUNT = 5;
 
+const connectionLabels: Record<PrinterConnectionStatus, string> = {
+  unmanaged: "Без телеметрии",
+  notConfigured: "Не подключён",
+  gatewayOffline: "Шлюз недоступен",
+  gatewayBusy: "Шлюз занят",
+  printerUnavailable: "Принтер недоступен",
+  online: "На связи",
+};
+
+const connectionColors: Record<PrinterConnectionStatus, string> = {
+  unmanaged: "text.disabled",
+  notConfigured: "text.disabled",
+  gatewayOffline: "warning.main",
+  gatewayBusy: "warning.main",
+  printerUnavailable: "warning.main",
+  online: "success.main",
+};
+
+const activityLabels: ReadonlyMap<string, string> = new Map([
+  ["ready", "Готов к печати"],
+  ["busy", "Занят"],
+  ["calibrate_doing", "Калибруется"],
+  ["error", "Ошибка принтера"],
+  ["heating", "Нагревается"],
+  ["preparing", "Готовится к печати"],
+  ["printing", "Печатает"],
+  ["pausing", "Переходит на паузу"],
+  ["pause", "На паузе"],
+  ["canceling", "Отменяет печать"],
+  ["cancel", "Печать отменена"],
+  ["completed", "Печать завершена"],
+  ["downloading", "Получает файл"],
+  ["cloud_slicing", "Нарезает модель"],
+  ["sending", "Передаёт данные"],
+  ["unzipping", "Распаковывает файл"],
+]);
+
+const activeJobStates = new Set(["preparing", "printing", "pausing", "pause", "canceling"]);
+
 function PrintersPage() {
   const [dialog, setDialog] = useState<PrinterFormTarget | null>(null);
   const [gatewayTarget, setGatewayTarget] = useState<{warehouseId: string | null} | null>(null);
@@ -70,6 +112,18 @@ function PrintersPage() {
     [warehouseId],
   );
   const printers = useQuery(printersGetAllOptions({query: fetchParams}));
+  const printerIds = printers.data?.items.map((printer) => printer.id).sort() ?? [];
+  const statuses = useQuery({
+    ...printersGetStatusesOptions({query: {id: printerIds}}),
+    enabled: printerIds.length > 0,
+    refetchInterval: (query) =>
+      query.state.data?.some((status) => status.connection === "gatewayBusy") ? 7000 : 10000,
+    retry: false,
+    meta: {suppressGlobalError: true, suppressGlobalNotFound: true},
+  });
+  const statusesByPrinter = new Map(
+    statuses.isError ? [] : statuses.data?.map((status) => [status.id, status] as const),
+  );
   const warehouseQuery = useQuery(printersGetWarehousesOptions());
   const warehouses = warehouseQuery.data ?? [];
   const knownWarehouse = warehouses.find((warehouse) => warehouse.id === warehouseId);
@@ -101,6 +155,7 @@ function PrintersPage() {
     ...printerConnectionsRefreshMutation(),
     meta: {suppressGlobalError: true},
     onSuccess: async () => {
+      void queryClient.invalidateQueries({queryKey: byOperation("printersGetStatuses")});
       await Promise.all([
         queryClient.invalidateQueries({queryKey: byOperation("printersGetAll")}),
         queryClient.invalidateQueries({queryKey: byOperation("printSchedulesGet")}),
@@ -115,7 +170,13 @@ function PrintersPage() {
       <PageGenericHeader
         title="Принтеры"
         refresh={
-          <IconButton aria-label="Обновить список" onClick={() => void printers.refetch()}>
+          <IconButton
+            aria-label="Обновить список"
+            onClick={() => {
+              void printers.refetch();
+              if (printerIds.length) void statuses.refetch();
+            }}
+          >
             <RefreshIcon />
           </IconButton>
         }
@@ -216,7 +277,7 @@ function PrintersPage() {
                 <TableCell>Принтер</TableCell>
                 <TableCell sx={{display: {xs: "none", sm: "table-cell"}}}>Тип и модель</TableCell>
                 <TableCell sx={{display: {xs: "none", sm: "table-cell"}}}>Склад</TableCell>
-                <TableCell>Статус</TableCell>
+                <TableCell>Состояние</TableCell>
                 <TableCell padding="none" />
               </TableRow>
             </TableHead>
@@ -228,6 +289,8 @@ function PrintersPage() {
                   <PrinterRow
                     key={printer.id}
                     printer={printer}
+                    status={statusesByPrinter.get(printer.id)}
+                    statusPending={statuses.isPending}
                     onConnect={() => setDiscovery({warehouseId: printer.warehouseId, printer})}
                     onEdit={() => setDialog({printer, warehouseId: printer.warehouseId})}
                     onDelete={() => {
@@ -274,11 +337,15 @@ function PrintersPage() {
 
 function PrinterRow({
   printer,
+  status,
+  statusPending,
   onEdit,
   onDelete,
   onConnect,
 }: {
   printer: PrinterDto;
+  status: PrinterStatusDto | undefined;
+  statusPending: boolean;
   onEdit: () => void;
   onDelete: () => void;
   onConnect: () => void;
@@ -294,7 +361,7 @@ function PrinterRow({
       : printerTypeLabels[printer.type];
 
   return (
-    <TableRow hover>
+    <TableRow hover sx={{height: 60}}>
       <TableCell sx={{overflowWrap: "anywhere"}}>
         <Typography variant="body2" sx={{fontWeight: 600}}>
           {printer.name}
@@ -316,12 +383,7 @@ function PrinterRow({
       </TableCell>
       <TableCell sx={{display: {xs: "none", sm: "table-cell"}}}>{printer.warehouseName}</TableCell>
       <TableCell>
-        <Chip
-          size="small"
-          variant="outlined"
-          color={printer.isActive ? "success" : "default"}
-          label={printer.isActive ? "Активен" : "Отключён"}
-        />
+        <PrinterStatus printer={printer} status={status} pending={statusPending} />
       </TableCell>
       <TableCell align="right" padding="none">
         {canEdit && (
@@ -349,6 +411,117 @@ function PrinterRow({
         )}
       </TableCell>
     </TableRow>
+  );
+}
+
+function PrinterStatus({
+  printer,
+  status,
+  pending,
+}: {
+  printer: PrinterDto;
+  status: PrinterStatusDto | undefined;
+  pending: boolean;
+}) {
+  const connection =
+    printer.type === "unmanaged"
+      ? "unmanaged"
+      : !printer.gatewayId
+        ? "notConfigured"
+        : status?.connection;
+  const run = status?.wmsRun;
+  const activity = status?.activity;
+  const activityLabel =
+    connection === "online"
+      ? (activityLabels.get(activity ?? "") ?? "Неизвестное состояние")
+      : null;
+  const fileName = connection === "online" && !status?.matchesWmsRun ? status?.fileName : null;
+  const bedOccupied = status?.bedOccupied;
+  const runLabel =
+    run?.status === "awaitingRemoval"
+      ? "Ожидает снятия"
+      : run?.status === "awaitingCleanup"
+        ? "Ожидает очистки"
+        : run?.remoteNeedsReview
+          ? "Нужна сверка"
+          : run?.remoteStartUnconfirmed
+            ? "Ожидает подтверждения запуска"
+            : run?.tracksPrinterTelemetry
+              ? "Прогон WMS в работе"
+              : "Ручной прогон · в работе";
+
+  const taskSubtitle = [
+    run && runLabel,
+    !fileName && bedOccupied && activityLabel,
+    !printer.isActive && "Выведен из планирования",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const fileTask = fileName && (
+    <Box sx={{pt: bedOccupied ? 0.5 : 0}}>
+      <Typography variant="body2" sx={{fontWeight: bedOccupied ? 400 : 600}}>
+        {fileName}
+      </Typography>
+      <Typography variant="caption" color="text.secondary">
+        {activityLabel}
+        {activity && activeJobStates.has(activity) && " · без привязки к WMS"}
+      </Typography>
+    </Box>
+  );
+
+  return (
+    <Stack spacing={0.25} sx={{alignItems: "flex-start", overflowWrap: "anywhere"}}>
+      {run ? (
+        <Link
+          component={RouterLink}
+          to={`/print-planning/schedule?warehouseId=${printer.warehouseId}&runId=${run.id}`}
+          variant="body2"
+          color="text.primary"
+          underline="hover"
+          sx={{display: "inline-flex", alignItems: "center", gap: 0.25, fontWeight: 600}}
+        >
+          <Box component="span" sx={{minWidth: 0}}>
+            {run.plateName}
+          </Box>
+          <ChevronRightIcon
+            aria-hidden
+            sx={{fontSize: 16, flexShrink: 0, color: "text.secondary"}}
+          />
+        </Link>
+      ) : (
+        bedOccupied && (
+          <Typography variant="body2" sx={{fontWeight: 600}}>
+            Стол занят · WMS
+          </Typography>
+        )
+      )}
+      {!bedOccupied &&
+        (fileTask || (activityLabel && <Typography variant="body2">{activityLabel}</Typography>))}
+      <Stack direction="row" sx={{alignItems: "baseline", flexWrap: "wrap", columnGap: 1.5}}>
+        {taskSubtitle && (
+          <Typography variant="caption" color="text.secondary">
+            {taskSubtitle}
+          </Typography>
+        )}
+        <Typography variant="caption" color="text.secondary">
+          <Box
+            component="span"
+            aria-hidden
+            sx={{
+              display: "inline-block",
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              bgcolor: connection ? connectionColors[connection] : "text.disabled",
+              verticalAlign: "0.12em",
+              mr: 0.625,
+            }}
+          />
+          {connection ? connectionLabels[connection] : pending ? "Проверяем связь…" : "Нет данных"}
+        </Typography>
+      </Stack>
+      {bedOccupied && fileTask}
+    </Stack>
   );
 }
 

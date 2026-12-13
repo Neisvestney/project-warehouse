@@ -3536,6 +3536,23 @@ export type PrintDemandPlanAcceptance = {
 
 export type PrintDemandPriority = "normal" | "urgent";
 
+export type PrinterBedRunDto = {
+  id: string;
+  plateName: string;
+  status: PrintRunStatus;
+  tracksPrinterTelemetry: boolean;
+  remoteStartUnconfirmed: boolean;
+  remoteNeedsReview: boolean;
+};
+
+export type PrinterConnectionStatus =
+  | "unmanaged"
+  | "notConfigured"
+  | "gatewayOffline"
+  | "gatewayBusy"
+  | "printerUnavailable"
+  | "online";
+
 export type PrinterDto = {
   id: string;
   warehouseId: string;
@@ -3554,6 +3571,16 @@ export type PrinterRefreshResult = {
   id: string;
   name: string;
   error: null | ErrorCode;
+};
+
+export type PrinterStatusDto = {
+  id: string;
+  connection: PrinterConnectionStatus;
+  activity: null | string;
+  fileName: null | string;
+  matchesWmsRun: boolean;
+  bedOccupied: boolean;
+  wmsRun: null | PrinterBedRunDto;
 };
 
 export type PrinterType = "unmanaged" | "flashForgeAdventurer5M";
@@ -6325,6 +6352,46 @@ export type PrintersCreateResponses = {
 };
 
 export type PrintersCreateResponse = PrintersCreateResponses[keyof PrintersCreateResponses];
+
+export type PrintersGetStatusesData = {
+  body?: never;
+  path?: never;
+  query?: {
+    id?: Array<string>;
+  };
+  url: "/api/print-planning/printers/statuses";
+};
+
+export type PrintersGetStatusesErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintersGetStatusesError = PrintersGetStatusesErrors[keyof PrintersGetStatusesErrors];
+
+export type PrintersGetStatusesResponses = {
+  /**
+   * OK
+   */
+  200: Array<PrinterStatusDto>;
+};
+
+export type PrintersGetStatusesResponse =
+  PrintersGetStatusesResponses[keyof PrintersGetStatusesResponses];
 
 export type PrintersGetWarehousesData = {
   body?: never;

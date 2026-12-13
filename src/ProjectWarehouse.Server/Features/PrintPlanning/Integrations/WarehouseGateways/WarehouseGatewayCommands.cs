@@ -18,8 +18,9 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
     private const bool LevelingBeforePrint = false;
 
     public Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> GetPrinterDetailsAsync(
-        Guid warehouseId, Guid id, GatewayPrinterRequest request, CancellationToken ct) =>
-        SendPrinterJsonAsync(warehouseId, id, request, "/detail", new { request.SerialNumber, request.CheckCode }, ct);
+        Guid warehouseId, Guid id, GatewayPrinterRequest request, CancellationToken ct, bool backgroundProbe = false) =>
+        SendPrinterJsonAsync(warehouseId, id, request, "/detail", new { request.SerialNumber, request.CheckCode }, ct,
+            backgroundProbe: backgroundProbe);
 
     public Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> StartPrintAsync(
         Guid warehouseId, Guid id, GatewayPrinterRequest request, string fileName, CancellationToken ct) =>
@@ -28,10 +29,10 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
 
     private Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> SendPrinterJsonAsync(
         Guid warehouseId, Guid id, GatewayPrinterRequest request, string path, object body, CancellationToken ct,
-        string? fileName = null)
+        string? fileName = null, bool backgroundProbe = false)
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(body, GatewayProtocol.Json);
-        var command = new GatewayHttpCommand(Guid.NewGuid(), 10000, request.Ip, PrinterPort, "POST", path,
+        var command = new GatewayHttpCommand(Guid.NewGuid(), backgroundProbe ? 4000 : 10000, request.Ip, PrinterPort, "POST", path,
             new Dictionary<string, string> { ["Content-Type"] = "application/json" }, payload.Length);
         if (logger.IsEnabled(LogLevel.Debug))
             logger.LogDebug("Gateway request {GatewayRequestId} JSON: {PrinterRequest}", command.RequestId,
@@ -42,7 +43,7 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
                     levelingBeforePrint = fileName is null ? (bool?)null : LevelingBeforePrint,
                 }, GatewayProtocol.Json));
         return ExecuteHttpAsync(warehouseId, id, command,
-            (socket, token) => SendChunkAsync(socket, payload, token).AsTask(), request.CheckCode, ct);
+            (socket, token) => SendChunkAsync(socket, payload, token).AsTask(), request.CheckCode, ct, backgroundProbe);
     }
 
     public Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> UploadAsync(
@@ -116,18 +117,18 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
 
     private async Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> ExecuteHttpAsync(
         Guid warehouseId, Guid id, GatewayHttpCommand command, Func<WebSocket, CancellationToken, Task> sendBody,
-        string checkCode, CancellationToken ct)
+        string checkCode, CancellationToken ct, bool backgroundProbe = false)
     {
         if (!GatewayProtocol.IsPrivateIpv4(command.Ip))
             return (null, AppProblems.UnprocessableEntity("ip", ErrorCode.InvalidFormat,
                 "The printer address must be a private IPv4 address in dotted-decimal notation."));
-        var (reply, error) = await ExecuteAsync(warehouseId, id, command, sendBody, checkCode, ct);
+        var (reply, error) = await ExecuteAsync(warehouseId, id, command, sendBody, checkCode, ct, backgroundProbe);
         return reply is null ? (null, error) : (new GatewayHttpResult(reply.StatusCode!.Value, reply.Headers!, reply.Body!), null);
     }
 
     private async Task<(GatewayReply? Reply, AppProblemDetails? Error)> ExecuteAsync(
         Guid warehouseId, Guid id, GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody,
-        string? checkCode, CancellationToken ct)
+        string? checkCode, CancellationToken ct, bool backgroundProbe = false)
     {
         using var activity = AppTelemetry.Source.StartActivity("warehouse_gateway.command", ActivityKind.Client);
         activity?.SetTag("gateway.id", id);
@@ -143,7 +144,7 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
         try
         {
             (reply, error) = sessions.Find(warehouseId, id) is { } session
-                ? await session.ExecuteAsync(command, sendBody, ct)
+                ? await session.ExecuteAsync(command, sendBody, ct, backgroundProbe)
                 : (null, GatewaySession.Offline());
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -159,7 +160,9 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
         var rootError = error?.Errors.GetValueOrDefault("root")?.FirstOrDefault();
         object? gatewayCode = null;
         rootError?.Args?.TryGetValue("gatewayCode", out gatewayCode);
-        logger.Log(failed ? LogLevel.Warning : LogLevel.Debug,
+        var logLevel = failed && !(backgroundProbe && rootError?.Code == ErrorCode.WarehouseGatewayBusy)
+            ? LogLevel.Warning : LogLevel.Debug;
+        logger.Log(logLevel,
             "Gateway request {GatewayRequestId} via {GatewayId} at warehouse {WarehouseId} completed in {TotalMs} ms: HTTP {PrinterHttpStatus}, code {PrinterCode}, {ResponseBytes} bytes, WMS {WmsStatus} ({WmsCode}), gateway code {GatewayCode}",
             command.RequestId, id, warehouseId, Stopwatch.GetElapsedTime(started).TotalMilliseconds, reply?.StatusCode,
             printerCode, reply?.Body?.Length, error?.Status, rootError?.Code, Redact(gatewayCode as string, checkCode));

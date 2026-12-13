@@ -40,6 +40,7 @@ function PrinterDialog({target, onClose}: PrinterDialogProps) {
   const queryClient = useQueryClient();
   const onSuccess = () => {
     void queryClient.invalidateQueries({queryKey: byOperation("printersGetAll")});
+    void queryClient.invalidateQueries({queryKey: byOperation("printersGetStatuses")});
     onClose();
   };
   const create = useMutation({

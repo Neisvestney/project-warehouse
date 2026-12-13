@@ -145,6 +145,7 @@ import {
   printersDelete,
   printersGetAll,
   printersGetById,
+  printersGetStatuses,
   printersGetWarehouses,
   printersUpdate,
   printOutputAssemble,
@@ -709,6 +710,9 @@ import type {
   PrintersGetByIdData,
   PrintersGetByIdError,
   PrintersGetByIdResponse,
+  PrintersGetStatusesData,
+  PrintersGetStatusesError,
+  PrintersGetStatusesResponse,
   PrintersGetWarehousesData,
   PrintersGetWarehousesError,
   PrintersGetWarehousesResponse,
@@ -1479,10 +1483,11 @@ export const printerConnectionsDiscoverMutation = (
 /**
  * Authenticate to a printer and register or replace its warehouse connection.
  *
- * Returns 422 `printerConnectionRejected` for invalid credentials or incompatible hardware and
- * `printerDeviceNameUnavailable` when the device name is unavailable. Returns 409
- * `printerSerialAlreadyRegistered` when another printer owns the serial and `printerConnectionInUse`
- * when changing an occupied printer's connection.
+ * With an occupied bed, changing the IP through the current gateway requires discovery of the registered serial
+ * at the requested address. Returns 422 `printerConnectionRejected` if discovery does not confirm the address,
+ * credentials are rejected, or the hardware is incompatible, and `printerDeviceNameUnavailable` when the
+ * device name is unavailable. Returns 409 `printerSerialAlreadyRegistered` for a conflicting serial and
+ * `printerConnectionInUse` when an occupied bed prevents a connection change.
  */
 export const printerConnectionsConnectMutation = (
   options?: Partial<Options<PrinterConnectionsConnectData>>,
@@ -1703,6 +1708,33 @@ export const printersCreateMutation = (
   };
   return mutationOptions;
 };
+
+export const printersGetStatusesQueryKey = (options?: Options<PrintersGetStatusesData>) =>
+  createQueryKey("printersGetStatuses", options);
+
+/**
+ * Read device activity and WMS bed occupancy for visible printers.
+ *
+ * Uses the list's view permissions. Missing printers and printers outside the caller's scope are omitted.
+ */
+export const printersGetStatusesOptions = (options?: Options<PrintersGetStatusesData>) =>
+  queryOptions<
+    PrintersGetStatusesResponse,
+    PrintersGetStatusesError,
+    PrintersGetStatusesResponse,
+    ReturnType<typeof printersGetStatusesQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printersGetStatuses({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printersGetStatusesQueryKey(options),
+  });
 
 export const printersGetWarehousesQueryKey = (options?: Options<PrintersGetWarehousesData>) =>
   createQueryKey("printersGetWarehouses", options);

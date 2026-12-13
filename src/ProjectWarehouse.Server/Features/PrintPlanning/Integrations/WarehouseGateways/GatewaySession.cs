@@ -84,13 +84,16 @@ internal sealed class GatewaySession(Guid warehouseId, ILogger logger)
     }
 
     public async Task<(GatewayReply? Reply, AppProblemDetails? Error)> ExecuteAsync(
-        GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody, CancellationToken ct)
+        GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody, CancellationToken ct,
+        bool backgroundProbe = false)
     {
         var queuedAt = Stopwatch.GetTimestamp();
-        if (!await _commandSlot.WaitAsync(TimeSpan.FromSeconds(15), ct))
+        var wait = backgroundProbe ? TimeSpan.Zero : TimeSpan.FromSeconds(15);
+        if (!await _commandSlot.WaitAsync(wait, ct))
         {
-            logger.LogWarning("Gateway request {GatewayRequestId} timed out waiting for the command slot after {QueueMs} ms",
-                command.RequestId, Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds);
+            if (!backgroundProbe)
+                logger.LogWarning("Gateway request {GatewayRequestId} timed out waiting for the command slot after {QueueMs} ms",
+                    command.RequestId, Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds);
             return (null, AppProblems.Conflict(ErrorCode.WarehouseGatewayBusy, "The gateway is processing a command."));
         }
 
@@ -98,7 +101,7 @@ internal sealed class GatewaySession(Guid warehouseId, ILogger logger)
         {
             logger.LogDebug("Gateway request {GatewayRequestId} acquired command slot after {QueueMs} ms",
                 command.RequestId, Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds);
-            return await ExecuteCommandAsync(command, sendBody, ct);
+            return await ExecuteCommandAsync(command, sendBody, ct, backgroundProbe);
         }
         finally
         {
@@ -107,7 +110,8 @@ internal sealed class GatewaySession(Guid warehouseId, ILogger logger)
     }
 
     private async Task<(GatewayReply? Reply, AppProblemDetails? Error)> ExecuteCommandAsync(
-        GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody, CancellationToken ct)
+        GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody, CancellationToken ct,
+        bool backgroundProbe)
     {
         WebSocket socket;
         var pending = new PendingCommand(command);
@@ -120,7 +124,8 @@ internal sealed class GatewaySession(Guid warehouseId, ILogger logger)
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(command.TimeoutMs);
+        // Give the gateway time to report its own printer timeout before closing the session.
+        timeout.CancelAfter(command.TimeoutMs + (backgroundProbe ? 2000 : 0));
         var stage = "send command";
         var started = Stopwatch.GetTimestamp();
         try

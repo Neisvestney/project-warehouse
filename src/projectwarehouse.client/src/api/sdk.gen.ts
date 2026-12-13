@@ -412,6 +412,9 @@ import type {
   PrintersGetByIdData,
   PrintersGetByIdErrors,
   PrintersGetByIdResponses,
+  PrintersGetStatusesData,
+  PrintersGetStatusesErrors,
+  PrintersGetStatusesResponses,
   PrintersGetWarehousesData,
   PrintersGetWarehousesErrors,
   PrintersGetWarehousesResponses,
@@ -1078,10 +1081,11 @@ export const printerConnectionsDiscover = <ThrowOnError extends boolean = false>
 /**
  * Authenticate to a printer and register or replace its warehouse connection.
  *
- * Returns 422 `printerConnectionRejected` for invalid credentials or incompatible hardware and
- * `printerDeviceNameUnavailable` when the device name is unavailable. Returns 409
- * `printerSerialAlreadyRegistered` when another printer owns the serial and `printerConnectionInUse`
- * when changing an occupied printer's connection.
+ * With an occupied bed, changing the IP through the current gateway requires discovery of the registered serial
+ * at the requested address. Returns 422 `printerConnectionRejected` if discovery does not confirm the address,
+ * credentials are rejected, or the hardware is incompatible, and `printerDeviceNameUnavailable` when the
+ * device name is unavailable. Returns 409 `printerSerialAlreadyRegistered` for a conflicting serial and
+ * `printerConnectionInUse` when an occupied bed prevents a connection change.
  */
 export const printerConnectionsConnect = <ThrowOnError extends boolean = false>(
   options: Options<PrinterConnectionsConnectData, ThrowOnError>,
@@ -1175,6 +1179,20 @@ export const printersCreate = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * Read device activity and WMS bed occupancy for visible printers.
+ *
+ * Uses the list's view permissions. Missing printers and printers outside the caller's scope are omitted.
+ */
+export const printersGetStatuses = <ThrowOnError extends boolean = false>(
+  options?: Options<PrintersGetStatusesData, ThrowOnError>,
+): RequestResult<PrintersGetStatusesResponses, PrintersGetStatusesErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    PrintersGetStatusesResponses,
+    PrintersGetStatusesErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/printers/statuses", ...options});
 
 /**
  * List warehouse choices in the print planning module.
