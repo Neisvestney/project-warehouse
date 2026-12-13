@@ -257,6 +257,7 @@ function DemandWorkspace({
         title="Создать потребность"
         busy={create.isPending}
         onClose={onCloseCreate}
+        urlDriven
       >
         {(target) => (
           <CreateDemandContent

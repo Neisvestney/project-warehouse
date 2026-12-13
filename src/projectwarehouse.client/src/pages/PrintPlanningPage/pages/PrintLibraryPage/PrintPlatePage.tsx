@@ -100,7 +100,7 @@ function PlatePage({id}: {id: string}) {
     return isNotFoundError(plate.error) ? <NotFound /> : <QueryError error={plate.error} />;
   }
 
-  const title = plate.data?.name ?? "Печатная плата";
+  const title = plate.data?.name ?? "Нарезка";
   return (
     <Stack spacing={2}>
       <AppBreadcrumbs
@@ -139,7 +139,7 @@ function PlatePage({id}: {id: string}) {
           )
         }
       />
-      <PrintList query={versions} {...pagination} empty="Версий платы пока нет">
+      <PrintList query={versions} {...pagination} empty="У нарезки пока нет версий">
         {(version) => (
           <VersionRow
             version={version}

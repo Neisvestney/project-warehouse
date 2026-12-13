@@ -18,6 +18,7 @@ import {
 } from "@mui/material";
 import ArchiveIcon from "@mui/icons-material/Archive";
 import Inventory2Icon from "@mui/icons-material/Inventory2";
+import PrecisionManufacturingIcon from "@mui/icons-material/PrecisionManufacturing";
 import LayersIcon from "@mui/icons-material/Layers";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 import StarIcon from "@mui/icons-material/Star";
@@ -153,6 +154,13 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
     (v) => String(v),
   );
 
+  const [onlyPrintable, setOnlyPrintable] = useSyncedWithQueryAndStorageState<boolean>(
+    "printable",
+    "stockForecast.printable",
+    (q) => q === "true",
+    (v) => String(v),
+  );
+
   const [filterWarehouseId, setFilterWarehouseId] = useSyncedWithQueryAndStorageState<
     string | null
   >(
@@ -184,6 +192,23 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
   );
 
   const effectiveWarehouseId = warehouseId ?? filterWarehouseId;
+  const {features} = useAuth();
+  const canPlanPrint = useHasWarehousePermission(
+    printPlanningManage,
+    printPlanningManageAssigned,
+    effectiveWarehouseId,
+  );
+  const canReadForecastStatistics = useHasWarehousePermission(
+    "statistics.view",
+    "statistics.view_assigned",
+    effectiveWarehouseId,
+  );
+  const showPrintableFilter =
+    !!features?.printPlanning &&
+    canPlanPrint &&
+    canReadForecastStatistics &&
+    !!effectiveWarehouseId;
+  const effectiveOnlyPrintable = showPrintableFilter && onlyPrintable;
 
   const [consumptionFromVariations, setConsumptionFromVariations] =
     useSyncedWithQueryAndStorageState<boolean>(
@@ -209,6 +234,7 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
       IsArchived: isArchived ?? undefined,
       IsVariation: effectiveIsVariation ?? undefined,
       OnlyWarnings: onlyWarnings || undefined,
+      OnlyPrintable: effectiveOnlyPrintable || undefined,
       AccountForAssembly: accountForAssembly,
       AccountForAllOrders: accountForAllOrders,
       AccountForInTransit: accountForInTransit,
@@ -224,6 +250,7 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
       isArchived,
       effectiveIsVariation,
       onlyWarnings,
+      effectiveOnlyPrintable,
       accountForAssembly,
       accountForAllOrders,
       accountForInTransit,
@@ -248,19 +275,8 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
 
   const data = noItemTypes ? undefined : queryData;
   const hasVariationRows = data?.items.items.some((row) => row.members) ?? false;
-  const {features} = useAuth();
-  const canPlanPrint = useHasWarehousePermission(
-    printPlanningManage,
-    printPlanningManageAssigned,
-    effectiveWarehouseId ?? undefined,
-  );
-  const canReadForecastStatistics = useHasWarehousePermission(
-    "statistics.view",
-    "statistics.view_assigned",
-    effectiveWarehouseId ?? undefined,
-  );
   const printItemIds =
-    features?.printPlanning && canPlanPrint && canReadForecastStatistics
+    showPrintableFilter && !effectiveOnlyPrintable
       ? [
           ...new Set(
             (data?.items.items ?? [])
@@ -281,7 +297,7 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
   });
   const printable = new Set(eligible.flatMap((response) => response.data ?? []));
   const printLink = (row: StockForecastRowDto) =>
-    effectiveWarehouseId && printable.has(row.catalogItemId)
+    effectiveWarehouseId && (effectiveOnlyPrintable || printable.has(row.catalogItemId))
       ? `/print-planning/demands?warehouseId=${effectiveWarehouseId}&catalogItemId=${row.catalogItemId}`
       : undefined;
 
@@ -407,6 +423,7 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
               isArchived !== false,
               isVariation !== null,
               onlyWarnings,
+              effectiveOnlyPrintable,
             ].filter(Boolean).length
           }
           // The warehouse stays: the forecast needs one, so it is not counted as a filter
@@ -416,7 +433,22 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
             setIsArchived(false);
             setIsVariation(null);
             setOnlyWarnings(false);
+            if (showPrintableFilter) setOnlyPrintable(false);
           }}
+          actions={
+            <Tooltip title="Только предупреждения">
+              <ToggleButton
+                size="small"
+                value="onlyWarnings"
+                aria-label="Только предупреждения"
+                selected={onlyWarnings}
+                onChange={() => setOnlyWarnings(!onlyWarnings)}
+                sx={{width: 40, p: 0}}
+              >
+                <WarningAmberIcon fontSize="small" />
+              </ToggleButton>
+            </Tooltip>
+          }
         >
           {showWarehouseFilter && (
             <WarehousesSelect
@@ -437,7 +469,7 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
           <CatalogTagsFilter
             value={tagFilter}
             onChange={setTagFilter}
-            sx={{minWidth: 220, maxWidth: 420, flexGrow: 1}}
+            sx={{minWidth: 220, flexGrow: 1}}
           />
 
           <ToggleButtonGroup
@@ -472,16 +504,20 @@ function ForecastBasePage({title, warehouseId}: ForecastBasePageProps) {
             </ToggleButton>
           </ToggleButtonGroup>
 
-          <ToggleButton
-            size="small"
-            value="onlyWarnings"
-            selected={onlyWarnings}
-            onChange={() => setOnlyWarnings(!onlyWarnings)}
-            sx={{gap: 0.5}}
-          >
-            <WarningAmberIcon fontSize="small" />
-            Только предупреждения
-          </ToggleButton>
+          {showPrintableFilter && (
+            <Tooltip describeChild title="Только товары, которые можно напечатать на этом складе">
+              <ToggleButton
+                size="small"
+                value="onlyPrintable"
+                selected={effectiveOnlyPrintable}
+                onChange={() => setOnlyPrintable(!onlyPrintable)}
+                sx={{gap: 0.5}}
+              >
+                <PrecisionManufacturingIcon fontSize="small" />
+                3D-печать
+              </ToggleButton>
+            </Tooltip>
+          )}
         </FiltersBar>
 
         <Stack direction="row" sx={{alignItems: "center", flexWrap: "wrap"}} spacing={1}>

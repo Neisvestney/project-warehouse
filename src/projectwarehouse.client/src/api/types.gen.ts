@@ -14528,6 +14528,10 @@ export type StockForecastGetListData = {
      */
     OnlyWarnings?: boolean;
     /**
+     * Keeps active products whose recipe can be printed on the selected warehouse's printers.
+     */
+    OnlyPrintable?: boolean;
+    /**
      * Reserves the not-yet-fulfilled quantity of items on orders currently in `Assembly` against
      * stock, as if it were already spoken for. A Bundle component is exploded into its own components
      * recursively; a Variation slot follows the latest assembly of the same item on this warehouse, and

@@ -108,7 +108,7 @@ function PrintRunSearch({search, onChange}: {search: string; onChange: (value: s
   const [value, setValue] = useDebouncedLocalState(search, onChange);
   return (
     <SearchInput
-      label="Название платы"
+      label="Название нарезки"
       value={value}
       onChange={(text) => setValue(text.slice(0, 200))}
     />

@@ -257,7 +257,7 @@ export default function PrintRunAssignmentForm({
           <Controller
             control={form.control}
             name="plateVersionId"
-            rules={{required: "Выберите версию платы"}}
+            rules={{required: "Выберите версию нарезки"}}
             render={({field}) => (
               <Autocomplete
                 value={field.value}
@@ -275,7 +275,7 @@ export default function PrintRunAssignmentForm({
                 }}
                 noOptionsText="Совместимые версии не найдены"
                 loadingText="Поиск версий…"
-                renderInput={(params) => <TextField {...params} label="Версия платы" />}
+                renderInput={(params) => <TextField {...params} label="Версия нарезки" />}
               />
             )}
           />

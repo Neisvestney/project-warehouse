@@ -51,7 +51,7 @@ export default function PrintLibraryPage() {
           scrollButtons="auto"
           aria-label="Разделы библиотеки печати"
         >
-          <Tab value="plates" label="Платы" />
+          <Tab value="plates" label="Нарезки" />
           <Tab value="parts" label="Детали" />
           <Tab value="recipes" label="Состав товаров" />
         </Tabs>
@@ -120,13 +120,13 @@ function PlatesTab({canEdit}: {canEdit: boolean}) {
               startIcon={<AddIcon />}
               onClick={() => setCreateOpen(true)}
             >
-              Создать плату
+              Создать нарезку
             </Button>
           )
         }
       >
         <SearchInput
-          label="Плата"
+          label="Нарезка"
           value={search}
           onChange={(value) => setSearch(value.slice(0, 200))}
           sx={{minWidth: 200, flexGrow: 1}}
@@ -135,7 +135,7 @@ function PlatesTab({canEdit}: {canEdit: boolean}) {
       <PrintList
         query={query}
         {...pagination}
-        empty={search ? "Платы не найдены" : "Плат пока нет"}
+        empty={search ? "Нарезки не найдены" : "Нарезок пока нет"}
       >
         {(plate) => (
           <Stack
@@ -168,7 +168,7 @@ function PlatesTab({canEdit}: {canEdit: boolean}) {
       </PrintList>
       <ConfirmDialog
         open={deleteTarget !== null}
-        title="Удалить плату?"
+        title="Удалить нарезку?"
         confirmText="Удалить"
         confirmColor="error"
         isPending={remove.isPending}
@@ -176,13 +176,13 @@ function PlatesTab({canEdit}: {canEdit: boolean}) {
         onConfirm={() => deleteTarget && remove.mutate({path: {id: deleteTarget.id}})}
       >
         <Stack spacing={1}>
-          <Typography>Плата «{deleteTarget?.name}» будет удалена из библиотеки.</Typography>
+          <Typography>Нарезка «{deleteTarget?.name}» будет удалена из библиотеки.</Typography>
           {remove.isError && <Alert severity="error">{extractErrorMessage(remove.error)}</Alert>}
         </Stack>
       </ConfirmDialog>
       <PrintFormDialog
         target={createOpen ? true : null}
-        title="Новая плата"
+        title="Новая нарезка"
         busy={create.isPending}
         onClose={() => setCreateOpen(false)}
       >

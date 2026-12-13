@@ -9680,7 +9680,7 @@ export const stockForecastGetListQueryKey = (options?: Options<StockForecastGetL
  *
  * Query params come from `StockForecastListRequest`: `warehouseId` (required),
  * `searchString`, `catalogItemTypes`, `tagIds`, `excludedTagIds`, `isArchived`, `isVariation`,
- * `onlyWarnings`, `sortBy` (default `default`), `sortOrder`, plus `page`
+ * `onlyWarnings`, `onlyPrintable`, `sortBy` (default `default`), `sortOrder`, plus `page`
  * (default 1) and `pageSize` (default 20, max 200). Window, averaging mode and time zone are
  * warehouse settings and are not accepted here; the applied values come back on the response so the
  * client can label them.
@@ -9689,6 +9689,8 @@ export const stockForecastGetListQueryKey = (options?: Options<StockForecastGetL
  * carrying them in `members`. Without `isVariation` an item nested in a variation row of the
  * result is not repeated as a row of its own.
  * `onlyWarnings` keeps `outOfStock` and `warning`.
+ * `onlyPrintable` keeps products eligible for print demands; it requires the print planning
+ * module and permission to manage print demands on the warehouse.
  * Requires `statistics.view` or `statistics.view_assigned`, and view access to the
  * warehouse itself (`warehouses.view` / `warehouses.view_assigned`): another warehouse
  * answers 403 `warehouseNotAssigned` rather than an empty page, and a caller with neither
@@ -9725,7 +9727,7 @@ export const stockForecastGetListInfiniteQueryKey = (
  *
  * Query params come from `StockForecastListRequest`: `warehouseId` (required),
  * `searchString`, `catalogItemTypes`, `tagIds`, `excludedTagIds`, `isArchived`, `isVariation`,
- * `onlyWarnings`, `sortBy` (default `default`), `sortOrder`, plus `page`
+ * `onlyWarnings`, `onlyPrintable`, `sortBy` (default `default`), `sortOrder`, plus `page`
  * (default 1) and `pageSize` (default 20, max 200). Window, averaging mode and time zone are
  * warehouse settings and are not accepted here; the applied values come back on the response so the
  * client can label them.
@@ -9734,6 +9736,8 @@ export const stockForecastGetListInfiniteQueryKey = (
  * carrying them in `members`. Without `isVariation` an item nested in a variation row of the
  * result is not repeated as a row of its own.
  * `onlyWarnings` keeps `outOfStock` and `warning`.
+ * `onlyPrintable` keeps products eligible for print demands; it requires the print planning
+ * module and permission to manage print demands on the warehouse.
  * Requires `statistics.view` or `statistics.view_assigned`, and view access to the
  * warehouse itself (`warehouses.view` / `warehouses.view_assigned`): another warehouse
  * answers 403 `warehouseNotAssigned` rather than an empty page, and a caller with neither

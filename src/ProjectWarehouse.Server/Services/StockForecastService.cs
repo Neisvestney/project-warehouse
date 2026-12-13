@@ -4,6 +4,7 @@ using AutoMapper.QueryableExtensions;
 using Microsoft.EntityFrameworkCore;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Services;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Models.Analytics;
@@ -48,7 +49,8 @@ public class StockForecastService(
         bool OnlyWarnings = false,
         bool? IsVariation = null,
         bool HideVariationMembers = false,
-        bool ConsumptionFromVariations = false);
+        bool ConsumptionFromVariations = false,
+        bool OnlyPrintable = false);
 
     /// <summary>A computed row before it is sorted; the catalog fields are the sort keys.</summary>
     private sealed record ForecastEntry(
@@ -77,7 +79,8 @@ public class StockForecastService(
         var filter = new CatalogFilter(
             request.SearchString, request.CatalogItemTypes, request.TagIds, request.ExcludedTagIds, request.IsArchived,
             request.OnlyWarnings, request.IsVariation, HideVariationMembers: request.IsVariation is null,
-            ConsumptionFromVariations: request.IsVariation == false && request.ConsumptionFromVariations);
+            ConsumptionFromVariations: request.IsVariation == false && request.ConsumptionFromVariations,
+            OnlyPrintable: request.OnlyPrintable);
 
         var source = await SourceForAsync(user, warehouseId, ct);
         var computed = await ComputeAsync(
@@ -273,7 +276,7 @@ public class StockForecastService(
         var fromUtc = DateTime.SpecifyKind(from.ToDateTime(TimeOnly.MinValue) - offset, DateTimeKind.Utc);
         var toUtc = DateTime.SpecifyKind(today.AddDays(1).ToDateTime(TimeOnly.MinValue) - offset, DateTimeKind.Utc);
 
-        var variations = filter.IsVariation == false
+        var variations = filter.IsVariation == false || filter.OnlyPrintable
             ? []
             : await LoadVariationsAsync(filter, restrictToIds, ct);
 
@@ -336,7 +339,7 @@ public class StockForecastService(
             : candidateIds.Where(id => restrictToIds is null || restrictToIds.Contains(id)).ToList();
         var items = physicalCandidates.Count == 0
             ? []
-            : await LoadCatalogItemsAsync(physicalCandidates, filter, ct);
+            : await LoadCatalogItemsAsync(physicalCandidates, filter, source.WarehouseId, ct);
 
         var overrideIds = items.Select(i => i.Id)
             .Concat(liveVariations.SelectMany(v => v.MemberIds.Append(v.Row.Id)))
@@ -868,7 +871,7 @@ public class StockForecastService(
     }
 
     private async Task<List<CatalogRow>> LoadCatalogItemsAsync(
-        IReadOnlyList<Guid> candidateIds, CatalogFilter filter, CancellationToken ct)
+        IReadOnlyList<Guid> candidateIds, CatalogFilter filter, Guid warehouseId, CancellationToken ct)
     {
         var query = ApplyCommonFilter(
             db.CatalogItems
@@ -878,6 +881,12 @@ public class StockForecastService(
 
         if (filter.Types is { Count: > 0 } types)
             query = query.Where(c => types.Contains(c.Type));
+
+        if (filter.OnlyPrintable)
+        {
+            var printableIds = db.EligiblePrintRecipes(warehouseId).Select(recipe => recipe.Id);
+            query = query.Where(c => printableIds.Contains(c.Id));
+        }
 
         return await query
             .Select(c => new CatalogRow(c.Id, c.Type, c.Name, c.FullName, c.Article))

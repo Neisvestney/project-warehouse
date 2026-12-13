@@ -38,6 +38,9 @@ public class StockForecastListRequest
     /// <summary>Leaves only <c>OutOfStock</c> and <c>Warning</c>.</summary>
     public bool OnlyWarnings { get; init; }
 
+    /// <summary>Keeps active products whose recipe can be printed on the selected warehouse's printers.</summary>
+    public bool OnlyPrintable { get; init; }
+
     /// <summary>
     /// Reserves the not-yet-fulfilled quantity of items on orders currently in <c>Assembly</c> against
     /// stock, as if it were already spoken for. A Bundle component is exploded into its own components

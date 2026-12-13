@@ -1,7 +1,10 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning;
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Access;
 using ProjectWarehouse.Server.Models.Forecast;
@@ -11,7 +14,8 @@ namespace ProjectWarehouse.Server.Controllers;
 
 [Route("api/stock-forecast")]
 [TimeZoneAware]
-public class StockForecastController(IStockForecastService forecast, EntityAccessRegistry access)
+public class StockForecastController(IStockForecastService forecast, EntityAccessRegistry access,
+    IOptions<PrintPlanningOptions> printPlanning)
     : AppControllerBase
 {
     /// <summary>How many items may be asked for at once by the point-lookup endpoint.</summary>
@@ -23,7 +27,7 @@ public class StockForecastController(IStockForecastService forecast, EntityAcces
     /// <remarks>
     /// Query params come from <c>StockForecastListRequest</c>: <c>warehouseId</c> (required),
     /// <c>searchString</c>, <c>catalogItemTypes</c>, <c>tagIds</c>, <c>excludedTagIds</c>, <c>isArchived</c>, <c>isVariation</c>,
-    /// <c>onlyWarnings</c>, <c>sortBy</c> (default <c>default</c>), <c>sortOrder</c>, plus <c>page</c>
+    /// <c>onlyWarnings</c>, <c>onlyPrintable</c>, <c>sortBy</c> (default <c>default</c>), <c>sortOrder</c>, plus <c>page</c>
     /// (default 1) and <c>pageSize</c> (default 20, max 200). Window, averaging mode and time zone are
     /// warehouse settings and are not accepted here; the applied values come back on the response so the
     /// client can label them.
@@ -32,6 +36,8 @@ public class StockForecastController(IStockForecastService forecast, EntityAcces
     /// carrying them in <c>members</c>. Without <c>isVariation</c> an item nested in a variation row of the
     /// result is not repeated as a row of its own.
     /// <c>onlyWarnings</c> keeps <c>outOfStock</c> and <c>warning</c>.
+    /// <c>onlyPrintable</c> keeps products eligible for print demands; it requires the print planning
+    /// module and permission to manage print demands on the warehouse.
     /// Requires <c>statistics.view</c> or <c>statistics.view_assigned</c>, and view access to the
     /// warehouse itself (<c>warehouses.view</c> / <c>warehouses.view_assigned</c>): another warehouse
     /// answers 403 <c>warehouseNotAssigned</c> rather than an empty page, and a caller with neither
@@ -48,7 +54,15 @@ public class StockForecastController(IStockForecastService forecast, EntityAcces
         [FromQuery] [Range(1, 200)] int pageSize = 20,
         CancellationToken ct = default)
     {
-        if (await CheckReadAsync(request.WarehouseId!.Value, ct) is { } denied) return denied;
+        var warehouseId = request.WarehouseId!.Value;
+        if (await CheckReadAsync(warehouseId, ct) is { } denied) return denied;
+
+        if (request.OnlyPrintable)
+        {
+            if (!printPlanning.Value.Enabled) return Forbidden();
+            if (AccessError(await access.For<PrintDemand>().CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct))
+                is { } printDenied) return printDenied;
+        }
 
         try
         {

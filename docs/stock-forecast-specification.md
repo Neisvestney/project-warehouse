@@ -503,11 +503,16 @@ Override пишется под `AppEntityType.CatalogItem` с `action` `forecast
 | `PUT` | `/api/stock-forecast/overrides` | Upsert / удаление override товара |
 
 `GET /api/stock-forecast` — параметры: обязательный `warehouseId`, пагинация (`page`, `pageSize` до 200),
-`searchString`, `catalogItemTypes`, `tagIds`, `excludedTagIds`, `isArchived`, `onlyWarnings`, `accountForAssembly`,
+`searchString`, `catalogItemTypes`, `tagIds`, `excludedTagIds`, `isArchived`, `onlyWarnings`, `onlyPrintable`, `accountForAssembly`,
 `accountForAllOrders`, `accountForInTransit`, `sortBy`, `sortOrder`. `onlyWarnings` оставляет `OutOfStock` и `Warning`. Окна, режима усреднения и часового пояса в
 параметрах **нет** — все три читаются из настроек склада; применённые значения возвращаются в ответе, чтобы UI
 мог их подписать. Отсутствующий `warehouseId` — `422 required`, несуществующий — `422 warehouseNotFound`, оба на
 поле `warehouseId`.
+
+`onlyPrintable` оставляет отдельные активные товары, для которых можно создать потребность в печати
+на выбранном складе. Для каждой детали состава нужна действующая опубликованная версия нарезки
+с совместимым активным принтером на складе. Фильтр применяется до пагинации и сочетается
+с остальными фильтрами. Требуются включённый модуль 3D-печати и право управления печатью по складу.
 
 `accountForAssembly` резервирует под остаток ещё не собранную часть заказов склада в статусе `Assembly`: у
 каждого `AssemblyTaskBoxComponent` берётся `Quantity` за вычетом уже отработанных `AssemblyFulfillment`

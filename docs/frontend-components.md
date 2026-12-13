@@ -1028,7 +1028,10 @@ settings, not page filters, and the response is the only place the client learns
 
 Filters: search (`?search=`), types (`?types=`), tags (`?tags=`), archive toggle (`?archived=`; starts on «Активные», `?archived=null` shows everything, as on `CatalogPage`),
 «Товары» / «Вариации» (`?variations=`, both by default; sent as `isVariation`) and
-«Только предупреждения» (`?warnings=true`, keeps `outOfStock` and `warning`). The type filter narrows
+the warning icon at the right edge with the «Только предупреждения» tooltip (`?warnings=true`, keeps `outOfStock` and `warning`).
+«3D-печать» (`?printable=true`) keeps individual products eligible for print demands at the selected warehouse.
+The control is available when the print module is enabled and the user can manage print demands on that warehouse.
+The type filter narrows
 physical rows only, so an empty type selection leaves just the variations; combined with «Товары» it disables
 the query, as on the other catalog-filtered pages.
 

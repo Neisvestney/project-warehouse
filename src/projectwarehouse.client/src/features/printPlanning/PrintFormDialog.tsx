@@ -8,6 +8,7 @@ type Props<T extends NonNullable<unknown>> = {
   title: string;
   busy: boolean;
   onClose: () => void;
+  urlDriven?: boolean;
   children: (target: T) => ReactNode;
 };
 
@@ -16,10 +17,11 @@ export default function PrintFormDialog<T extends NonNullable<unknown>>({
   title,
   busy,
   onClose,
+  urlDriven = false,
   children,
 }: Props<T>) {
   const [shown, release] = useRetainedValue(target);
-  useBackClosable(target !== null, onClose, {blockBack: busy});
+  useBackClosable(target !== null && !urlDriven, onClose, {blockBack: busy});
 
   return (
     <Dialog

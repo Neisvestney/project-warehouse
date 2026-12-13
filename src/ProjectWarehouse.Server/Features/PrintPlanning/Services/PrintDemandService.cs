@@ -23,13 +23,13 @@ public sealed class PrintDemandService(
 {
     public async Task<IReadOnlyList<Guid>> GetEligibleItemsAsync(
         Guid warehouseId, IReadOnlyCollection<Guid> itemIds, CancellationToken ct) =>
-        await EligibleRecipes(warehouseId).Where(recipe => itemIds.Contains(recipe.Id))
+        await db.EligiblePrintRecipes(warehouseId).Where(recipe => itemIds.Contains(recipe.Id))
             .Select(recipe => recipe.Id).ToListAsync(ct);
 
     public async Task<(PrintDemandDefaults? Value, AppProblemDetails? Error)> GetDefaultsAsync(
         ClaimsPrincipal user, Guid warehouseId, Guid itemId, CancellationToken ct)
     {
-        var product = await EligibleRecipes(warehouseId).Where(recipe => recipe.Id == itemId)
+        var product = await db.EligiblePrintRecipes(warehouseId).Where(recipe => recipe.Id == itemId)
             .Select(recipe => new { Name = recipe.CatalogItem.FullName }).SingleOrDefaultAsync(ct);
         if (product is null)
             return (null, IneligibleProduct());
@@ -58,7 +58,7 @@ public sealed class PrintDemandService(
             return (null, WarehouseMissing());
 
         await locks.LockAsync<CatalogItem>(request.CatalogItemId, ct);
-        if (!await EligibleRecipes(warehouseId).AnyAsync(recipe => recipe.Id == request.CatalogItemId, ct))
+        if (!await db.EligiblePrintRecipes(warehouseId).AnyAsync(recipe => recipe.Id == request.CatalogItemId, ct))
             return (null, IneligibleProduct());
 
         var stock = await inventory.GetCurrentStockAsync([warehouseId], warehouseId, null, null, [request.CatalogItemId], ct);
@@ -186,19 +186,6 @@ public sealed class PrintDemandService(
             runRows.Select(row => row.RunId!.Value).Distinct().Order().ToList(), today, zone);
     }
 
-    private IQueryable<PrintProductRecipe> EligibleRecipes(Guid warehouseId)
-    {
-        var versions = CompatibleVersions(warehouseId);
-        return db.PrintProductRecipes.Where(recipe => !recipe.CatalogItem.IsArchived && recipe.Components.Any() &&
-            recipe.Components.All(part => versions.Any(version => version.Outputs.Any(output => output.PartId == part.PartId))));
-    }
-
-    private IQueryable<PrintPlateVersion> CompatibleVersions(Guid warehouseId) => db.PrintPlateVersions.Where(version =>
-        version.PublishedAt != null && version.RetiredAt == null && version.DurationMinutes > 0 &&
-        (version.AnyPrinter
-            ? db.PrintPrinters.Any(printer => printer.WarehouseId == warehouseId && printer.IsActive)
-            : version.CompatiblePrinters.Any(link => link.Printer.WarehouseId == warehouseId && link.Printer.IsActive)));
-
     private async Task<IReadOnlyList<PrintVersionCandidate>> LoadCandidatesAsync(
         Guid warehouseId, IReadOnlyCollection<Guid> partIds, IReadOnlyCollection<Guid>? lockedPrinters,
         WarehousePrintSettings settings, CancellationToken ct)
@@ -211,7 +198,7 @@ public sealed class PrintDemandService(
         if (active.Count == 0 || partIds.Count == 0)
             return [];
 
-        var versions = await CompatibleVersions(warehouseId).AsSplitQuery()
+        var versions = await db.CompatiblePrintVersions(warehouseId).AsSplitQuery()
             .Where(version => version.Outputs.Any(output => partIds.Contains(output.PartId)))
             .Select(version => new
             {

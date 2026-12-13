@@ -119,12 +119,12 @@ export const entitiesTypes: Record<AppEntityType, EntityTypeConfig> = {
   },
   printPlate: {
     linkTemplate: "/print-planning/library/plates/{id}",
-    typeName: "Печатная плата",
+    typeName: "Нарезка",
     icon: <ViewInArOutlinedIcon />,
   },
   printPlateVersion: {
     linkTemplate: "/print-planning/library",
-    typeName: "Версия печатной платы",
+    typeName: "Версия нарезки",
     icon: <ViewInArOutlinedIcon />,
   },
   printRun: {
