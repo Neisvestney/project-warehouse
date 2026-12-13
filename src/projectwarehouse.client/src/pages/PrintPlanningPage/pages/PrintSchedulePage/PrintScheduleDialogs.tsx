@@ -159,15 +159,30 @@ type TaskProps = {
   error?: string;
   onClose: () => void;
   onConfirm: (action: Action, outcome: PrintRunOutcome, remote?: boolean) => void;
+  onNotStarted: (run: PrintRunDto) => void;
 };
 
-export function PrintTaskDialog({action, busy, error, onClose, onConfirm}: TaskProps) {
+export function PrintTaskDialog({
+  action,
+  busy,
+  error,
+  onClose,
+  onConfirm,
+  onNotStarted,
+}: TaskProps) {
   return (
-    <PrintFormDialog target={action} title="Подтверждение задачи" busy={busy} onClose={onClose}>
+    <PrintFormDialog
+      target={action}
+      title={
+        action?.task.kind === "reconcileRun" ? "Сверка состояния печати" : "Подтверждение задачи"
+      }
+      busy={busy}
+      onClose={onClose}
+    >
       {(selected) => (
         <TaskForm
           key={`${selected.task.kind}:${selected.run.id}`}
-          {...{busy, error, onClose, onConfirm}}
+          {...{busy, error, onClose, onConfirm, onNotStarted}}
           action={selected}
         />
       )}
@@ -181,8 +196,10 @@ function TaskForm({
   error,
   onClose,
   onConfirm,
+  onNotStarted,
 }: Omit<TaskProps, "action"> & {action: Action}) {
-  const [outcome, setOutcome] = useState<PrintRunOutcome>("completed");
+  const isReview = action.task.kind === "reconcileRun";
+  const [outcome, setOutcome] = useState<PrintRunOutcome | "">(isReview ? "" : "completed");
   const canStartRemotely = action.task.kind === "start" && action.run.canStartRemotely;
   return (
     <>
@@ -208,7 +225,13 @@ function TaskForm({
           {action.task.kind === "releaseBed" && (
             <Typography>Подтвердите, что стол свободен.</Typography>
           )}
-          {action.task.kind === "recordOutcome" && (
+          {isReview && (
+            <Typography>
+              Проверьте состояние принтера, стол и историю задания. Если этот прогон не печатался и
+              стол свободен, верните его в очередь. Если печать закончилась, укажите её исход.
+            </Typography>
+          )}
+          {(action.task.kind === "recordOutcome" || isReview) && (
             <TextField
               select
               label="Исход прогона"
@@ -224,22 +247,31 @@ function TaskForm({
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
-      <DialogActions>
+      <DialogActions sx={{flexWrap: "wrap"}}>
         <Button disabled={busy} onClick={onClose}>
           Отмена
         </Button>
+        {isReview && !action.run.observedPrintingAt && (
+          <Button disabled={busy} onClick={() => onNotStarted(action.run)}>
+            Печать не началась
+          </Button>
+        )}
         <Button
           variant={canStartRemotely ? "outlined" : "contained"}
-          disabled={busy}
-          onClick={() => onConfirm(action, outcome)}
+          disabled={busy || !outcome}
+          onClick={() => outcome && onConfirm(action, outcome)}
         >
-          {action.task.kind === "start" ? "Занять стол для ручного запуска" : "Подтвердить"}
+          {action.task.kind === "start"
+            ? "Занять стол для ручного запуска"
+            : isReview
+              ? "Зафиксировать исход"
+              : "Подтвердить"}
         </Button>
         {canStartRemotely && (
           <Button
             variant="contained"
             disabled={busy}
-            onClick={() => onConfirm(action, outcome, true)}
+            onClick={() => onConfirm(action, "completed", true)}
           >
             Запустить на принтере
           </Button>

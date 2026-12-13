@@ -224,10 +224,28 @@ public sealed class PrintRunsController(
         return problem is null ? Ok(result) : Problem(problem);
     }
 
+    /// <summary>Return a remote run to the queue after the operator verifies that printing did not begin.</summary>
+    /// <remarks>
+    /// The attempt must still require review, and the printer must report ready. Returns 409
+    /// <c>printRunInvalidState</c> for a different or observed attempt, or <c>printPrinterBedOccupied</c> for a busy printer.
+    /// </remarks>
+    [HttpPost("{id:guid}/confirm-not-started")]
+    [LocksEntity<PrintRun>]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status502BadGateway)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status504GatewayTimeout)]
+    public Task<IActionResult> ConfirmNotStarted(Guid id, ConfirmPrintRunNotStartedRequest request, CancellationToken ct) =>
+        MutateAsync(id, run => flashForge.ConfirmNotStartedAsync(run, request.ExpectedStartedAt.UtcDateTime, ct), ct);
+
     /// <summary>Record completion, cancellation or failure. A started run keeps the bed occupied.</summary>
     /// <remarks>
     /// Before start only cancellation is valid, and it does not occupy the bed.
     /// Returns 409 <c>printRunInvalidState</c> for an outcome unavailable in the current state.
+    /// An expected start time must match the current attempt. When review is required, the attempt must still need it.
     /// </remarks>
     [HttpPost("{id:guid}/outcome")]
     [LocksEntity<PrintRun>]
@@ -236,7 +254,11 @@ public sealed class PrintRunsController(
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public Task<IActionResult> SetOutcome(Guid id, SetPrintRunOutcomeRequest request, CancellationToken ct) =>
-        MutateAsync(id, run => service.SetOutcomeAsync(run, request.Outcome, ct), ct);
+        MutateAsync(id, run => (request.ExpectedStartedAt is { } expected && run.StartedAt != expected.UtcDateTime) ||
+                (request.RequireReview && (request.ExpectedStartedAt is null || !run.RemoteNeedsReview))
+            ? Task.FromResult<AppProblemDetails?>(AppProblems.Conflict(ErrorCode.PrintRunInvalidState,
+                "The print run start attempt or review state has changed."))
+            : service.SetOutcomeAsync(run, request.Outcome, ct), ct);
 
     /// <summary>Cancel pending print runs in one request.</summary>
     /// <remarks>Returns the successful IDs and a separate error for each run that could not be canceled.</remarks>

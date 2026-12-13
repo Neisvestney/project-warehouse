@@ -275,7 +275,11 @@ export default function PrintRunsPage() {
     onError: () => void invalidateRuns(),
   });
   const release = useMutation({...printRunsReleaseBedMutation(), onSuccess: actionSaved});
-  const setOutcome = useMutation({...printRunsSetOutcomeMutation(), onSuccess: actionSaved});
+  const setOutcome = useMutation({
+    ...printRunsSetOutcomeMutation(),
+    onSuccess: actionSaved,
+    onError: () => void invalidateRuns(),
+  });
   const batchCancel = useMutation({
     ...printRunsBatchCancelMutation(),
     meta: {suppressGlobalError: true},
@@ -301,14 +305,19 @@ export default function PrintRunsPage() {
     if (!actionTarget) return;
     const {
       action,
-      run: {id, printerId, plateVersionId},
+      run: {id, printerId, plateVersionId, startedAt},
     } = actionTarget;
     if (action === "start" || action === "startRemote") {
       const body = {expectedPrinterId: printerId, expectedPlateVersionId: plateVersionId};
       if (action === "start") start.mutate({path: {id}, body});
       else startRemote.mutate({path: {id}, body});
     } else if (action === "releaseBed") release.mutate({path: {id}});
-    else setOutcome.mutate({path: {id}, body: {outcome: action}});
+    else {
+      setOutcome.mutate({
+        path: {id},
+        body: {outcome: action, expectedStartedAt: startedAt, requireReview: false},
+      });
+    }
   }
 
   return (

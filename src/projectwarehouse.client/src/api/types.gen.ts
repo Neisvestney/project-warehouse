@@ -1251,6 +1251,10 @@ export type ConfirmPrintAssemblyRequest = {
   quantity: number;
 };
 
+export type ConfirmPrintRunNotStartedRequest = {
+  expectedStartedAt: string;
+};
+
 export type ConnectPrinterRequest = {
   gatewayId: string;
   printerId?: null | string;
@@ -3565,7 +3569,13 @@ export type PrintOperatorTask = {
 };
 
 export type PrintOperatorTaskKind =
-  "start" | "recordOutcome" | "releaseBed" | "inspect" | "assemble" | "finishReceipt";
+  | "start"
+  | "recordOutcome"
+  | "releaseBed"
+  | "inspect"
+  | "assemble"
+  | "finishReceipt"
+  | "reconcileRun";
 
 export type PrintPartBalanceDto = {
   id: string;
@@ -3745,6 +3755,7 @@ export type PrintScheduleDemand = {
   uncoveredQuantity: number;
   lateQuantity: number;
   availableAt: null | string;
+  unconfirmedQuantity: number;
 };
 
 export type PrintScheduleImpact = {
@@ -3756,6 +3767,8 @@ export type PrintScheduleImpact = {
   beforeLateQuantity: number;
   afterLateQuantity: number;
   isNewOrIncreasedDelay: boolean;
+  beforeUnconfirmedQuantity: number;
+  afterUnconfirmedQuantity: number;
 };
 
 export type PrintScheduleIssue =
@@ -4354,6 +4367,8 @@ export type SetPrintPartStockRequest = {
 };
 
 export type SetPrintRunOutcomeRequest = {
+  expectedStartedAt?: null | string;
+  requireReview: boolean;
   outcome: PrintRunOutcome;
 };
 
@@ -7699,6 +7714,63 @@ export type PrintRunsStartRemoteResponses = {
 
 export type PrintRunsStartRemoteResponse =
   PrintRunsStartRemoteResponses[keyof PrintRunsStartRemoteResponses];
+
+export type PrintRunsConfirmNotStartedData = {
+  body: ConfirmPrintRunNotStartedRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/runs/{id}/confirm-not-started";
+};
+
+export type PrintRunsConfirmNotStartedErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+  /**
+   * Bad Gateway
+   */
+  502: AppProblemDetails;
+  /**
+   * Service Unavailable
+   */
+  503: AppProblemDetails;
+  /**
+   * Gateway Timeout
+   */
+  504: AppProblemDetails;
+};
+
+export type PrintRunsConfirmNotStartedError =
+  PrintRunsConfirmNotStartedErrors[keyof PrintRunsConfirmNotStartedErrors];
+
+export type PrintRunsConfirmNotStartedResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunDto;
+};
+
+export type PrintRunsConfirmNotStartedResponse =
+  PrintRunsConfirmNotStartedResponses[keyof PrintRunsConfirmNotStartedResponses];
 
 export type PrintRunsSetOutcomeData = {
   body: SetPrintRunOutcomeRequest;

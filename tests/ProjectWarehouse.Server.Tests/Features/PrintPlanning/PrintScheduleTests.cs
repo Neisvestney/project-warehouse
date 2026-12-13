@@ -119,6 +119,36 @@ public class PrintScheduleTests
         Assert.Equal(At(1, 9, 48), started.Slot!.PrintEndAt);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void UnconfirmedRemoteRunKeepsItsBedAndHasNoDatedOutput(bool unconfirmed, bool needsReview)
+    {
+        var initial = Input(Printer, duration: 30, startedAt: At(1, 9));
+        var tracking = initial with
+        {
+            Run = initial.Run with
+            {
+                TracksPrinterTelemetry = true,
+                RemoteStartUnconfirmed = unconfirmed,
+                RemoteNeedsReview = needsReview,
+            },
+            HasPrintOnlyDuration = true,
+        };
+        var pending = Input(Printer, duration: 15);
+        var work = new PrintSchedulePeriod(At(1, 9), At(1, 17));
+
+        foreach (var now in new[] { At(1, 9, 20), At(1, 10) })
+        {
+            var plan = Planner(now, false, work).Build([tracking, pending], [], true);
+            var slot = Assert.Single(plan, row => row.Input.Run.Id == tracking.Run.Id).Slot!;
+            Assert.Equal(At(1, 9, 40), slot.PrintEndAt);
+            Assert.Null(slot.ReleaseAt);
+            Assert.Null(slot.AvailableAt);
+            Assert.Null(Assert.Single(plan, row => row.Input.Run.Id == pending.Run.Id).Slot);
+        }
+    }
+
     [Fact]
     public void ForwardClockShiftClipsMissingTimeAndFallBackUsesBothOccurrences()
     {

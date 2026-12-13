@@ -221,7 +221,13 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
           const printEnd = Date.parse(slot.printEndAt);
           const release = slot.releaseAt ? Date.parse(slot.releaseAt) : Date.parse(board.endsAt);
           if (begin >= end || release <= start) return null;
-          const active = run.startedAt !== null && run.outcome === null;
+          const unconfirmed = run.remoteStartUnconfirmed || run.remoteNeedsReview;
+          const active = !unconfirmed && run.startedAt !== null && run.outcome === null;
+          const status = run.remoteNeedsReview
+            ? "Требуется сверка"
+            : run.remoteStartUnconfirmed
+              ? "Запуск не подтверждён"
+              : null;
           const progress =
             active &&
             printEnd > printStart &&
@@ -231,7 +237,7 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
           return (
             <Tooltip
               key={run.id}
-              title={`${run.plateName} · v${run.plateVersionNumber} · ${formatter.format(begin)}. ${issues.map((issue) => issueLabels[issue]).join(". ") || reasonLabels[slot.reason]}`}
+              title={`${run.plateName} · v${run.plateVersionNumber} · ${formatter.format(begin)}. ${status ?? (issues.map((issue) => issueLabels[issue]).join(". ") || reasonLabels[slot.reason])}`}
             >
               <Box
                 component="button"
@@ -249,7 +255,11 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
                   borderRadius: 1,
                   border: 1,
                   overflow: "hidden",
-                  borderColor: issues.length ? "error.main" : "primary.main",
+                  borderColor: unconfirmed
+                    ? "warning.main"
+                    : issues.length
+                      ? "error.main"
+                      : "primary.main",
                   bgcolor: alpha(theme.palette.primary.main, 0.18),
                   color: "text.primary",
                   cursor: "pointer",
@@ -258,25 +268,31 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
                   zIndex: selected === run.id ? 2 : undefined,
                 })}
               >
-                <Box
-                  sx={(theme) => ({
-                    position: "absolute",
-                    top: 0,
-                    bottom: 0,
-                    left: 0,
-                    width: `${Math.max(0, (Math.min(end, printEnd) - Math.max(start, begin)) / (Math.min(end, release) - Math.max(start, begin))) * 100}%`,
-                    bgcolor: alpha(theme.palette.primary.main, 0.14),
-                    borderRight: "1px dashed",
-                    borderColor: "primary.main",
-                    pointerEvents: "none",
-                  })}
-                >
-                  {active && (
-                    <Box
-                      sx={{width: `${progress * 100}%`, height: "100%", bgcolor: "action.selected"}}
-                    />
-                  )}
-                </Box>
+                {!unconfirmed && (
+                  <Box
+                    sx={(theme) => ({
+                      position: "absolute",
+                      top: 0,
+                      bottom: 0,
+                      left: 0,
+                      width: `${Math.max(0, (Math.min(end, printEnd) - Math.max(start, begin)) / (Math.min(end, release) - Math.max(start, begin))) * 100}%`,
+                      bgcolor: alpha(theme.palette.primary.main, 0.14),
+                      borderRight: "1px dashed",
+                      borderColor: "primary.main",
+                      pointerEvents: "none",
+                    })}
+                  >
+                    {active && (
+                      <Box
+                        sx={{
+                          width: `${progress * 100}%`,
+                          height: "100%",
+                          bgcolor: "action.selected",
+                        }}
+                      />
+                    )}
+                  </Box>
+                )}
                 <Typography
                   component="span"
                   variant="caption"
@@ -284,6 +300,7 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
                   sx={{position: "relative", display: "block"}}
                 >
                   {run.plateName} · v{run.plateVersionNumber}
+                  {status && ` · ${status}`}
                   {isPinned ? " · закреплён" : ""}
                 </Typography>
               </Box>

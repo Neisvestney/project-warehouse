@@ -66,7 +66,7 @@ internal static class PrintDemandPlanner
             foreach (var component in input.Recipe)
             {
                 var required = (long)remaining * component.Quantity;
-                var kitParts = (long)assigned * component.Quantity;
+                var kitParts = (long)scheduled * component.Quantity;
                 var allocated = Take(partLots[component.PartId], required,
                     (lot, quantity) =>
                     {

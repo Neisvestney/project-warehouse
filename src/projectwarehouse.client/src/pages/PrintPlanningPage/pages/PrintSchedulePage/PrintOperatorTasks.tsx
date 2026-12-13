@@ -12,6 +12,7 @@ const taskLabels: Record<PrintOperatorTaskKind, string> = {
   inspect: "Проверить детали",
   assemble: "Собрать комплекты",
   finishReceipt: "Завершить приёмку",
+  reconcileRun: "Сверить состояние печати",
 };
 
 const futureConditions: Partial<Record<PrintOperatorTaskKind, string>> = {

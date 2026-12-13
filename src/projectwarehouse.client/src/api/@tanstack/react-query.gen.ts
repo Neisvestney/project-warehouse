@@ -173,6 +173,7 @@ import {
   printProductRecipesGetById,
   printProductRecipesSave,
   printRunsBatchCancel,
+  printRunsConfirmNotStarted,
   printRunsCreate,
   printRunsGetAll,
   printRunsGetById,
@@ -791,6 +792,9 @@ import type {
   PrintRunsBatchCancelData,
   PrintRunsBatchCancelError,
   PrintRunsBatchCancelResponse,
+  PrintRunsConfirmNotStartedData,
+  PrintRunsConfirmNotStartedError,
+  PrintRunsConfirmNotStartedResponse,
   PrintRunsCreateData,
   PrintRunsCreateError,
   PrintRunsCreateResponse,
@@ -3230,10 +3234,41 @@ export const printRunsStartRemoteMutation = (
 };
 
 /**
+ * Return a remote run to the queue after the operator verifies that printing did not begin.
+ *
+ * The attempt must still require review, and the printer must report ready. Returns 409
+ * `printRunInvalidState` for a different or observed attempt, or `printPrinterBedOccupied` for a busy printer.
+ */
+export const printRunsConfirmNotStartedMutation = (
+  options?: Partial<Options<PrintRunsConfirmNotStartedData>>,
+): UseMutationOptions<
+  PrintRunsConfirmNotStartedResponse,
+  PrintRunsConfirmNotStartedError,
+  Options<PrintRunsConfirmNotStartedData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsConfirmNotStartedResponse,
+    PrintRunsConfirmNotStartedError,
+    Options<PrintRunsConfirmNotStartedData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsConfirmNotStarted({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
  * Record completion, cancellation or failure. A started run keeps the bed occupied.
  *
  * Before start only cancellation is valid, and it does not occupy the bed.
  * Returns 409 `printRunInvalidState` for an outcome unavailable in the current state.
+ * An expected start time must match the current attempt. When review is required, the attempt must still need it.
  */
 export const printRunsSetOutcomeMutation = (
   options?: Partial<Options<PrintRunsSetOutcomeData>>,

@@ -104,7 +104,8 @@ internal sealed class FlashForgeRunService(
             await locks.LockAsync<PrintRun>(id, ct);
             var run = (await db.PrintRuns.FindAsync([id], ct))!;
             await db.Entry(run).ReloadAsync(ct);
-            if (run.Outcome is not null || run.StartedAt != reservationAt || !run.RemoteStartUnconfirmed)
+            if (run.Outcome is not null || run.StartedAt != reservationAt || !run.RemoteStartUnconfirmed ||
+                run.RemoteNeedsReview)
                 return (await SnapshotAsync(id, ct), (AppProblemDetails?)null);
 
             await locks.LockAsync<Printer>(target.PrinterId, ct);
@@ -124,8 +125,36 @@ internal sealed class FlashForgeRunService(
         }, ct);
     }
 
-    public async Task PollAsync(Guid id, CancellationToken ct)
+    public async Task<AppProblemDetails?> ConfirmNotStartedAsync(PrintRun run, DateTime expectedStartedAt,
+        CancellationToken ct)
     {
+        if (run.StartedAt != expectedStartedAt || run.Outcome is not null || !run.RemoteNeedsReview ||
+            run.RemoteFileName is null || run.ObservedPrintingAt is not null)
+            return InvalidState("This start attempt cannot be returned to the queue.");
+
+        await locks.LockAsync<Printer>(run.PrinterId, ct);
+        var target = await LoadAsync(run.Id, ct);
+        if (target is null || GetCredentials(target.Printer) is not { } credentials)
+            return InvalidState("The printer needs a valid connection to verify that it is ready.");
+        if (await CheckReadyAsync(target, credentials, ct) is { } problem)
+            return problem;
+
+        run.StartedAt = null;
+        run.RemoteFileName = null;
+        run.RemoteStartUnconfirmed = false;
+        run.RemoteNeedsReview = false;
+        run.PlannedStartAt = null;
+        run.IsSchedulePinned = false;
+        run.ScheduleUpdatedAt = null;
+        return null;
+    }
+
+    public Task PollAsync(Guid id, CancellationToken ct) =>
+        db.Database.ExecuteInTransactionAsync("print.forge.reconcile", () => ReconcileAsync(id, ct), ct);
+
+    private async Task ReconcileAsync(Guid id, CancellationToken ct)
+    {
+        await locks.LockAsync<PrintRun>(id, ct);
         var target = await LoadAsync(id, ct);
         if (target is not { StartedAt: { } started, RemoteFileName: { } fileName, Outcome: null })
             return;
@@ -151,38 +180,31 @@ internal sealed class FlashForgeRunService(
             "cancel" => PrintRunOutcome.Canceled,
             _ => (PrintRunOutcome?)null,
         } : null;
-        var review = now - started >= DispatchGrace && !active && terminal is null &&
-            (detail is null || detail.Status == "ready" || !expectedFile);
+        var review = now - started >= DispatchGrace && !active && terminal is null;
         var sawFirstLayer = active && detail is not null && (detail.PrintLayer > 0 || detail.PrintDuration > 0);
         if (terminal is null && !review && !active)
             return;
 
-        await db.Database.ExecuteInTransactionAsync("print.forge.reconcile", async () =>
+        var run = (await db.PrintRuns.FindAsync([id], ct))!;
+        if (terminal is null && (!active || !run.RemoteStartUnconfirmed) && review == run.RemoteNeedsReview &&
+            (!sawFirstLayer || run.ObservedPrintingAt is not null))
+            return;
+
+        var before = await SnapshotAsync(id, ct);
+        if (active || terminal is not null)
+            run.RemoteStartUnconfirmed = false;
+        run.RemoteNeedsReview = review;
+        if (sawFirstLayer && run.ObservedPrintingAt is null)
         {
-            await locks.LockAsync<PrintRun>(id, ct);
-            var run = await db.PrintRuns.FindAsync([id], ct);
-            if (run is null || run.Outcome is not null || run.StartedAt != started || run.RemoteFileName != fileName)
-                return;
-            if (terminal is null && (!active || !run.RemoteStartUnconfirmed) && review == run.RemoteNeedsReview &&
-                (!sawFirstLayer || run.ObservedPrintingAt is not null))
-                return;
+            var elapsed = Math.Clamp(detail!.PrintDuration, 0, Math.Max(0, (now - started).TotalSeconds));
+            run.ObservedPrintingAt = now.AddSeconds(-elapsed);
+        }
+        if (terminal is { } outcome)
+            await runs.SetOutcomeAsync(run, outcome, ct);
 
-            var before = await SnapshotAsync(id, ct);
-            if (active || terminal is not null)
-                run.RemoteStartUnconfirmed = false;
-            run.RemoteNeedsReview = review;
-            if (sawFirstLayer && run.ObservedPrintingAt is null)
-            {
-                var elapsed = Math.Clamp(detail!.PrintDuration, 0, Math.Max(0, (now - started).TotalSeconds));
-                run.ObservedPrintingAt = now.AddSeconds(-elapsed);
-            }
-            if (terminal is { } outcome)
-                await runs.SetOutcomeAsync(run, outcome, ct);
-
-            await SaveAsync(run, before, "flashforge.telemetry", ct);
-            logger.LogInformation("FlashForge run {PrintRunId} reconciled with {PrinterState}, review required: {NeedsReview}",
-                id, detail?.Status, run.RemoteNeedsReview);
-        }, ct);
+        await SaveAsync(run, before, "flashforge.telemetry", ct);
+        logger.LogInformation("FlashForge run {PrintRunId} reconciled with {PrinterState}, review required: {NeedsReview}",
+            id, detail?.Status, run.RemoteNeedsReview);
     }
 
     private async Task<(bool? Acknowledged, AppProblemDetails? Error)> DispatchAsync(

@@ -169,12 +169,15 @@ internal sealed partial class PrintScheduleService(
         var byId = before.ToDictionary(row => row.Demand.Id);
         return after.Select(row => (Row: row, Previous: byId[row.Demand.Id]))
             .Where(pair => pair.Row.UncoveredQuantity != pair.Previous.UncoveredQuantity ||
+                pair.Row.UnconfirmedQuantity != pair.Previous.UnconfirmedQuantity ||
                 pair.Row.LateQuantity != pair.Previous.LateQuantity || pair.Row.AvailableAt != pair.Previous.AvailableAt)
             .Select(pair => new PrintScheduleImpact(pair.Row.Demand, pair.Previous.AvailableAt, pair.Row.AvailableAt,
                 pair.Previous.UncoveredQuantity, pair.Row.UncoveredQuantity, pair.Previous.LateQuantity,
                 pair.Row.LateQuantity, pair.Row.UncoveredQuantity > pair.Previous.UncoveredQuantity ||
+                    pair.Row.UnconfirmedQuantity > pair.Previous.UnconfirmedQuantity ||
                     pair.Row.LateQuantity > pair.Previous.LateQuantity ||
-                    (pair.Row.LateQuantity > 0 && pair.Row.AvailableAt > pair.Previous.AvailableAt)))
+                    (pair.Row.LateQuantity > 0 && pair.Row.AvailableAt > pair.Previous.AvailableAt),
+                pair.Previous.UnconfirmedQuantity, pair.Row.UnconfirmedQuantity))
             .ToList();
     }
 

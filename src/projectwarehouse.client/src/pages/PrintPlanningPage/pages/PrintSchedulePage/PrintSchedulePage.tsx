@@ -15,6 +15,7 @@ import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {useSnackbar} from "notistack";
 import {
+  printRunsConfirmNotStartedMutation,
   printRunsReleaseBedMutation,
   printRunsSetOutcomeMutation,
   printRunsStartMutation,
@@ -204,6 +205,17 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
     ...printRunsSetOutcomeMutation(),
     meta: {suppressGlobalError: true},
     onSuccess: onMutationSuccess,
+    onError: invalidateSchedules,
+  });
+  const notStarted = useMutation({
+    ...printRunsConfirmNotStartedMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: () => {
+      onMutationSuccess();
+      setProposal(null);
+      enqueueSnackbar("Прогон возвращён в очередь", {variant: "success"});
+    },
+    onError: invalidateSchedules,
   });
   const release = useMutation({
     ...printRunsReleaseBedMutation(),
@@ -233,9 +245,14 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
   const actual = schedule.data;
   const board = proposal && showProposal ? proposal.value.schedule : actual;
   const selected = board.runs.find((row) => row.run.id === selectedId);
-  const actionError = start.error ?? startRemote.error ?? outcome.error ?? release.error;
+  const actionError =
+    start.error ?? startRemote.error ?? outcome.error ?? release.error ?? notStarted.error;
   const actionPending =
-    start.isPending || startRemote.isPending || outcome.isPending || release.isPending;
+    start.isPending ||
+    startRemote.isPending ||
+    outcome.isPending ||
+    release.isPending ||
+    notStarted.isPending;
 
   return (
     <>
@@ -335,6 +352,7 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
               startRemote.reset();
               outcome.reset();
               release.reset();
+              notStarted.reset();
               setAction({task, run: row.run});
             }
           }}
@@ -366,6 +384,11 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
         busy={actionPending}
         onClose={() => setAction(null)}
         error={actionError ? extractErrorMessage(actionError) : undefined}
+        onNotStarted={(run) => {
+          if (!run.startedAt) return;
+          outcome.reset();
+          notStarted.mutate({path: {id: run.id}, body: {expectedStartedAt: run.startedAt}});
+        }}
         onConfirm={({task, run}, value, remote) => {
           const path = {id: run.id};
           if (task.kind === "start") {
@@ -376,7 +399,17 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
             if (remote) startRemote.mutate({path, body});
             else start.mutate({path, body});
           } else if (task.kind === "releaseBed") release.mutate({path});
-          else outcome.mutate({path, body: {outcome: value}});
+          else {
+            notStarted.reset();
+            outcome.mutate({
+              path,
+              body: {
+                outcome: value,
+                expectedStartedAt: run.startedAt,
+                requireReview: task.kind === "reconcileRun",
+              },
+            });
+          }
         }}
       />
       <PrintInspectionDialog

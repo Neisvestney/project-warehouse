@@ -88,6 +88,28 @@ public class PrintDemandPlannerTests
         Assert.Equal(new[] { fast.Id, slow.Id, fast.Id }, plan.Batches.Select(batch => batch.PrinterId));
     }
 
+    [Fact]
+    public void KitWithUnconfirmedPartsHasCoverageWithoutAnAvailabilityDate()
+    {
+        var demand = Demand(1, 1);
+        var confirmedRun = Guid.NewGuid();
+        var unconfirmedRun = Guid.NewGuid();
+        var ready = Today.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc);
+        var source = new PrintDemandService.ScheduleSource([demand], [], new Dictionary<Guid, long>(), [],
+            [Version(Right, 1), Version(Left, 1)], new Dictionary<Guid, long>(),
+            [new(Right, 1, Today, confirmedRun, ready), new(Left, 1, DateOnly.MaxValue, unconfirmedRun)],
+            [confirmedRun, unconfirmedRun], Today, TimeZoneInfo.Utc);
+
+        var plan = source.Calculate(new Dictionary<Guid, DateTime> { [confirmedRun] = ready });
+
+        var coverage = Assert.Single(plan.Demands);
+        Assert.Equal(1, coverage.UnscheduledAssignedQuantity);
+        Assert.Equal(0, coverage.LateAssignedQuantity);
+        Assert.Equal(2, plan.RunAllocations.Count);
+        Assert.Empty(plan.AssignedAvailability);
+        Assert.Empty(plan.Batches);
+    }
+
     private static PrintDemandInput Demand(int quantity, int rightPerKit) =>
         new(new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Kit", quantity, Today,
             PrintDemandPriority.Normal, Today.ToDateTime(TimeOnly.MinValue), null), 0,

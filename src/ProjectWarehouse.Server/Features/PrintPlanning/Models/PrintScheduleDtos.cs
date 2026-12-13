@@ -10,7 +10,8 @@ public sealed record PrintSchedulePeriod(DateTime Start, DateTime End);
 public sealed record PrintSchedulePrinter(Guid Id, string Name, PrinterType Type, bool IsActive, int? PreparationMinutes = null);
 
 public sealed record PrintScheduleDemand(
-    PrintDemandDto Demand, int UncoveredQuantity, int LateQuantity, DateTime? AvailableAt);
+    PrintDemandDto Demand, int UncoveredQuantity, int LateQuantity, DateTime? AvailableAt,
+    int UnconfirmedQuantity = 0);
 
 public sealed record PrintScheduleAllocation(
     Guid DemandId, string ProductName, PrintDemandPriority Priority, DateOnly DueDate,
@@ -52,6 +53,7 @@ public enum PrintOperatorTaskKind
     Inspect = 3,
     Assemble = 4,
     FinishReceipt = 5,
+    ReconcileRun = 6,
 }
 
 public sealed record PrintOperatorTask(
@@ -100,7 +102,7 @@ public sealed class AcceptPrintScheduleRequest
 public sealed record PrintScheduleImpact(
     PrintDemandDto Demand, DateTime? BeforeAvailableAt, DateTime? AfterAvailableAt,
     int BeforeUncoveredQuantity, int AfterUncoveredQuantity, int BeforeLateQuantity, int AfterLateQuantity,
-    bool IsNewOrIncreasedDelay);
+    bool IsNewOrIncreasedDelay, int BeforeUnconfirmedQuantity, int AfterUnconfirmedQuantity);
 
 public sealed record PrintSchedulePreview(
     PrintScheduleBoard Schedule, IReadOnlyList<PrintScheduleImpact> Impacts, string Token);

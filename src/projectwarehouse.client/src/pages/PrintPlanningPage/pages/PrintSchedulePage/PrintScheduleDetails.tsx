@@ -15,6 +15,7 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
   const format = scheduleDateTime(board.timeZoneId);
   const at = (value: string | null | undefined) => (value ? format.format(new Date(value)) : "—");
   const slot = selected?.slot;
+  const unconfirmed = selected?.run.remoteStartUnconfirmed || selected?.run.remoteNeedsReview;
   return (
     <Stack spacing={2} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
       {selected && (
@@ -32,7 +33,14 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
             {" · "}
             {selected.run.durationMinutes} мин
           </Typography>
-          {slot && (
+          {unconfirmed && (
+            <Alert severity="warning">
+              {selected.run.remoteNeedsReview
+                ? "Требуется сверка. Выпуск учитывается как неподтверждённое покрытие."
+                : "Ожидается подтверждение запуска. Покрытие неподтверждено."}
+            </Alert>
+          )}
+          {slot && !unconfirmed && (
             <Stack direction="row" sx={{gap: 2, flexWrap: "wrap"}}>
               <Typography variant="body2">
                 {selected.run.startedAt ? "Фактический запуск" : "Начало подготовки"}{" "}
@@ -46,7 +54,7 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
               <Typography variant="body2">Выпуск доступен {at(slot.availableAt)}</Typography>
             </Stack>
           )}
-          {slot && (
+          {slot && !unconfirmed && (
             <Typography variant="body2" color="text.secondary">
               {reasonLabels[slot.reason]}
             </Typography>
@@ -97,21 +105,24 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
       {board.demands.length === 0 && (
         <Typography color="text.secondary">Открытых потребностей нет</Typography>
       )}
-      {board.demands.map(({demand, availableAt, uncoveredQuantity, lateQuantity}) => (
-        <Stack key={demand.id} spacing={0.25}>
-          <Typography variant="body2" sx={{fontWeight: 650}}>
-            {demand.catalogItemName}
-          </Typography>
-          <Typography
-            variant="body2"
-            color={lateQuantity || uncoveredQuantity ? "error.main" : "text.secondary"}
-          >
-            Срок {formatDateOnly(demand.dueDate)} · выход {at(availableAt)}
-            {uncoveredQuantity ? ` · без покрытия ${uncoveredQuantity}` : ""}
-            {lateQuantity ? ` · опаздывает ${lateQuantity}` : ""}
-          </Typography>
-        </Stack>
-      ))}
+      {board.demands.map(
+        ({demand, availableAt, uncoveredQuantity, lateQuantity, unconfirmedQuantity}) => (
+          <Stack key={demand.id} spacing={0.25}>
+            <Typography variant="body2" sx={{fontWeight: 650}}>
+              {demand.catalogItemName}
+            </Typography>
+            <Typography
+              variant="body2"
+              color={lateQuantity || uncoveredQuantity ? "error.main" : "text.secondary"}
+            >
+              Срок {formatDateOnly(demand.dueDate)} · выход {at(availableAt)}
+              {uncoveredQuantity ? ` · без покрытия ${uncoveredQuantity}` : ""}
+              {lateQuantity ? ` · опаздывает ${lateQuantity}` : ""}
+              {unconfirmedQuantity ? ` · неподтверждённое покрытие ${unconfirmedQuantity}` : ""}
+            </Typography>
+          </Stack>
+        ),
+      )}
     </Stack>
   );
 }
@@ -139,6 +150,12 @@ export function PrintScheduleImpacts({preview}: {preview: PrintSchedulePreview})
           <Typography variant="body2">
             Опаздывает {impact.beforeLateQuantity} → {impact.afterLateQuantity}
             {" · "}без покрытия {impact.beforeUncoveredQuantity} → {impact.afterUncoveredQuantity}
+            {(impact.beforeUnconfirmedQuantity > 0 || impact.afterUnconfirmedQuantity > 0) && (
+              <>
+                {" · "}неподтверждённое покрытие {impact.beforeUnconfirmedQuantity} →{" "}
+                {impact.afterUnconfirmedQuantity}
+              </>
+            )}
           </Typography>
         </Alert>
       ))}

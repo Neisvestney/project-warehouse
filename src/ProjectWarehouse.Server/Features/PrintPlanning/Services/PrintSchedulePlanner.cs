@@ -10,7 +10,7 @@ internal sealed record PrintScheduleRunInput(
 
 internal sealed record PrintScheduleOccupancy(
     Guid PrinterId, DateTime StartedAt, DateTime? EndedAt, int DurationMinutes,
-    bool HasPrintOnlyDuration, DateTime? ObservedPrintingAt, bool TracksPrinterTelemetry);
+    bool HasPrintOnlyDuration, DateTime? ObservedPrintingAt, bool TracksPrinterTelemetry, bool IsUnconfirmed);
 
 internal sealed record PrintSchedulePlacement(
     PrintScheduleRunInput Input, PrintScheduleSlot? Slot, bool IsPinned, IReadOnlyList<PrintScheduleIssue> Issues);
@@ -39,6 +39,11 @@ internal sealed class PrintSchedulePlanner(
 
         foreach (var other in external)
         {
+            if (other.IsUnconfirmed)
+            {
+                Reserve(other.PrinterId, other.StartedAt, horizon);
+                continue;
+            }
             var printStart = PrintCycleTiming.PrintingStartsAt(other.StartedAt,
                 PreparationMinutes(other.PrinterId, other.HasPrintOnlyDuration), other.HasPrintOnlyDuration,
                 other.TracksPrinterTelemetry, other.ObservedPrintingAt, now);
@@ -50,11 +55,12 @@ internal sealed class PrintSchedulePlanner(
         {
             var run = input.Run;
             var start = run.StartedAt!.Value;
+            var unconfirmed = run.RemoteStartUnconfirmed || run.RemoteNeedsReview;
             var printStart = PrintCycleTiming.PrintingStartsAt(start,
                 PreparationMinutes(run.PrinterId, input.HasPrintOnlyDuration), input.HasPrintOnlyDuration,
-                run.TracksPrinterTelemetry && run.Outcome is null, input.ObservedPrintingAt, now);
+                run.TracksPrinterTelemetry && run.Outcome is null && !unconfirmed, input.ObservedPrintingAt, now);
             var end = run.EndedAt ?? printStart.AddMinutes(run.DurationMinutes);
-            var release = run.BedReleasedAt ?? WorkEnd(Later(end, now), settings.RemovalMinutes);
+            var release = unconfirmed ? null : run.BedReleasedAt ?? WorkEnd(Later(end, now), settings.RemovalMinutes);
             var availability = release is { } time && (run.Outcome is null or PrintRunOutcome.Completed)
                 ? WorkEnd(Later(time, now), PrintCycleTiming.HandlingMinutes)
                 : null;

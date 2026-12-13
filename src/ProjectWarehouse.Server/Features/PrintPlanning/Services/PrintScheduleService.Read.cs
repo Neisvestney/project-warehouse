@@ -50,7 +50,7 @@ internal sealed partial class PrintScheduleService
             .OrderBy(run => run.PrinterId)
             .Select(run => new PrintScheduleOccupancy(run.PrinterId, run.StartedAt!.Value, run.EndedAt,
                 run.PlateVersion.DurationMinutes!.Value, run.PlateVersion.HasPrintOnlyDuration, run.ObservedPrintingAt,
-                run.RemoteFileName != null))
+                run.RemoteFileName != null, run.RemoteStartUnconfirmed || run.RemoteNeedsReview))
             .ToListAsync(ct);
         var pauseThreshold = asOf.AddMinutes(-settings.BetweenRunsMinutes);
         var recentReleases = await db.PrintRuns.Where(run => localPrinterIds.Contains(run.PrinterId) &&
@@ -149,10 +149,12 @@ internal sealed partial class PrintScheduleService
                 .Build(Inputs, External, propose, move, RecentReleases);
             var readyByRun = placements.Where(row => row.Slot?.AvailableAt is not null)
                 .ToDictionary(row => row.Input.Run.Id, row => row.Slot!.AvailableAt!.Value);
+            foreach (var part in Demand.EstimatedParts.Where(part => part.AvailableOn == DateOnly.MaxValue))
+                readyByRun.Remove(part.RunId!.Value);
             var coverage = Demand.Calculate(readyByRun);
             var demands = coverage.Demands.Select(row => new PrintScheduleDemand(row.Demand, row.RemainingQuantity,
                 row.LateAssignedQuantity, coverage.AssignedAvailability.TryGetValue(row.Demand.Id, out var ready)
-                    ? ready : null)).ToList();
+                    ? ready : null, row.UnscheduledAssignedQuantity)).ToList();
             var demandById = demands.ToDictionary(row => row.Demand.Id);
             var runAllocations = coverage.RunAllocations.ToLookup(allocation => allocation.RunId);
             var display = placements.Select(row =>
@@ -164,7 +166,8 @@ internal sealed partial class PrintScheduleService
                     var demand = demandById[link.DemandId].Demand;
                     return new PrintScheduleAllocation(demand.Id, demand.CatalogItemName, demand.Priority, demand.DueDate,
                         link.PartId, partNames[link.PartId], link.Quantity,
-                        PrintSchedulePlanner.LocalDate(readyByRun[run.Id], Zone) > demand.DueDate);
+                        readyByRun.TryGetValue(run.Id, out var ready) &&
+                        PrintSchedulePlanner.LocalDate(ready, Zone) > demand.DueDate);
                 }).ToList();
                 return new PrintScheduleRun(run, row.Slot, row.IsPinned, row.Input.CompatiblePrinterIds, row.Issues,
                     allocations);

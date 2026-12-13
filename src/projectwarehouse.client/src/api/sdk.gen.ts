@@ -496,6 +496,9 @@ import type {
   PrintRunsBatchCancelData,
   PrintRunsBatchCancelErrors,
   PrintRunsBatchCancelResponses,
+  PrintRunsConfirmNotStartedData,
+  PrintRunsConfirmNotStartedErrors,
+  PrintRunsConfirmNotStartedResponses,
   PrintRunsCreateData,
   PrintRunsCreateErrors,
   PrintRunsCreateResponses,
@@ -1799,10 +1802,37 @@ export const printRunsStartRemote = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * Return a remote run to the queue after the operator verifies that printing did not begin.
+ *
+ * The attempt must still require review, and the printer must report ready. Returns 409
+ * `printRunInvalidState` for a different or observed attempt, or `printPrinterBedOccupied` for a busy printer.
+ */
+export const printRunsConfirmNotStarted = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsConfirmNotStartedData, ThrowOnError>,
+): RequestResult<
+  PrintRunsConfirmNotStartedResponses,
+  PrintRunsConfirmNotStartedErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PrintRunsConfirmNotStartedResponses,
+    PrintRunsConfirmNotStartedErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/runs/{id}/confirm-not-started",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * Record completion, cancellation or failure. A started run keeps the bed occupied.
  *
  * Before start only cancellation is valid, and it does not occupy the bed.
  * Returns 409 `printRunInvalidState` for an outcome unavailable in the current state.
+ * An expected start time must match the current attempt. When review is required, the attempt must still need it.
  */
 export const printRunsSetOutcome = <ThrowOnError extends boolean = false>(
   options: Options<PrintRunsSetOutcomeData, ThrowOnError>,

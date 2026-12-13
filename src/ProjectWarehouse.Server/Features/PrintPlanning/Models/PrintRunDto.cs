@@ -89,12 +89,21 @@ public sealed class UpdatePrintRunAssignmentRequest
     public Guid PlateVersionId { get; init; }
 }
 
+public sealed class ConfirmPrintRunNotStartedRequest
+{
+    [JsonRequired]
+    public DateTimeOffset ExpectedStartedAt { get; init; }
+}
+
 public sealed record StartPrintRunRequest(
     [property: JsonRequired] Guid ExpectedPrinterId,
     [property: JsonRequired] Guid ExpectedPlateVersionId);
 
 public sealed class SetPrintRunOutcomeRequest
 {
+    public DateTimeOffset? ExpectedStartedAt { get; init; }
+    public bool RequireReview { get; init; }
+
     [JsonRequired]
     public PrintRunOutcome Outcome { get; init; }
 }
