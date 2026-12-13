@@ -15,7 +15,7 @@ internal sealed record PrintDemandRunAllocation(Guid RunId, Guid DemandId, Guid 
 internal sealed record PrintDemandCalculation(
     IReadOnlyList<PrintDemandCoverage> Demands, IReadOnlyList<PrintProposedBatch> Batches,
     IReadOnlyList<PrintDemandRunAllocation> RunAllocations, bool BatchLimitReached,
-    IReadOnlyDictionary<Guid, DateTime> AssignedAvailability);
+    IReadOnlyDictionary<Guid, DateTime> AssignedAvailability, IReadOnlyDictionary<Guid, long> UnallocatedGoodParts);
 
 internal static class PrintDemandPlanner
 {
@@ -145,7 +145,8 @@ internal static class PrintDemandPlanner
         }
 
         return new PrintDemandCalculation(rows.Select(row => row.ToCoverage()).ToList(), batches, allocatedRuns,
-            limitReached, assignedAvailability);
+            limitReached, assignedAvailability, partLots.ToDictionary(group => group.Key,
+                group => group.Where(lot => lot.Source.RunId is null).Sum(lot => lot.Quantity)));
     }
 
     private static int CountKits(IReadOnlyList<PrintPartQuantityDto> recipe, int limit, Func<Guid, long> count) =>

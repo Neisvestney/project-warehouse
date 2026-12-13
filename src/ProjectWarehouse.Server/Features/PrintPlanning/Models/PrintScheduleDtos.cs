@@ -58,7 +58,7 @@ public enum PrintOperatorTaskKind
 
 public sealed record PrintOperatorTask(
     PrintOperatorTaskKind Kind, Guid Id, string Subject, DateTime? ExpectedAt,
-    bool IsReady, bool CanAct, int? Quantity = null);
+    bool IsReady, bool CanAct, int? Quantity = null, Guid? DemandId = null);
 
 public sealed record PrintScheduleBoard(
     string TimeZoneId, DateTime StartsAt, DateTime EndsAt, DateTime AsOf,

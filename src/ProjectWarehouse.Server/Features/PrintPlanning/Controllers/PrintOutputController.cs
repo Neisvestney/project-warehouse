@@ -69,6 +69,7 @@ public sealed class PrintOutputController(
     [ProducesResponseType<Paginated<PrintAssemblyOptionDto>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAssemblyOptions(Guid warehouseId,
         [FromQuery][MaxLength(200)] string? search,
+        [FromQuery] Guid? catalogItemId,
         [FromQuery][Range(1, int.MaxValue)] int page = 1,
         [FromQuery][Range(1, 200)] int pageSize = 20,
         CancellationToken ct = default)
@@ -76,7 +77,8 @@ public sealed class PrintOutputController(
         if (AccessError(await ReleaseRule.CheckWarehouseAsync(User, AccessLevel.View, warehouseId, ct)) is { } denied)
             return denied;
 
-        return Ok(await output.QueryAssemblyOptions(warehouseId, search).ToPaginatedAsync(page, pageSize, ct));
+        return Ok(await output.QueryAssemblyOptions(warehouseId, search, catalogItemId: catalogItemId)
+            .ToPaginatedAsync(page, pageSize, ct));
     }
 
     /// <summary>Confirm assembly, consume good parts and transfer the release to the daily receipt when open.</summary>

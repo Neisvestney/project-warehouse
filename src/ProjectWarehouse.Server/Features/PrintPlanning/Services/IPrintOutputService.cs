@@ -8,7 +8,7 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 public interface IPrintOutputService
 {
     IQueryable<PrintAssemblyOptionDto> QueryAssemblyOptions(
-        Guid warehouseId, string? search = null, bool onlyAvailable = false);
+        Guid warehouseId, string? search = null, bool onlyAvailable = false, Guid? catalogItemId = null);
     Task<AppProblemDetails?> InspectAsync(PrintRun run, InspectPrintRunRequest request, CancellationToken ct);
     Task<(PrintPartStockDto? Stock, AppProblemDetails? Error)> SetStockAsync(
         Guid warehouseId, Guid partId, SetPrintPartStockRequest request, CancellationToken ct);

@@ -151,13 +151,15 @@ public sealed class PrintDemandService(
                     demand.Quantity, demand.DueDate, demand.Priority, demand.CreatedAt, demand.ClosedAt),
                 demand.OpeningStock,
             }).ToListAsync(ct);
+        var today = LocalDate(now, zone);
         if (demands.Count == 0)
         {
-            return new ScheduleSource([], [], new Dictionary<Guid, long>(), [], [],
-                new Dictionary<Guid, long>(), [], [], default, TimeZoneInfo.Utc);
+            var balances = await db.PrintPartStocks.Where(row => row.WarehouseId == warehouseId && row.Quantity > 0)
+                .Select(row => new PrintPartSupply(row.PartId, row.Quantity, today, null)).ToListAsync(ct);
+            return new ScheduleSource([], [], new Dictionary<Guid, long>(), balances, [],
+                new Dictionary<Guid, long>(), [], [], today, zone);
         }
 
-        var today = LocalDate(now, zone);
         var itemIds = demands.Select(demand => demand.Row.CatalogItemId).Distinct().ToList();
         var recipes = await db.PrintProductRecipes.Where(recipe => itemIds.Contains(recipe.Id) && !recipe.CatalogItem.IsArchived)
             .Select(recipe => new
@@ -167,7 +169,7 @@ public sealed class PrintDemandService(
                     .Select(part => new PrintPartQuantityDto(part.PartId, part.Part.Name, part.Quantity)).ToList(),
             }).ToDictionaryAsync(recipe => recipe.Id, recipe => recipe.Parts, ct);
         var partIds = recipes.Values.SelectMany(parts => parts).Select(part => part.PartId).Distinct().ToList();
-        var supply = await LoadSupplyAsync(warehouseId, itemIds, partIds, ct);
+        var supply = await LoadSupplyAsync(warehouseId, itemIds, ct);
         var stock = supply.Where(row => row.Kind == SupplyKind.Stock).GroupBy(row => row.ItemId)
             .ToDictionary(group => group.Key, group => group.Sum(row => row.Quantity));
         var incomingProducts = supply.Where(row => row.Kind is SupplyKind.Transit or SupplyKind.Assembled)
@@ -232,7 +234,7 @@ public sealed class PrintDemandService(
     }
 
     private Task<List<SupplyRow>> LoadSupplyAsync(
-        Guid warehouseId, IReadOnlyCollection<Guid> itemIds, IReadOnlyCollection<Guid> partIds, CancellationToken ct)
+        Guid warehouseId, IReadOnlyCollection<Guid> itemIds, CancellationToken ct)
     {
         var stock = inventory.QueryCurrentStock([warehouseId], warehouseId, null, null, itemIds)
             .Select(row => new SupplyRow
@@ -270,7 +272,7 @@ public sealed class PrintDemandService(
                 HasPrintOnlyDuration = false, PreparationMinutes = null, TracksTelemetry = false, ObservedPrintingAt = null,
                 IsUnconfirmed = false, RequiresReassignment = false,
             });
-        var parts = db.PrintPartStocks.Where(row => row.WarehouseId == warehouseId && partIds.Contains(row.PartId))
+        var parts = db.PrintPartStocks.Where(row => row.WarehouseId == warehouseId && row.Quantity > 0)
             .Select(row => new SupplyRow
             {
                 Kind = SupplyKind.Part, ItemId = row.PartId, Quantity = row.Quantity,

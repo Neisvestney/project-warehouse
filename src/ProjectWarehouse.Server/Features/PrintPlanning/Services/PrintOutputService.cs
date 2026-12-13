@@ -24,10 +24,12 @@ public sealed class PrintOutputService(
     IChangeLogService<PrintAssemblyReleaseDto> releaseLog) : IPrintOutputService
 {
     public IQueryable<PrintAssemblyOptionDto> QueryAssemblyOptions(
-        Guid warehouseId, string? search = null, bool onlyAvailable = false)
+        Guid warehouseId, string? search = null, bool onlyAvailable = false, Guid? catalogItemId = null)
     {
         var recipes = db.PrintProductRecipes.Where(recipe => !recipe.CatalogItem.IsArchived)
             .WhereMatchesSearch(recipe => recipe.CatalogItem.FullName, search);
+        if (catalogItemId is { } itemId)
+            recipes = recipes.Where(recipe => recipe.Id == itemId);
         var balances = db.PrintPartStocks.Where(stock => stock.WarehouseId == warehouseId);
         var candidates = from recipe in recipes
             let capacity = recipe.Components.Min(part => (int?)((balances.Where(stock => stock.PartId == part.PartId)

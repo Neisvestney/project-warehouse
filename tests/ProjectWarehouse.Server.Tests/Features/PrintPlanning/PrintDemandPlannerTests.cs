@@ -111,6 +111,47 @@ public class PrintDemandPlannerTests
         Assert.Empty(plan.Batches);
     }
 
+    [Fact]
+    public void AssemblyTasksFollowDemandPriorityAndShareTheRemainingParts()
+    {
+        var urgent = Demand(1, 1);
+        urgent = urgent with { Demand = urgent.Demand with { Priority = PrintDemandPriority.Urgent, DueDate = Today.AddDays(1) } };
+        var normal = Demand(2, 1);
+        var remainderRecipe = new PrintPartQuantityDto[] { new(Right, "Right", 1) };
+        var unrelatedRecipe = new PrintPartQuantityDto[] { new(Left, "Left", 1) };
+        var plan = PrintDemandPlanner.Calculate([normal, urgent], new Dictionary<Guid, long>(), [],
+            [new(Right, 2, Today, null), new(Left, 4, Today, null)], [], new Dictionary<Guid, long>(), Today);
+
+        var firstExtra = Guid.NewGuid();
+        var tasks = PrintScheduleService.BuildAssemblyTasks(plan,
+            [new(Guid.NewGuid(), "Shared", 2, remainderRecipe), new(firstExtra, "Extra A", 4, unrelatedRecipe),
+                new(Guid.NewGuid(), "Extra B", 4, unrelatedRecipe)], canConfirm: true);
+
+        Assert.Collection(tasks,
+            task => { Assert.Equal(urgent.Demand.Id, task.DemandId); Assert.Equal(1, task.Quantity); },
+            task => { Assert.Equal(normal.Demand.Id, task.DemandId); Assert.Equal(1, task.Quantity); },
+            task => { Assert.Equal(firstExtra, task.Id); Assert.Equal(1, task.Quantity); });
+    }
+
+    [Fact]
+    public void AssemblyTasksKeepSharedPartialStockForTheScheduledDemand()
+    {
+        var urgent = Demand(1, 1);
+        urgent = urgent with { Demand = urgent.Demand with { Priority = PrintDemandPriority.Urgent } };
+        var normal = Demand(1, 1) with { Recipe = [new(Right, "Right", 1)] };
+        var ready = Today.ToDateTime(new TimeOnly(12, 0), DateTimeKind.Utc);
+        var plan = PrintDemandPlanner.Calculate([normal, urgent], new Dictionary<Guid, long>(), [],
+            [new(Right, 1, Today, null), new(Left, 1, Today, Guid.NewGuid(), ready)], [],
+            new Dictionary<Guid, long>(), Today);
+
+        var task = Assert.Single(PrintScheduleService.BuildAssemblyTasks(plan,
+            [new(normal.Demand.CatalogItemId, normal.Demand.CatalogItemName, 1, normal.Recipe)], canConfirm: true));
+
+        Assert.False(task.IsReady);
+        Assert.Equal(urgent.Demand.Id, task.DemandId);
+        Assert.Equal(ready, task.ExpectedAt);
+    }
+
     private static PrintDemandInput Demand(int quantity, int rightPerKit) =>
         new(new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Kit", quantity, Today,
             PrintDemandPriority.Normal, Today.ToDateTime(TimeOnly.MinValue), null), 0,

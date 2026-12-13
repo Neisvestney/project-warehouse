@@ -3,6 +3,7 @@ import {useEffect, useRef, useState} from "react";
 import {Link} from "react-router";
 import {useSnackbar} from "notistack";
 import type {PrintOperatorTask, PrintOperatorTaskKind, PrintScheduleBoard} from "@/api/types.gen";
+import {formatDateOnly} from "@/utils/dateOnly";
 import {issueLabels, scheduleDateTime} from "./scheduleTime";
 
 const taskLabels: Record<PrintOperatorTaskKind, string> = {
@@ -82,6 +83,7 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
 
   const format = scheduleDateTime(board.timeZoneId);
   const issuesByRun = new Map(board.runs.map(({run, issues}) => [run.id, issues]));
+  const demandsById = new Map(board.demands.map(({demand}) => [demand.id, demand]));
   const upcoming = board.tasks
     .filter(
       (task) =>
@@ -151,15 +153,16 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
           .map((issue) => issueLabels[issue])
           .join(" · ");
         const expected = task.expectedAt && format.format(new Date(task.expectedAt));
+        const demand = task.demandId ? demandsById.get(task.demandId) : undefined;
         const href =
           task.kind === "assemble"
-            ? `/print-planning/output?warehouseId=${warehouseId}&tab=assembly`
+            ? `/print-planning/output?warehouseId=${warehouseId}&tab=assembly&catalogItemId=${task.id}&assemblyTask=${task.demandId ?? task.id}`
             : task.kind === "finishReceipt"
               ? `/operations/receipts/${task.id}`
               : null;
         return (
           <Stack
-            key={`${task.kind}:${task.id}`}
+            key={`${task.kind}:${task.demandId ?? task.id}`}
             direction="row"
             sx={{gap: 1, alignItems: "center", justifyContent: "space-between"}}
           >
@@ -167,6 +170,15 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
               <Typography variant="body2" color={task.isReady ? "text.primary" : "text.secondary"}>
                 {taskLabels[task.kind]} · {task.subject}
               </Typography>
+              {demand && (
+                <Typography
+                  variant="caption"
+                  color={demand.priority === "urgent" ? "warning.main" : "text.secondary"}
+                >
+                  {demand.priority === "urgent" ? "Срочная потребность" : "Обычная потребность"} ·
+                  срок {formatDateOnly(demand.dueDate)}
+                </Typography>
+              )}
               {overdue && (
                 <Typography variant="caption" color="warning.main">
                   {issueLabels.startOverdue} · {expected}

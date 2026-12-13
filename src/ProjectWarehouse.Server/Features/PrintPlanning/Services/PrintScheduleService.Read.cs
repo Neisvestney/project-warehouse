@@ -172,11 +172,12 @@ internal sealed partial class PrintScheduleService
                 return new PrintScheduleRun(run, row.Slot, row.IsPinned, row.Input.CompatiblePrinterIds, row.Issues,
                     allocations);
             }).ToList();
-            return new SchedulePlan(placements, demands, display, readyByRun);
+            return new SchedulePlan(placements, demands, display, readyByRun, coverage);
         }
     }
 
     private sealed record SchedulePlan(
         IReadOnlyList<PrintSchedulePlacement> Placements, IReadOnlyList<PrintScheduleDemand> Demands,
-        IReadOnlyList<PrintScheduleRun> Runs, IReadOnlyDictionary<Guid, DateTime> Availability);
+        IReadOnlyList<PrintScheduleRun> Runs, IReadOnlyDictionary<Guid, DateTime> Availability,
+        PrintDemandCalculation Coverage);
 }

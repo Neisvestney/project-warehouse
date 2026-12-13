@@ -3566,6 +3566,7 @@ export type PrintOperatorTask = {
   isReady: boolean;
   canAct: boolean;
   quantity?: null | number;
+  demandId?: null | string;
 };
 
 export type PrintOperatorTaskKind =
@@ -6558,6 +6559,7 @@ export type PrintOutputGetAssemblyOptionsData = {
   };
   query?: {
     search?: string;
+    catalogItemId?: string;
     page?: number;
     pageSize?: number;
   };

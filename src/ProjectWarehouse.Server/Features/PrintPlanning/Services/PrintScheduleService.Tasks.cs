@@ -52,14 +52,7 @@ internal sealed partial class PrintScheduleService
         }
 
         var assembly = await output.QueryAssemblyOptions(warehouseId, onlyAvailable: true).ToListAsync(ct);
-        tasks.AddRange(assembly.Select(row => new PrintOperatorTask(PrintOperatorTaskKind.Assemble, row.Id,
-            row.CatalogItemName, null, true, canConfirm, row.AvailableCount)));
-        var readyToAssemble = assembly.Select(row => row.Id).ToHashSet();
-        tasks.AddRange(plan.Demands.Where(row =>
-                row.AvailableAt.HasValue && !readyToAssemble.Contains(row.Demand.CatalogItemId))
-            .OrderBy(row => row.AvailableAt).DistinctBy(row => row.Demand.CatalogItemId)
-            .Select(row => new PrintOperatorTask(PrintOperatorTaskKind.Assemble, row.Demand.CatalogItemId,
-                row.Demand.CatalogItemName, row.AvailableAt, false, canConfirm)));
+        tasks.AddRange(BuildAssemblyTasks(plan.Coverage, assembly, canConfirm));
 
         var visibleReceipts = await access.For<Receipt>().QueryAsync(user, AccessLevel.View, ct);
         var canProcess = (await receipts.CheckProcessAccessAsync(user, warehouseId, ct)).Allowed;
@@ -69,8 +62,42 @@ internal sealed partial class PrintScheduleService
             .Select(receipt => new { receipt.Id, receipt.Number, receipt.Name }).ToListAsync(ct);
         tasks.AddRange(openReceipts.Select(row => new PrintOperatorTask(PrintOperatorTaskKind.FinishReceipt, row.Id,
             row.Name ?? $"ПРХ-{row.Number:D5}", null, true, canProcess)));
-        return tasks.OrderByDescending(task => task.IsReady).ThenBy(task => task.ExpectedAt is null)
-            .ThenBy(task => task.ExpectedAt).ThenBy(task => task.Kind).ThenBy(task => task.Id).ToList();
+        return tasks.OrderByDescending(task => task.IsReady)
+            .ThenBy(task => task.Kind == PrintOperatorTaskKind.Assemble || task.ExpectedAt is null)
+            .ThenBy(task => task.Kind == PrintOperatorTaskKind.Assemble ? null : task.ExpectedAt)
+            .ThenBy(task => task.Kind).ThenBy(task => task.Kind == PrintOperatorTaskKind.Assemble ? null : (Guid?)task.Id)
+            .ToList();
+    }
+
+    internal static IReadOnlyList<PrintOperatorTask> BuildAssemblyTasks(
+        PrintDemandCalculation coverage, IEnumerable<PrintAssemblyOptionDto> options, bool canConfirm)
+    {
+        var tasks = new List<PrintOperatorTask>();
+        foreach (var row in coverage.Demands)
+        {
+            var demand = row.Demand;
+            if (row.GoodPartsQuantity > 0)
+                tasks.Add(new(PrintOperatorTaskKind.Assemble, demand.CatalogItemId, demand.CatalogItemName,
+                    null, true, canConfirm, row.GoodPartsQuantity, demand.Id));
+            else if (coverage.AssignedAvailability.TryGetValue(demand.Id, out var ready))
+                tasks.Add(new(PrintOperatorTaskKind.Assemble, demand.CatalogItemId, demand.CatalogItemName,
+                    ready, false, canConfirm, DemandId: demand.Id));
+        }
+
+        var remaining = new Dictionary<Guid, long>(coverage.UnallocatedGoodParts);
+        var plannedProducts = tasks.Select(task => task.Id).ToHashSet();
+        foreach (var option in options.Where(option => !plannedProducts.Contains(option.Id)))
+        {
+            var quantity = Math.Min(option.AvailableCount,
+                (int)option.Components.Min(part => remaining.GetValueOrDefault(part.PartId) / part.Quantity));
+            if (quantity == 0)
+                continue;
+            tasks.Add(new(PrintOperatorTaskKind.Assemble, option.Id, option.CatalogItemName, null, true, canConfirm, quantity));
+            foreach (var part in option.Components)
+                remaining[part.PartId] -= (long)part.Quantity * quantity;
+        }
+
+        return tasks;
     }
 
     internal static PrintOperatorTask? BuildStartTask(PrintScheduleRun row, string printer, DateTime asOf,
