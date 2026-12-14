@@ -30,6 +30,41 @@ public sealed class PrintDemandsController(EntityAccessRegistry access, IPrintDe
         return result is null ? NotFound(ErrorCode.WarehouseNotFound, "Warehouse not found.") : Ok(result);
     }
 
+    /// <summary>Show the warehouse's recurring production proportions.</summary>
+    [HttpGet("mix")]
+    [ProducesResponseType<PrintMixDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMix(Guid warehouseId, CancellationToken ct)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.View, warehouseId, ct)) is { } denied)
+            return denied;
+        var result = await schedule.GetMixAsync(warehouseId, ct);
+        return result is null ? NotFound(ErrorCode.WarehouseNotFound, "Warehouse not found.") : Ok(result);
+    }
+
+    /// <summary>Save the recurring product proportions as whole percentages.</summary>
+    [HttpPut("mix")]
+    [LocksEntity<Warehouse>("warehouseId")]
+    [ProducesResponseType<PrintMixDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> SaveMix(Guid warehouseId, SavePrintMixRequest request, CancellationToken ct)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct)) is { } denied)
+            return denied;
+        var (value, error) = await schedule.SaveMixAsync(warehouseId, request, ct);
+        return error is null ? Ok(value) : Problem(error);
+    }
+
+    /// <summary>Add a product to the recurring mix without changing its existing percentages.</summary>
+    [HttpPost("mix/{catalogItemId:guid}")]
+    [LocksEntity<Warehouse>("warehouseId")]
+    [ProducesResponseType<PrintMixDto>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> AddToMix(Guid warehouseId, Guid catalogItemId, CancellationToken ct)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct)) is { } denied)
+            return denied;
+        var (value, error) = await schedule.AddToMixAsync(warehouseId, catalogItemId, ct);
+        return error is null ? Ok(value) : Problem(error);
+    }
+
     /// <summary>Filter forecast rows to products with a recipe and compatible published plate coverage.</summary>
     /// <remarks>Accepts up to 100 catalog item IDs. Requires print planning management rights in the warehouse.</remarks>
     [HttpGet("eligible")]

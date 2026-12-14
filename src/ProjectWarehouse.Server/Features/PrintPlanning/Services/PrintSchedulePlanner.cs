@@ -44,11 +44,7 @@ internal sealed class PrintSchedulePlanner(
                 Reserve(other.PrinterId, other.StartedAt, horizon);
                 continue;
             }
-            var printStart = PrintCycleTiming.PrintingStartsAt(other.StartedAt,
-                PreparationMinutes(other.PrinterId),
-                other.TracksPrinterTelemetry, other.ObservedPrintingAt, now);
-            var end = other.EndedAt ?? printStart.AddMinutes(other.DurationMinutes);
-            Reserve(other.PrinterId, other.StartedAt, WorkEnd(Later(end, now), settings.RemovalMinutes) ?? horizon);
+            Reserve(other.PrinterId, other.StartedAt, ExternalRelease(other));
         }
 
         foreach (var input in inputs.Where(input => input.Run.StartedAt.HasValue))
@@ -96,7 +92,13 @@ internal sealed class PrintSchedulePlanner(
         }
 
         foreach (var input in pending.Where(input => !placements.ContainsKey(input.Run.Id))
-                     .OrderByDescending(input => input.Priority).ThenBy(input => input.DueDate ?? DateOnly.MaxValue)
+                     .OrderBy(input => propose ? null : input.Run.PlannedStartAt)
+                     .ThenBy(input => input.Run.ManualPriority == PrintRunManualPriority.BeforeDemands ? 0
+                         : input.DueDate.HasValue ? 1 : 2)
+                     .ThenByDescending(input => input.Run.ManualPriority == PrintRunManualPriority.BeforeDemands
+                         ? PrintDemandPriority.Normal : input.Priority)
+                     .ThenBy(input => input.Run.ManualPriority == PrintRunManualPriority.BeforeDemands
+                         ? DateOnly.MaxValue : input.DueDate ?? DateOnly.MaxValue)
                      .ThenBy(input => propose ? null : input.Run.PlannedStartAt)
                      .ThenBy(input => input.Run.CreatedAt).ThenBy(input => input.Run.Id))
         {
@@ -111,7 +113,8 @@ internal sealed class PrintSchedulePlanner(
                 .Where(id => id == run.PrinterId).ToArray();
             var earliest = now;
             if (!propose && run.PlannedStartAt is { } planned &&
-                (latestReleases?.TryGetValue(run.PrinterId, out var latestRelease) != true ||
+                (run.AutoPlanShiftStartAt > now ||
+                    latestReleases?.TryGetValue(run.PrinterId, out var latestRelease) != true ||
                     latestRelease < (input.ScheduleUpdatedAt ?? run.CreatedAt)))
                 earliest = Later(now, planned);
 
@@ -219,14 +222,72 @@ internal sealed class PrintSchedulePlanner(
         }
     }
 
+    private DateTime ExternalRelease(PrintScheduleOccupancy other)
+    {
+        if (other.IsUnconfirmed)
+            return horizon;
+        var printStart = PrintCycleTiming.PrintingStartsAt(other.StartedAt, PreparationMinutes(other.PrinterId),
+            other.TracksPrinterTelemetry, other.ObservedPrintingAt, now);
+        var end = other.EndedAt ?? printStart.AddMinutes(other.DurationMinutes);
+        return WorkEnd(Later(end, now), settings.RemovalMinutes) ?? horizon;
+    }
+
+    internal BookingCalendar CalendarFrom(IReadOnlyList<PrintSchedulePlacement> placements,
+        IReadOnlyList<PrintScheduleOccupancy> external, IReadOnlyDictionary<Guid, DateTime> latestReleases)
+    {
+        var calendar = new BookingCalendar(this);
+        foreach (var other in external)
+            calendar.Reserve(other.PrinterId, other.StartedAt, ExternalRelease(other));
+        foreach (var (printerId, release) in latestReleases)
+            if (WithPause(release) > now)
+                calendar.Reserve(printerId, release, release);
+        foreach (var placement in placements.Where(row => row.Slot is not null && row.Input.Run.BedReleasedAt is null))
+            calendar.Reserve(placement.Slot!);
+        return calendar;
+    }
+
+    internal sealed class BookingCalendar(PrintSchedulePlanner planner)
+    {
+        private readonly Dictionary<Guid, List<PrintSchedulePeriod>> busy = [];
+        private readonly SortedSet<DateTime> removals = [];
+
+        internal PrintScheduleSlot? Find(Guid printerId, int duration, PrintSchedulePeriod range, DateOnly? due,
+            bool preferLateNight)
+        {
+            var preparation = planner.PreparationMinutes(printerId);
+            var slot = planner.FindSlot(printerId, range.Start, duration, preparation, due, busy, removals, range.End);
+            if (!preferLateNight || slot is null || slot.PrintEndAt <= range.End)
+                return slot;
+
+            var latestStart = range.End.AddMinutes(-Math.Max(1, preparation));
+            var late = planner.FindSlot(printerId, latestStart, duration, preparation, due, busy, removals, range.End);
+            return late is not null && (due is null || late.AvailableAt is { } ready && LocalDate(ready, planner.Zone) <= due)
+                ? late : slot;
+        }
+
+        internal void Reserve(PrintScheduleSlot slot) =>
+            Reserve(slot.PrinterId, slot.StartAt, slot.ReleaseAt ?? planner.Horizon);
+
+        internal void Reserve(Guid printerId, DateTime start, DateTime end)
+        {
+            if (!busy.TryGetValue(printerId, out var periods))
+                busy.Add(printerId, periods = []);
+            periods.Add(new(start, planner.WithPause(end)));
+            removals.Add(end);
+        }
+    }
+
+    private DateTime Horizon => horizon;
+    private TimeZoneInfo Zone => zone;
+
     private PrintScheduleSlot? FindSlot(Guid printerId, DateTime earliest, int duration, int preparation, DateOnly? due,
-        Dictionary<Guid, List<PrintSchedulePeriod>> busy, SortedSet<DateTime> removals)
+        Dictionary<Guid, List<PrintSchedulePeriod>> busy, SortedSet<DateTime> removals, DateTime? latestStart = null)
     {
         var occupied = busy.GetValueOrDefault(printerId);
         foreach (var period in work.Where(period => period.End > earliest))
         {
             var start = Later(earliest, period.Start);
-            while (start < period.End && start < horizon)
+            while (start < period.End && start < (latestStart ?? horizon))
             {
                 var printStart = start.AddMinutes(preparation);
                 var end = printStart.AddMinutes(duration);

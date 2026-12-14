@@ -14,6 +14,11 @@ public interface IPrintScheduleService
         PreviewPrintScheduleRequest request, ClaimsPrincipal user, CancellationToken ct);
     Task<AppProblemDetails?> AcceptAsync(Guid warehouseId, AcceptPrintScheduleRequest request, CancellationToken ct);
     Task<PrintDemandPlan?> GetDemandPlanAsync(Guid warehouseId, CancellationToken ct);
+    Task<PrintMixDto?> GetMixAsync(Guid warehouseId, CancellationToken ct);
+    Task<(PrintMixDto? Value, AppProblemDetails? Error)> SaveMixAsync(
+        Guid warehouseId, SavePrintMixRequest request, CancellationToken ct);
+    Task<(PrintMixDto? Value, AppProblemDetails? Error)> AddToMixAsync(
+        Guid warehouseId, Guid catalogItemId, CancellationToken ct);
     Task<(PrintDemandPlanAcceptance? Value, AppProblemDetails? Error)> AcceptDemandPlanAsync(
         Guid warehouseId, AcceptPrintDemandPlanRequest request, CancellationToken ct);
 }

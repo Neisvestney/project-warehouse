@@ -465,6 +465,15 @@ public class ApplicationDbContext : IdentityDbContext<
                     settings => System.Text.Json.JsonSerializer.Serialize(settings, (System.Text.Json.JsonSerializerOptions?)null),
                     json => System.Text.Json.JsonSerializer.Deserialize<WarehousePrintSettings>(json, (System.Text.Json.JsonSerializerOptions?)null))
                 .HasColumnType("jsonb");
+            e.Property(x => x.PrintMix)
+                .HasConversion(
+                    mix => System.Text.Json.JsonSerializer.Serialize(mix, (System.Text.Json.JsonSerializerOptions?)null),
+                    json => System.Text.Json.JsonSerializer.Deserialize<WarehousePrintMixItem[]>(json, (System.Text.Json.JsonSerializerOptions?)null))
+                .HasColumnType("jsonb")
+                .Metadata.SetValueComparer(new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<WarehousePrintMixItem[]?>(
+                    (left, right) => left == right || left != null && right != null && left.SequenceEqual(right),
+                    mix => mix == null ? 0 : mix.Aggregate(0, (hash, row) => HashCode.Combine(hash, row)),
+                    mix => mix == null ? null : mix.ToArray()));
             e.HasMany(x => x.StoragePlaces).WithOne(x => x.Warehouse).HasForeignKey(x => x.WarehouseId);
             e.OwnsMany(x => x.LayoutObjects, lo => { lo.ToJson(); });
             e.HasOne(x => x.DefaultStoragePlaceNode)

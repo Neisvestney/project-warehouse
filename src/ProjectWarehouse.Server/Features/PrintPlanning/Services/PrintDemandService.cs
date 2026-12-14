@@ -141,7 +141,8 @@ public sealed class PrintDemandService(
 
     internal async Task<ScheduleSource> LoadScheduleSourceAsync(
         Guid warehouseId, IReadOnlyCollection<Guid>? lockedPrinters, DateTime now, TimeZoneInfo zone,
-        WarehousePrintSettings settings, IReadOnlyDictionary<Guid, DateTime> recentReleases, CancellationToken ct)
+        WarehousePrintSettings settings, IReadOnlyDictionary<Guid, DateTime> recentReleases, CancellationToken ct,
+        IReadOnlyList<WarehousePrintMixItem>? mix = null)
     {
         var demands = await db.PrintDemands.Where(demand => demand.WarehouseId == warehouseId && demand.ClosedAt == null)
             .Select(demand => new
@@ -151,15 +152,17 @@ public sealed class PrintDemandService(
                 demand.OpeningStock,
             }).ToListAsync(ct);
         var today = LocalDate(now, zone);
-        if (demands.Count == 0)
+        if (demands.Count == 0 && (mix is null || mix.Count == 0))
         {
             var balances = await db.PrintPartStocks.Where(row => row.WarehouseId == warehouseId && row.Quantity > 0)
                 .Select(row => new PrintPartSupply(row.PartId, row.Quantity, today, null)).ToListAsync(ct);
             return new ScheduleSource([], [], new Dictionary<Guid, long>(), balances, [],
-                new Dictionary<Guid, long>(), [], [], today, zone);
+                new Dictionary<Guid, long>(), [], [], today, zone,
+                new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>>());
         }
 
-        var itemIds = demands.Select(demand => demand.Row.CatalogItemId).Distinct().ToList();
+        var itemIds = demands.Select(demand => demand.Row.CatalogItemId)
+            .Concat(mix?.Select(row => row.CatalogItemId) ?? []).Distinct().ToList();
         var recipes = await db.PrintProductRecipes.Where(recipe => itemIds.Contains(recipe.Id) && !recipe.CatalogItem.IsArchived)
             .Select(recipe => new
             {
@@ -182,7 +185,8 @@ public sealed class PrintDemandService(
         return new ScheduleSource(demands.Select(demand => new PrintDemandInput(demand.Row, demand.OpeningStock,
                 recipes.GetValueOrDefault(demand.Row.CatalogItemId) ?? [])).ToList(),
             incomingProducts, stock, freeParts, versions, printerLoad, assignedParts,
-            runRows.Select(row => row.RunId!.Value).Distinct().Order().ToList(), today, zone);
+            runRows.Select(row => row.RunId!.Value).Distinct().Order().ToList(), today, zone,
+            recipes.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<PrintPartQuantityDto>)pair.Value));
     }
 
     private async Task<IReadOnlyList<PrintVersionCandidate>> LoadCandidatesAsync(
@@ -273,19 +277,19 @@ public sealed class PrintDemandService(
             let expectsOutput = run.WarehouseId == warehouseId && run.InspectedAt == null &&
                 (run.Outcome == null || run.Outcome == PrintRunOutcome.Completed) &&
                 (run.StartedAt != null || assignedPrinterAvailable ||
-                    (run.Outcome == null && (run.PlateVersion.AnyPrinter
+                    (run.Outcome == null && (run.PlateVersion!.AnyPrinter
                         ? activePrinters.Any()
                         : run.PlateVersion.CompatiblePrinters.Any(link =>
                             link.Printer.WarehouseId == warehouseId && link.Printer.IsActive))))
             where expectsOutput ||
                   (run.Printer.WarehouseId == warehouseId && run.StartedAt != null && run.BedReleasedAt == null)
-            from output in run.PlateVersion.Outputs
+            from output in run.PlateVersion!.Outputs
             select new SupplyRow
             {
                 Kind = SupplyKind.Run, ItemId = output.PartId, Quantity = output.Quantity,
                 AvailableOn = null, RunId = run.Id, PrinterId = run.PrinterId, CreatedAt = run.CreatedAt,
                 StartedAt = run.StartedAt, EndedAt = run.EndedAt, BedReleasedAt = run.BedReleasedAt,
-                DurationMinutes = run.PlateVersion.DurationMinutes ?? 0, ExpectsOutput = expectsOutput,
+                DurationMinutes = run.DurationMinutes, ExpectsOutput = expectsOutput,
                 PreparationMinutes = run.Printer.PreparationMinutes,
                 TracksTelemetry = run.RemoteFileName != null, ObservedPrintingAt = run.ObservedPrintingAt,
                 IsUnconfirmed = run.RemoteStartUnconfirmed || run.RemoteNeedsReview,
@@ -343,7 +347,11 @@ public sealed class PrintDemandService(
     internal static PrintDemandPlan ToPlan(PrintDemandCalculation calculation, IReadOnlyList<Guid> activeRunIds)
     {
         var token = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            new { calculation.Demands, calculation.Batches, ActiveRunIds = activeRunIds })));
+            new
+            {
+                Demands = calculation.Demands.Select(row => row with { ForecastShortfallByDue = null }),
+                calculation.Batches, ActiveRunIds = activeRunIds,
+            })));
         return new PrintDemandPlan(calculation.Demands, calculation.Batches, token, calculation.BatchLimitReached);
     }
 
@@ -378,10 +386,13 @@ public sealed class PrintDemandService(
         IReadOnlyList<PrintDemandInput> Demands, IReadOnlyList<PrintProductSupply> Incoming,
         IReadOnlyDictionary<Guid, long> Stock, IReadOnlyList<PrintPartSupply> FreeParts,
         IReadOnlyList<PrintVersionCandidate> Versions, IReadOnlyDictionary<Guid, long> PrinterLoad,
-        IReadOnlyList<PrintPartSupply> EstimatedParts, IReadOnlyList<Guid> ActiveRunIds, DateOnly Today, TimeZoneInfo Zone)
+        IReadOnlyList<PrintPartSupply> EstimatedParts, IReadOnlyList<Guid> ActiveRunIds, DateOnly Today, TimeZoneInfo Zone,
+        IReadOnlyDictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> Recipes)
     {
         internal PrintDemandCalculation Calculate(IReadOnlyDictionary<Guid, DateTime>? availability = null,
-            bool includeUnscheduled = false)
+            bool includeUnscheduled = false, IReadOnlyList<PrintPartSupply>? projected = null,
+            Func<PrintDemandInput, IReadOnlyList<PrintDemandCandidate>, PrintDemandCandidate?>? choose = null,
+            int maxProposedRuns = PrintDemandPlanner.MaxProposedRuns, bool preferTimelySupply = false)
         {
             var parts = availability is null ? EstimatedParts : EstimatedParts
                 .Where(part => includeUnscheduled || part.IsUnconfirmed ||
@@ -390,8 +401,8 @@ public sealed class PrintDemandService(
                     availability.TryGetValue(part.RunId!.Value, out var ready)
                     ? part with { AvailableAt = ready, AvailableOn = LocalDate(ready, Zone) }
                     : part with { AvailableAt = null, AvailableOn = DateOnly.MaxValue });
-            return PrintDemandPlanner.Calculate(Demands, Stock, Incoming, FreeParts.Concat(parts), Versions,
-                PrinterLoad, Today);
+            return PrintDemandPlanner.Calculate(Demands, Stock, Incoming, FreeParts.Concat(parts).Concat(projected ?? []),
+                Versions, PrinterLoad, Today, choose, maxProposedRuns, preferTimelySupply);
         }
     }
 

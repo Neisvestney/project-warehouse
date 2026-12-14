@@ -5,6 +5,7 @@ import {
   Button,
   Chip,
   DialogContent,
+  Divider,
   Paper,
   Stack,
   TextField,
@@ -13,20 +14,18 @@ import {
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {Link} from "react-router";
 import {
-  printDemandsAcceptMutation,
+  printDemandsAddToMixMutation,
   printDemandsCloseMutation,
   printDemandsCreateMutation,
   printDemandsGetDefaultsOptions,
+  printDemandsGetMixOptions,
+  printDemandsGetMixQueryKey,
   printDemandsGetPlanOptions,
+  printDemandsSaveMixMutation,
   printDemandsUpdateMutation,
   printersGetWarehousesOptions,
 } from "@/api/@tanstack/react-query.gen";
-import type {
-  PrintDemandCoverage,
-  PrintDemandDto,
-  PrintDemandPlan,
-  PrintProposedBatch,
-} from "@/api/types.gen";
+import type {PrintDemandCoverage, PrintDemandDto} from "@/api/types.gen";
 import AppBreadcrumbs from "@/components/AppBreadcrumbs";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import PageGenericHeader from "@/components/PageGenericHeader";
@@ -42,6 +41,7 @@ import {formatDateOnly} from "@/utils/dateOnly";
 import {extractErrorMessage} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
 import PrintDemandForm from "./PrintDemandForm";
+import PrintMixEditor from "./PrintMixEditor";
 
 const uuid = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const parseId = (value: string | null) => (value && uuid.test(value) ? value.toLowerCase() : null);
@@ -120,8 +120,7 @@ function DemandWorkspace({
 }) {
   const [edited, setEdited] = useState<PrintDemandDto | null>(null);
   const [closing, setClosing] = useState<PrintDemandDto | null>(null);
-  const [accepting, setAccepting] = useState<PrintDemandPlan | null>(null);
-  const [acceptedCount, setAcceptedCount] = useState<number | null>(null);
+  const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
   const path = {warehouseId};
   const canReadForecastStatistics = useHasWarehousePermission(
     "statistics.view",
@@ -136,7 +135,27 @@ function DemandWorkspace({
   const client = useQueryClient();
   const refresh = () =>
     client.invalidateQueries({queryKey: byOperation("printDemandsGetPlan", {path})});
-  const plan = useQuery({...printDemandsGetPlanOptions({path}), meta: {suppressGlobalError: true}});
+  const plan = useQuery({
+    ...printDemandsGetPlanOptions({path}),
+    refetchInterval: 20000,
+    meta: {suppressGlobalError: true},
+  });
+  const mix = useQuery({...printDemandsGetMixOptions({path}), meta: {suppressGlobalError: true}});
+  const mixKey = printDemandsGetMixQueryKey({path});
+  const addToMix = useMutation({
+    ...printDemandsAddToMixMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: (value, {path: {catalogItemId}}) => {
+      client.setQueryData(mixKey, value);
+      setFocusedItemId(catalogItemId);
+      onCloseCreate();
+    },
+  });
+  const saveMix = useMutation({
+    ...printDemandsSaveMixMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: (value) => client.setQueryData(mixKey, value),
+  });
   const create = useMutation({
     ...printDemandsCreateMutation(),
     onSuccess: () => {
@@ -158,23 +177,6 @@ function DemandWorkspace({
       void refresh();
     },
   });
-  const accept = useMutation({
-    ...printDemandsAcceptMutation(),
-    onSuccess: (value) => {
-      setAccepting(null);
-      setAcceptedCount(value.runIds.length);
-      void refresh();
-      void client.invalidateQueries({queryKey: byOperation("printRunsGetAll")});
-    },
-    onError: () => void refresh(),
-  });
-  const proposalSummary = new Map<string, PrintProposedBatch>();
-  for (const batch of plan.data?.batches ?? []) {
-    const key = `${batch.demandId}:${batch.plateVersionId}:${batch.printerId}`;
-    const runCount = (proposalSummary.get(key)?.runCount ?? 0) + batch.runCount;
-    proposalSummary.set(key, {...batch, runCount});
-  }
-
   return (
     <>
       <Stack direction="row" spacing={1} sx={{flexWrap: "wrap"}}>
@@ -183,28 +185,26 @@ function DemandWorkspace({
             Открыть прогноз остатков
           </Button>
         )}
-        <Button onClick={() => void plan.refetch()} disabled={plan.isFetching}>
-          Пересчитать
+        <Button component={Link} to={`/print-planning/schedule?warehouseId=${warehouseId}`}>
+          Открыть расписание
         </Button>
       </Stack>
+      {mix.isPending && <PageLoader />}
+      {mix.isError && <Alert severity="error">{extractErrorMessage(mix.error)}</Alert>}
+      {mix.data && (
+        <PrintMixEditor
+          key={JSON.stringify(mix.data.items)}
+          items={mix.data.items}
+          focusedItemId={focusedItemId}
+          canEdit={canEdit}
+          busy={saveMix.isPending}
+          error={saveMix.error ? extractErrorMessage(saveMix.error) : undefined}
+          onSave={(body) => saveMix.mutate({path, body})}
+        />
+      )}
+      <Typography variant="h6">К сроку</Typography>
       {plan.isPending && <PageLoader />}
       {plan.isError && <Alert severity="error">{extractErrorMessage(plan.error)}</Alert>}
-      {acceptedCount !== null && (
-        <Alert
-          severity="success"
-          action={
-            <Button
-              component={Link}
-              size="small"
-              to={`/print-planning/runs?warehouseId=${warehouseId}`}
-            >
-              Открыть прогоны
-            </Button>
-          }
-        >
-          Добавлено прогонов: {acceptedCount}
-        </Alert>
-      )}
       {plan.data?.demands.length === 0 && <Alert severity="info">Открытых потребностей нет</Alert>}
       {plan.data?.demands.map((row) => (
         <DemandCard
@@ -221,42 +221,14 @@ function DemandWorkspace({
           }
         />
       ))}
-      {plan.data && proposalSummary.size > 0 && (
-        <Paper variant="outlined" sx={{p: 2}}>
-          <Stack spacing={1}>
-            <Typography variant="h6">Предложенные прогоны</Typography>
-            {Array.from(proposalSummary, ([key, batch]) => (
-              <Typography key={key} variant="body2">
-                {batch.plateName} · версия {batch.versionNumber} · {batch.printerName} ·{" "}
-                {batch.runCount} × {batch.durationMinutes} мин
-              </Typography>
-            ))}
-            {plan.data.batchLimitReached && (
-              <Alert severity="info">
-                Для остальной потребности пересчитайте план после добавления этой партии.
-              </Alert>
-            )}
-            {canEdit && (
-              <Button
-                sx={{alignSelf: "flex-start"}}
-                variant="contained"
-                disabled={plan.isFetching}
-                onClick={() => {
-                  accept.reset();
-                  setAccepting(plan.data);
-                }}
-              >
-                Добавить в очередь
-              </Button>
-            )}
-          </Stack>
-        </Paper>
-      )}
       <PrintFormDialog
         target={itemId}
         title="Создать потребность"
-        busy={create.isPending}
-        onClose={onCloseCreate}
+        busy={create.isPending || addToMix.isPending}
+        onClose={() => {
+          addToMix.reset();
+          onCloseCreate();
+        }}
         urlDriven
       >
         {(target) => (
@@ -264,9 +236,19 @@ function DemandWorkspace({
             key={target}
             warehouseId={warehouseId}
             itemId={target}
-            busy={create.isPending}
+            busy={create.isPending || addToMix.isPending}
             onCancel={onCloseCreate}
             submit={(body) => create.mutateAsync({path, body: {...body, catalogItemId: target}})}
+            inMix={mix.data?.items.some((item) => item.catalogItemId === target) ?? false}
+            mixError={addToMix.error ? extractErrorMessage(addToMix.error) : undefined}
+            onAddToMix={(alreadyAdded) => {
+              if (!alreadyAdded) {
+                addToMix.mutate({path: {...path, catalogItemId: target}});
+                return;
+              }
+              setFocusedItemId(target);
+              onCloseCreate();
+            }}
           />
         )}
       </PrintFormDialog>
@@ -300,23 +282,6 @@ function DemandWorkspace({
         {closing?.catalogItemName}
         {close.isError && <Alert severity="error">{extractErrorMessage(close.error)}</Alert>}
       </ConfirmDialog>
-      <ConfirmDialog
-        open={accepting !== null}
-        onClose={() => setAccepting(null)}
-        title="Добавить прогоны в очередь?"
-        confirmText="Добавить"
-        isPending={accept.isPending}
-        confirmDisabled={accept.isError}
-        onConfirm={() =>
-          accepting && accept.mutate({path, body: {proposalToken: accepting.proposalToken}})
-        }
-      >
-        <Typography>
-          Прогонов к добавлению:{" "}
-          {accepting?.batches.reduce((total, row) => total + row.runCount, 0)}
-        </Typography>
-        {accept.isError && <Alert severity="error">{extractErrorMessage(accept.error)}</Alert>}
-      </ConfirmDialog>
     </>
   );
 }
@@ -327,12 +292,18 @@ function CreateDemandContent({
   busy,
   onCancel,
   submit,
+  inMix,
+  mixError,
+  onAddToMix,
 }: {
   warehouseId: string;
   itemId: string;
   busy: boolean;
   onCancel: () => void;
   submit: Parameters<typeof PrintDemandForm>[0]["submit"];
+  inMix: boolean;
+  mixError?: string;
+  onAddToMix: (alreadyAdded: boolean) => void;
 }) {
   const defaults = useQuery({
     ...printDemandsGetDefaultsOptions({path: {warehouseId, catalogItemId: itemId}}),
@@ -340,19 +311,33 @@ function CreateDemandContent({
   });
   return (
     <DialogContent>
-      {defaults.isPending && <PageLoader />}
-      {defaults.isError && <Alert severity="error">{extractErrorMessage(defaults.error)}</Alert>}
-      {defaults.data && (
-        <>
-          <Typography sx={{mb: 2}}>{defaults.data.catalogItemName}</Typography>
+      <Stack spacing={2}>
+        {defaults.data && <Typography>{defaults.data.catalogItemName}</Typography>}
+        <Stack
+          direction="row"
+          sx={{gap: 1, flexWrap: "wrap", alignItems: "center", justifyContent: "space-between"}}
+        >
+          <Typography variant="body2" color="text.secondary">
+            Пропорции выпуска
+          </Typography>
+          <Button type="button" disabled={busy} onClick={() => onAddToMix(inMix)}>
+            {inMix ? "Открыть в пропорциях" : "Добавить в пропорции"}
+          </Button>
+        </Stack>
+        {mixError && <Alert severity="error">{mixError}</Alert>}
+        <Divider />
+        {defaults.isPending && <PageLoader />}
+        {defaults.isError && <Alert severity="error">{extractErrorMessage(defaults.error)}</Alert>}
+        {defaults.data && (
           <PrintDemandForm
             initial={defaults.data}
             busy={busy}
             onCancel={onCancel}
             submit={submit}
+            submitLabel="Создать потребность"
           />
-        </>
-      )}
+        )}
+      </Stack>
     </DialogContent>
   );
 }
@@ -386,16 +371,26 @@ function DemandCard({
           {row.assembledQuantity} · из годных деталей {row.goodPartsQuantity} · назначено{" "}
           {row.assignedQuantity}
         </Typography>
-        <Typography variant="body2">
-          Не покрыто {row.remainingQuantity} · предложено {row.proposedQuantity}
-        </Typography>
+        <Typography variant="body2">Не покрыто {row.remainingQuantity}</Typography>
         {row.shortfallByDue > 0 && (
           <Typography variant="body2" color="warning.main">
-            Не хватает к сроку {row.shortfallByDue}
+            По текущему расписанию не хватает к сроку {row.shortfallByDue}
             {row.lateAssignedQuantity > 0 ? ` · опаздывает ${row.lateAssignedQuantity}` : ""}
             {row.unscheduledAssignedQuantity > 0
               ? ` · назначено без слота ${row.unscheduledAssignedQuantity}`
               : ""}
+          </Typography>
+        )}
+        {row.shortfallByDue > 0 && (
+          <Typography
+            variant="body2"
+            color={row.forecastShortfallByDue ? "warning.main" : "text.secondary"}
+          >
+            {row.forecastShortfallByDue == null
+              ? "Прогноз до срока недоступен"
+              : row.forecastShortfallByDue === 0
+                ? "По прогнозу успеваем к сроку"
+                : `По прогнозу не хватает к сроку ${row.forecastShortfallByDue}`}
           </Typography>
         )}
         {row.missingParts.length > 0 && (

@@ -99,7 +99,8 @@ public class PrintDemandPlannerTests
             [Version(Right, 1), Version(Left, 1)], new Dictionary<Guid, long>(),
             [new(Right, 1, Today, confirmedRun, ready),
                 new(Left, 1, DateOnly.MaxValue, unconfirmedRun, IsUnconfirmed: true)],
-            [confirmedRun, unconfirmedRun], Today, TimeZoneInfo.Utc);
+            [confirmedRun, unconfirmedRun], Today, TimeZoneInfo.Utc,
+            new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>>());
 
         var plan = source.Calculate(new Dictionary<Guid, DateTime> { [confirmedRun] = ready });
 

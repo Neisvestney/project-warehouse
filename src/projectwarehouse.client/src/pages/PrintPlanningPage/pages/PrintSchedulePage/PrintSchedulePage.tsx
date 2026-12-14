@@ -46,13 +46,14 @@ import {useHasWarehousePermission} from "@/hooks/usePermission";
 import {useSyncedWithQueryState} from "@/hooks/useSyncedWithQueryState";
 import {extractErrorMessage} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
+import PrintAutoPlanSummary from "./PrintAutoPlanSummary";
 import PrintOperatorTasks from "./PrintOperatorTasks";
 import PrintScheduleDetails, {PrintScheduleImpacts} from "./PrintScheduleDetails";
 import {PrintMoveDialog, PrintTaskDialog} from "./PrintScheduleDialogs";
 import PrintScheduleSettingsDialog from "./PrintScheduleSettingsDialog";
 import PrintTimeline from "./PrintTimeline";
 
-type Proposed = {value: PrintSchedulePreview; move?: MovePrintScheduleRunRequest};
+type Proposed = {value: PrintSchedulePreview; move: MovePrintScheduleRunRequest};
 type CurrentAction = {task: PrintOperatorTask; run: PrintRunDto};
 
 export default function PrintSchedulePage() {
@@ -203,9 +204,10 @@ function WarehouseSchedule({
     ...printSchedulesPreviewMutation(),
     meta: {suppressGlobalError: true},
     onSuccess: (value, {body}) => {
+      if (!body.move) return;
       setMoving(null);
       setShowProposal(true);
-      setProposal({value, move: body.move ?? undefined});
+      setProposal({value, move: body.move});
     },
   });
   const accept = useMutation({
@@ -271,7 +273,7 @@ function WarehouseSchedule({
     void client.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")});
   }
 
-  function buildPreview(move?: MovePrintScheduleRunRequest) {
+  function buildPreview(move: MovePrintScheduleRunRequest) {
     accept.reset();
     preview.mutate({path, body: {move}});
   }
@@ -307,7 +309,12 @@ function WarehouseSchedule({
       warehouseId={warehouseId}
       selected={selected}
       onMove={
-        canEdit && !proposal && selected && !selected.run.startedAt
+        canEdit &&
+        !proposal &&
+        selected &&
+        !selected.run.startedAt &&
+        !selected.run.outcome &&
+        (selected.isPinned || selected.compatiblePrinterIds.length > 0)
           ? () => {
               preview.reset();
               setMoving(selected);
@@ -356,17 +363,13 @@ function WarehouseSchedule({
             ? "Разрешена печать вне смены"
             : "Печать в пределах смены"}
         </Typography>
-        {canEdit && !proposal && (
-          <Button variant="contained" disabled={preview.isPending} onClick={() => buildPreview()}>
-            Рассчитать расписание
-          </Button>
-        )}
         {canEdit && (
           <Button variant="outlined" onClick={() => setSettings(actual.settings)}>
             Настройки 3D-печати склада
           </Button>
         )}
       </Stack>
+      <PrintAutoPlanSummary board={actual} onSelect={setSelectedId} />
       {preview.error && !moving && (
         <Alert severity="error">{extractErrorMessage(preview.error)}</Alert>
       )}
@@ -374,10 +377,12 @@ function WarehouseSchedule({
         <Stack spacing={1.5} sx={{p: 2, border: 1, borderColor: "primary.main", borderRadius: 2}}>
           <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
             <Typography variant="h6" sx={{mr: "auto"}}>
-              Предварительное расписание
+              {proposal.move.isPinned
+                ? "Последствия закрепления"
+                : "Последствия снятия закрепления"}
             </Typography>
             <FormControlLabel
-              label="Показать предложение"
+              label="Показать изменения на шкале"
               control={
                 <Checkbox
                   checked={showProposal}
@@ -402,7 +407,7 @@ function WarehouseSchedule({
                 })
               }
             >
-              Принять расписание
+              {proposal.move.isPinned ? "Закрепить" : "Снять закрепление"}
             </Button>
           </Stack>
           {accept.error && <Alert severity="warning">{extractErrorMessage(accept.error)}</Alert>}
@@ -455,6 +460,7 @@ function WarehouseSchedule({
             const body = {
               expectedPrinterId: run.printerId,
               expectedPlateVersionId: run.plateVersionId,
+              expectedGCodeFileId: run.gCodeFileId,
             };
             if (remote) startRemote.mutate({path, body});
             else start.mutate({path, body});

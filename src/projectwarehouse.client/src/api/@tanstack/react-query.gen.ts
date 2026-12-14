@@ -131,11 +131,14 @@ import {
   organizationsUpdate,
   permissionsGetAll,
   printDemandsAccept,
+  printDemandsAddToMix,
   printDemandsClose,
   printDemandsCreate,
   printDemandsGetDefaults,
   printDemandsGetEligible,
+  printDemandsGetMix,
   printDemandsGetPlan,
+  printDemandsSaveMix,
   printDemandsUpdate,
   printerConnectionsConnect,
   printerConnectionsDisconnect,
@@ -181,6 +184,8 @@ import {
   printRunsBatchCancel,
   printRunsConfirmNotStarted,
   printRunsCreate,
+  printRunsCreateWithGCode,
+  printRunsDownloadGCode,
   printRunsGetAll,
   printRunsGetById,
   printRunsGetVersionOptions,
@@ -190,6 +195,7 @@ import {
   printRunsStart,
   printRunsStartRemote,
   printRunsUpdateAssignment,
+  printRunsUpdateWithGCode,
   printSchedulesAccept,
   printSchedulesGet,
   printSchedulesPreview,
@@ -673,6 +679,9 @@ import type {
   PrintDemandsAcceptData,
   PrintDemandsAcceptError,
   PrintDemandsAcceptResponse,
+  PrintDemandsAddToMixData,
+  PrintDemandsAddToMixError,
+  PrintDemandsAddToMixResponse,
   PrintDemandsCloseData,
   PrintDemandsCloseError,
   PrintDemandsCloseResponse,
@@ -685,9 +694,15 @@ import type {
   PrintDemandsGetEligibleData,
   PrintDemandsGetEligibleError,
   PrintDemandsGetEligibleResponse,
+  PrintDemandsGetMixData,
+  PrintDemandsGetMixError,
+  PrintDemandsGetMixResponse,
   PrintDemandsGetPlanData,
   PrintDemandsGetPlanError,
   PrintDemandsGetPlanResponse,
+  PrintDemandsSaveMixData,
+  PrintDemandsSaveMixError,
+  PrintDemandsSaveMixResponse,
   PrintDemandsUpdateData,
   PrintDemandsUpdateError,
   PrintDemandsUpdateResponse,
@@ -822,6 +837,11 @@ import type {
   PrintRunsCreateData,
   PrintRunsCreateError,
   PrintRunsCreateResponse,
+  PrintRunsCreateWithGCodeData,
+  PrintRunsCreateWithGCodeError,
+  PrintRunsCreateWithGCodeResponse,
+  PrintRunsDownloadGCodeData,
+  PrintRunsDownloadGCodeError,
   PrintRunsGetAllData,
   PrintRunsGetAllError,
   PrintRunsGetAllResponse,
@@ -849,6 +869,9 @@ import type {
   PrintRunsUpdateAssignmentData,
   PrintRunsUpdateAssignmentError,
   PrintRunsUpdateAssignmentResponse,
+  PrintRunsUpdateWithGCodeData,
+  PrintRunsUpdateWithGCodeError,
+  PrintRunsUpdateWithGCodeResponse,
   PrintSchedulesAcceptData,
   PrintSchedulesAcceptError,
   PrintSchedulesAcceptResponse,
@@ -1306,6 +1329,85 @@ export const printDemandsGetPlanOptions = (options: Options<PrintDemandsGetPlanD
     },
     queryKey: printDemandsGetPlanQueryKey(options),
   });
+
+export const printDemandsGetMixQueryKey = (options: Options<PrintDemandsGetMixData>) =>
+  createQueryKey("printDemandsGetMix", options);
+
+/**
+ * Show the warehouse's recurring production proportions.
+ */
+export const printDemandsGetMixOptions = (options: Options<PrintDemandsGetMixData>) =>
+  queryOptions<
+    PrintDemandsGetMixResponse,
+    PrintDemandsGetMixError,
+    PrintDemandsGetMixResponse,
+    ReturnType<typeof printDemandsGetMixQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printDemandsGetMix({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printDemandsGetMixQueryKey(options),
+  });
+
+/**
+ * Save the recurring product proportions as whole percentages.
+ */
+export const printDemandsSaveMixMutation = (
+  options?: Partial<Options<PrintDemandsSaveMixData>>,
+): UseMutationOptions<
+  PrintDemandsSaveMixResponse,
+  PrintDemandsSaveMixError,
+  Options<PrintDemandsSaveMixData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintDemandsSaveMixResponse,
+    PrintDemandsSaveMixError,
+    Options<PrintDemandsSaveMixData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printDemandsSaveMix({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Add a product to the recurring mix without changing its existing percentages.
+ */
+export const printDemandsAddToMixMutation = (
+  options?: Partial<Options<PrintDemandsAddToMixData>>,
+): UseMutationOptions<
+  PrintDemandsAddToMixResponse,
+  PrintDemandsAddToMixError,
+  Options<PrintDemandsAddToMixData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintDemandsAddToMixResponse,
+    PrintDemandsAddToMixError,
+    Options<PrintDemandsAddToMixData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printDemandsAddToMix({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
 
 export const printDemandsGetEligibleQueryKey = (options: Options<PrintDemandsGetEligibleData>) =>
   createQueryKey("printDemandsGetEligible", options);
@@ -3204,7 +3306,7 @@ export const printRunsGetAllInfiniteOptions = (options?: Options<PrintRunsGetAll
 };
 
 /**
- * Assign a published plate version to a printer in a warehouse.
+ * Create a manual run from the library or reserve printer time for an external print.
  *
  * The warehouse is fixed on the run. Returns 422 `printPrinterUnavailable`,
  * `printPrinterIncompatible`, `printPlateVersionNotPublished` or
@@ -3238,7 +3340,7 @@ export const printRunsGetByIdQueryKey = (options: Options<PrintRunsGetByIdData>)
   createQueryKey("printRunsGetById", options);
 
 /**
- * Get a print run and its version snapshot.
+ * Get a print run and its assignment.
  *
  * Returns 404 `printRunNotFound` for an unknown run.
  */
@@ -3350,7 +3452,7 @@ export const printRunsGetVersionOptionsInfiniteOptions = (
 };
 
 /**
- * Change a pending run's printer or switch to another published version of the same plate.
+ * Edit a pending manual run's printer, source, duration and priority.
  *
  * The warehouse stays fixed. Returns 409 `printRunInvalidState` once the run has started or ended,
  * and 422 for an unavailable printer or an incompatible or unpublished version.
@@ -3369,6 +3471,85 @@ export const printRunsUpdateAssignmentMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const {data} = await printRunsUpdateAssignment({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Create a manual run from an uploaded G-code file.
+ */
+export const printRunsCreateWithGCodeMutation = (
+  options?: Partial<Options<PrintRunsCreateWithGCodeData>>,
+): UseMutationOptions<
+  PrintRunsCreateWithGCodeResponse,
+  PrintRunsCreateWithGCodeError,
+  Options<PrintRunsCreateWithGCodeData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsCreateWithGCodeResponse,
+    PrintRunsCreateWithGCodeError,
+    Options<PrintRunsCreateWithGCodeData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsCreateWithGCode({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printRunsDownloadGCodeQueryKey = (options: Options<PrintRunsDownloadGCodeData>) =>
+  createQueryKey("printRunsDownloadGCode", options);
+
+/**
+ * Download the G-code uploaded for a manual run.
+ */
+export const printRunsDownloadGCodeOptions = (options: Options<PrintRunsDownloadGCodeData>) =>
+  queryOptions<
+    unknown,
+    PrintRunsDownloadGCodeError,
+    unknown,
+    ReturnType<typeof printRunsDownloadGCodeQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printRunsDownloadGCode({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printRunsDownloadGCodeQueryKey(options),
+  });
+
+/**
+ * Replace a pending manual run's source with an uploaded G-code file.
+ */
+export const printRunsUpdateWithGCodeMutation = (
+  options?: Partial<Options<PrintRunsUpdateWithGCodeData>>,
+): UseMutationOptions<
+  PrintRunsUpdateWithGCodeResponse,
+  PrintRunsUpdateWithGCodeError,
+  Options<PrintRunsUpdateWithGCodeData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsUpdateWithGCodeResponse,
+    PrintRunsUpdateWithGCodeError,
+    Options<PrintRunsUpdateWithGCodeData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsUpdateWithGCode({
         ...options,
         ...fnOptions,
         throwOnError: true,

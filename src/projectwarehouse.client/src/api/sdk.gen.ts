@@ -370,6 +370,9 @@ import type {
   PrintDemandsAcceptData,
   PrintDemandsAcceptErrors,
   PrintDemandsAcceptResponses,
+  PrintDemandsAddToMixData,
+  PrintDemandsAddToMixErrors,
+  PrintDemandsAddToMixResponses,
   PrintDemandsCloseData,
   PrintDemandsCloseErrors,
   PrintDemandsCloseResponses,
@@ -382,9 +385,15 @@ import type {
   PrintDemandsGetEligibleData,
   PrintDemandsGetEligibleErrors,
   PrintDemandsGetEligibleResponses,
+  PrintDemandsGetMixData,
+  PrintDemandsGetMixErrors,
+  PrintDemandsGetMixResponses,
   PrintDemandsGetPlanData,
   PrintDemandsGetPlanErrors,
   PrintDemandsGetPlanResponses,
+  PrintDemandsSaveMixData,
+  PrintDemandsSaveMixErrors,
+  PrintDemandsSaveMixResponses,
   PrintDemandsUpdateData,
   PrintDemandsUpdateErrors,
   PrintDemandsUpdateResponses,
@@ -520,6 +529,12 @@ import type {
   PrintRunsCreateData,
   PrintRunsCreateErrors,
   PrintRunsCreateResponses,
+  PrintRunsCreateWithGCodeData,
+  PrintRunsCreateWithGCodeErrors,
+  PrintRunsCreateWithGCodeResponses,
+  PrintRunsDownloadGCodeData,
+  PrintRunsDownloadGCodeErrors,
+  PrintRunsDownloadGCodeResponses,
   PrintRunsGetAllData,
   PrintRunsGetAllErrors,
   PrintRunsGetAllResponses,
@@ -547,6 +562,9 @@ import type {
   PrintRunsUpdateAssignmentData,
   PrintRunsUpdateAssignmentErrors,
   PrintRunsUpdateAssignmentResponses,
+  PrintRunsUpdateWithGCodeData,
+  PrintRunsUpdateWithGCodeErrors,
+  PrintRunsUpdateWithGCodeResponses,
   PrintSchedulesAcceptData,
   PrintSchedulesAcceptErrors,
   PrintSchedulesAcceptResponses,
@@ -968,6 +986,49 @@ export const printDemandsGetPlan = <ThrowOnError extends boolean = false>(
     PrintDemandsGetPlanErrors,
     ThrowOnError
   >({url: "/api/print-planning/demands/{warehouseId}/plan", ...options});
+
+/**
+ * Show the warehouse's recurring production proportions.
+ */
+export const printDemandsGetMix = <ThrowOnError extends boolean = false>(
+  options: Options<PrintDemandsGetMixData, ThrowOnError>,
+): RequestResult<PrintDemandsGetMixResponses, PrintDemandsGetMixErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintDemandsGetMixResponses,
+    PrintDemandsGetMixErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/demands/{warehouseId}/mix", ...options});
+
+/**
+ * Save the recurring product proportions as whole percentages.
+ */
+export const printDemandsSaveMix = <ThrowOnError extends boolean = false>(
+  options: Options<PrintDemandsSaveMixData, ThrowOnError>,
+): RequestResult<PrintDemandsSaveMixResponses, PrintDemandsSaveMixErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    PrintDemandsSaveMixResponses,
+    PrintDemandsSaveMixErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/demands/{warehouseId}/mix",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Add a product to the recurring mix without changing its existing percentages.
+ */
+export const printDemandsAddToMix = <ThrowOnError extends boolean = false>(
+  options: Options<PrintDemandsAddToMixData, ThrowOnError>,
+): RequestResult<PrintDemandsAddToMixResponses, PrintDemandsAddToMixErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintDemandsAddToMixResponses,
+    PrintDemandsAddToMixErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/demands/{warehouseId}/mix/{catalogItemId}", ...options});
 
 /**
  * Filter forecast rows to products with a recipe and compatible published plate coverage.
@@ -1815,7 +1876,7 @@ export const printRunsGetAll = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Assign a published plate version to a printer in a warehouse.
+ * Create a manual run from the library or reserve printer time for an external print.
  *
  * The warehouse is fixed on the run. Returns 422 `printPrinterUnavailable`,
  * `printPrinterIncompatible`, `printPlateVersionNotPublished` or
@@ -1834,7 +1895,7 @@ export const printRunsCreate = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Get a print run and its version snapshot.
+ * Get a print run and its assignment.
  *
  * Returns 404 `printRunNotFound` for an unknown run.
  */
@@ -1867,7 +1928,7 @@ export const printRunsGetVersionOptions = <ThrowOnError extends boolean = false>
   >({url: "/api/print-planning/runs/version-options", ...options});
 
 /**
- * Change a pending run's printer or switch to another published version of the same plate.
+ * Edit a pending manual run's printer, source, duration and priority.
  *
  * The warehouse stays fixed. Returns 409 `printRunInvalidState` once the run has started or ended,
  * and 422 for an unavailable printer or an incompatible or unpublished version.
@@ -1888,6 +1949,58 @@ export const printRunsUpdateAssignment = <ThrowOnError extends boolean = false>(
     ...options,
     headers: {
       "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Create a manual run from an uploaded G-code file.
+ */
+export const printRunsCreateWithGCode = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsCreateWithGCodeData, ThrowOnError>,
+): RequestResult<PrintRunsCreateWithGCodeResponses, PrintRunsCreateWithGCodeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintRunsCreateWithGCodeResponses,
+    PrintRunsCreateWithGCodeErrors,
+    ThrowOnError
+  >({
+    ...formDataBodySerializer,
+    url: "/api/print-planning/runs/g-code",
+    ...options,
+    headers: {
+      "Content-Type": null,
+      ...options.headers,
+    },
+  });
+
+/**
+ * Download the G-code uploaded for a manual run.
+ */
+export const printRunsDownloadGCode = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsDownloadGCodeData, ThrowOnError>,
+): RequestResult<PrintRunsDownloadGCodeResponses, PrintRunsDownloadGCodeErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintRunsDownloadGCodeResponses,
+    PrintRunsDownloadGCodeErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/runs/{id}/g-code", ...options});
+
+/**
+ * Replace a pending manual run's source with an uploaded G-code file.
+ */
+export const printRunsUpdateWithGCode = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsUpdateWithGCodeData, ThrowOnError>,
+): RequestResult<PrintRunsUpdateWithGCodeResponses, PrintRunsUpdateWithGCodeErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    PrintRunsUpdateWithGCodeResponses,
+    PrintRunsUpdateWithGCodeErrors,
+    ThrowOnError
+  >({
+    ...formDataBodySerializer,
+    url: "/api/print-planning/runs/{id}/g-code",
+    ...options,
+    headers: {
+      "Content-Type": null,
       ...options.headers,
     },
   });

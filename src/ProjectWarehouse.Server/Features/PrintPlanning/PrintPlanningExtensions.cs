@@ -39,7 +39,11 @@ public static class PrintPlanningExtensions
         services.AddScoped<IPrintRunService, PrintRunService>();
         services.AddScoped<PrintDemandService>();
         services.AddScoped<IPrintDemandService>(provider => provider.GetRequiredService<PrintDemandService>());
-        services.AddScoped<IPrintScheduleService, PrintScheduleService>();
+        services.AddSingleton<PrintAutoPlanState>();
+        services.AddScoped<PrintScheduleService>();
+        services.AddScoped<IPrintScheduleService>(provider => provider.GetRequiredService<PrintScheduleService>());
+        if (configuration.GetValue<bool>(PrintPlanningOptions.SectionName + ":Enabled"))
+            services.AddHostedService<PrintAutoPlanWorker>();
         services.AddScoped<IChangeLogService<PrintDemandDto>, PrintDemandChangelogService>();
         services.AddScoped<IPrintOutputService, PrintOutputService>();
         services.AddScoped<IChangeLogService<PrintPartStockDto>, PrintPartStockChangelogService>();

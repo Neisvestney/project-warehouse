@@ -14,12 +14,12 @@ public sealed record PrintRunDto(
     Guid PrinterId,
     string PrinterName,
     PrinterType PrinterType,
-    Guid PlateId,
-    Guid PlateVersionId,
+    Guid? PlateId,
+    Guid? PlateVersionId,
     string PlateName,
-    int PlateVersionNumber,
+    int? PlateVersionNumber,
     int DurationMinutes,
-    string FileName,
+    string? FileName,
     IReadOnlyList<PrintPartQuantityDto> ExpectedOutputs,
     DateTime CreatedAt,
     DateTime? PlannedStartAt,
@@ -41,12 +41,16 @@ public sealed record PrintRunDto(
     public bool RemotePrinterError { get; init; }
     public DateTime? OperatorStartedAt { get; init; }
     public DateTime? ObservedPrintingAt { get; init; }
+    public Guid? GCodeFileId { get; init; }
+    public PrintRunManualPriority ManualPriority { get; init; }
+    public DateTime? AutoPlanShiftStartAt { get; init; }
+    public Guid? AutoPlanMixCatalogItemId { get; init; }
 
     public static Expression<Func<PrintRun, PrintRunDto>> Projection { get; } = run =>
         new PrintRunDto(run.Id, run.WarehouseId, run.Warehouse.Name, run.PrinterId, run.Printer.Name,
             run.Printer.Type,
-            run.PlateVersion.PlateId, run.PlateVersionId, run.PlateVersion.Plate.Name, run.PlateVersion.Number,
-            run.PlateVersion.DurationMinutes!.Value, run.PlateVersion.File.OriginalFileName,
+            (Guid?)run.PlateVersion!.PlateId, run.PlateVersionId, run.DisplayName, (int?)run.PlateVersion.Number,
+            run.DurationMinutes, run.PlateVersionId != null ? run.PlateVersion.File.OriginalFileName : run.GCodeFile!.OriginalFileName,
             run.PlateVersion.Outputs.OrderBy(output => output.Part.Name).ThenBy(output => output.PartId)
                 .Select(output => new PrintPartQuantityDto(output.PartId, output.Part.Name, output.Quantity)).ToList(),
             run.CreatedAt, run.PlannedStartAt, run.IsSchedulePinned, run.StartedAt, run.Outcome, run.EndedAt,
@@ -56,7 +60,7 @@ public sealed record PrintRunDto(
                     output.RejectedCount)).ToList())
         {
             CanStartRemotely = run.Printer.Type == PrinterType.FlashForgeAdventurer5M && run.Printer.GatewayId != null &&
-                run.Printer.WarehouseId == run.WarehouseId,
+                run.Printer.WarehouseId == run.WarehouseId && (run.PlateVersionId != null || run.GCodeFileId != null),
             TracksPrinterTelemetry = run.RemoteFileName != null,
             RemoteStartPending = run.RemoteStartPending,
             RemoteStartError = run.RemoteStartError,
@@ -65,6 +69,10 @@ public sealed record PrintRunDto(
             RemotePrinterError = run.RemotePrinterError,
             OperatorStartedAt = run.OperatorStartedAt,
             ObservedPrintingAt = run.ObservedPrintingAt,
+            GCodeFileId = run.GCodeFileId,
+            ManualPriority = run.ManualPriority,
+            AutoPlanShiftStartAt = run.AutoPlanShiftStartAt,
+            AutoPlanMixCatalogItemId = run.AutoPlanMixCatalogItemId,
         };
 }
 
@@ -77,25 +85,31 @@ public sealed record PrintRunListMeta(
 
 public sealed record PrintRunPrinterOption(Guid Id, string Name, IReadOnlyList<string> WarehouseNames);
 
-public sealed class CreatePrintRunRequest
+public sealed class CreatePrintRunRequest : UpdatePrintRunAssignmentRequest
 {
     [JsonRequired]
     public Guid WarehouseId { get; init; }
-
-    [JsonRequired]
-    public Guid PrinterId { get; init; }
-
-    [JsonRequired]
-    public Guid PlateVersionId { get; init; }
 }
 
-public sealed class UpdatePrintRunAssignmentRequest
+public class UpdatePrintRunAssignmentRequest
 {
     [JsonRequired]
     public Guid PrinterId { get; init; }
 
-    [JsonRequired]
-    public Guid PlateVersionId { get; init; }
+    public Guid? PlateVersionId { get; init; }
+    public Guid? GCodeFileId { get; init; }
+    [Range(1, 525_600)]
+    public int? DurationMinutes { get; init; }
+    public PrintRunManualPriority? ManualPriority { get; init; }
+}
+
+public sealed class UploadPrintRunGCodeRequest
+{
+    public Guid PrinterId { get; init; }
+    [Range(1, 525_600)]
+    public int DurationMinutes { get; init; }
+    public PrintRunManualPriority? ManualPriority { get; init; }
+    public IFormFile? File { get; init; }
 }
 
 public sealed class ConfirmPrintRunNotStartedRequest
@@ -106,7 +120,8 @@ public sealed class ConfirmPrintRunNotStartedRequest
 
 public sealed record StartPrintRunRequest(
     [property: JsonRequired] Guid ExpectedPrinterId,
-    [property: JsonRequired] Guid ExpectedPlateVersionId);
+    [property: JsonRequired] Guid? ExpectedPlateVersionId,
+    Guid? ExpectedGCodeFileId = null);
 
 public sealed class SetPrintRunOutcomeRequest
 {

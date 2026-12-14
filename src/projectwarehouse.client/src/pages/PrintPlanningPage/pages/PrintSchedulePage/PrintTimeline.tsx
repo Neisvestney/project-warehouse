@@ -3,6 +3,7 @@ import {alpha} from "@mui/material/styles";
 import {useState} from "react";
 import type {PrintScheduleBoard, PrintScheduleRun} from "@/api/types.gen";
 import {printerTypeLabels} from "@/features/printPlanning/printerTypes";
+import {printRunLabel} from "@/features/printPlanning/runLabel";
 import {issueLabels, reasonLabels, scheduleDateTime} from "./scheduleTime";
 
 const HOUR = 3600000;
@@ -132,7 +133,7 @@ export default function PrintTimeline({board, selected, onSelect}: Props) {
               <Chip
                 key={row.run.id}
                 id={`print-timeline-run-${row.run.id}`}
-                label={`${row.run.plateName} · v${row.run.plateVersionNumber}`}
+                label={printRunLabel(row.run)}
                 onClick={() => onSelect(row.run.id)}
                 variant={selected === row.run.id ? "filled" : "outlined"}
                 color={selected === row.run.id ? "primary" : "default"}
@@ -255,7 +256,7 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
           return (
             <Tooltip
               key={run.id}
-              title={`${run.plateName} · v${run.plateVersionNumber} · ${formatter.format(begin)}. ${status ?? (issues.map((issue) => issueLabels[issue]).join(". ") || reasonLabels[slot.reason])}`}
+              title={`${printRunLabel(run)} · ${formatter.format(begin)}. ${status ?? (issues.map((issue) => issueLabels[issue]).join(". ") || reasonLabels[slot.reason])}`}
             >
               <Box
                 component="button"
@@ -319,7 +320,7 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
                   noWrap
                   sx={{position: "relative", display: "block"}}
                 >
-                  {run.plateName} · v{run.plateVersionNumber}
+                  {printRunLabel(run)}
                   {status && ` · ${status}`}
                   {isPinned ? " · закреплён" : ""}
                 </Typography>

@@ -32,7 +32,7 @@ internal sealed class PrinterConnectionService(
             {
                 run.PrinterId,
                 run.WarehouseId,
-                Run = new PrinterBedRunDto(run.Id, run.PlateVersion.Plate.Name, run.Status,
+                Run = new PrinterBedRunDto(run.Id, run.DisplayName, run.Status,
                     run.RemoteFileName != null, run.RemoteStartUnconfirmed, run.RemoteNeedsReview),
                 run.RemoteFileName,
             }).ToDictionaryAsync(run => run.PrinterId, ct);

@@ -18,6 +18,8 @@ public class Warehouse : IHasIdentity
     public string? TimeZoneId { get; set; }
     public WarehouseWorkSchedule? WorkSchedule { get; set; }
     public WarehousePrintSettings? PrintSettings { get; set; }
+    public WarehousePrintMixItem[]? PrintMix { get; set; }
+    public Guid? PrintMixRevision { get; set; }
 
     // Nullable so the system default stays a live constant: a warehouse that configured nothing picks up
     // a change to it, and "null" stays distinguishable from "set to the same number".

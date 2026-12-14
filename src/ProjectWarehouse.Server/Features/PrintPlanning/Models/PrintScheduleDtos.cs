@@ -7,7 +7,10 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Models;
 
 public sealed record PrintSchedulePeriod(DateTime Start, DateTime End);
 
-public sealed record PrintSchedulePrinter(Guid Id, string Name, PrinterType Type, bool IsActive, int? PreparationMinutes = null);
+public sealed record PrintSchedulePrinter(Guid Id, string Name, PrinterType Type, bool IsActive, int? PreparationMinutes = null)
+{
+    public bool IsAvailable { get; init; } = IsActive;
+}
 
 public sealed record PrintScheduleDemand(
     PrintDemandDto Demand, int UncoveredQuantity, int LateQuantity, DateTime? AvailableAt,
@@ -66,7 +69,24 @@ public sealed record PrintScheduleBoard(
     IReadOnlyList<DateTime> DayBoundaries,
     IReadOnlyList<PrintSchedulePeriod> WorkPeriods, IReadOnlyList<PrintSchedulePrinter> Printers,
     IReadOnlyList<PrintScheduleRun> Runs, IReadOnlyList<PrintScheduleDemand> Demands,
-    IReadOnlyList<PrintOperatorTask> Tasks, WarehousePrintSettings Settings);
+    IReadOnlyList<PrintOperatorTask> Tasks, WarehousePrintSettings Settings)
+{
+    public PrintAutoPlanStatus? AutoPlan { get; init; }
+}
+
+public enum PrintMixLimit
+{
+    MissingRecipe = 0,
+    NoCompatiblePlate = 1,
+    NoSlot = 2,
+}
+
+public sealed record PrintAutoPlanMixOutput(
+    Guid CatalogItemId, string CatalogItemName, int Percent, int Quantity, int? ActualQuantity,
+    decimal CarryQuantity, PrintMixLimit? Limit);
+
+public sealed record PrintAutoPlanStatus(DateTime? ShiftStartsAt, DateTime? ShiftEndsAt,
+    DateTime? UpdatedAt, bool IsRunning, bool HasError, IReadOnlyList<PrintAutoPlanMixOutput> Mix);
 
 public sealed class MovePrintScheduleRunRequest
 {

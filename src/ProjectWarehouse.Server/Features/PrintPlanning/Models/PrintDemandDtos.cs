@@ -22,7 +22,10 @@ public sealed record PrintDemandCoverage(
     PrintDemandDto Demand, int StockQuantity, int InboundQuantity, int AssembledQuantity, int GoodPartsQuantity,
     int AssignedQuantity, int LateAssignedQuantity, int UnscheduledAssignedQuantity, int ShortfallByDue,
     int RemainingQuantity, int ProposedQuantity,
-    IReadOnlyList<PrintDemandMissingPart> MissingParts);
+    IReadOnlyList<PrintDemandMissingPart> MissingParts)
+{
+    public int? ForecastShortfallByDue { get; init; }
+}
 
 public sealed record PrintDemandMissingPart(Guid PartId, string PartName, long Quantity);
 
@@ -56,3 +59,17 @@ public sealed class AcceptPrintDemandPlanRequest
 }
 
 public sealed record PrintDemandPlanAcceptance(IReadOnlyList<Guid> RunIds);
+
+public sealed record PrintMixItemDto(Guid CatalogItemId, string CatalogItemName, int Percent);
+
+public sealed record PrintMixDto(IReadOnlyList<PrintMixItemDto> Items);
+
+public sealed record SavePrintMixItem(
+    [property: JsonRequired] Guid CatalogItemId,
+    [property: JsonRequired] [param: Range(0, 100)] int Percent);
+
+public sealed class SavePrintMixRequest
+{
+    [Required, JsonRequired, MaxLength(100)]
+    public List<SavePrintMixItem> Items { get; init; } = null!;
+}

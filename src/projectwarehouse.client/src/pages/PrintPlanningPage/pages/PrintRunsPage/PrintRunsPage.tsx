@@ -26,12 +26,14 @@ import {Link} from "react-router";
 import {
   printRunsBatchCancelMutation,
   printRunsCreateMutation,
+  printRunsCreateWithGCodeMutation,
   printRunsGetAllOptions,
   printRunsReleaseBedMutation,
   printRunsSetOutcomeMutation,
   printRunsStartMutation,
   printRunsStartRemoteMutation,
   printRunsUpdateAssignmentMutation,
+  printRunsUpdateWithGCodeMutation,
   printersCreateMutation,
   printersGetWarehousesOptions,
 } from "@/api/@tanstack/react-query.gen";
@@ -56,6 +58,7 @@ import {
   printPlanningManageAssigned,
 } from "@/features/printPlanning/permissions";
 import {printerTypeLabels} from "@/features/printPlanning/printerTypes";
+import {printRunLabel} from "@/features/printPlanning/runLabel";
 import {useAuth} from "@/hooks/useAuth";
 import {useDebouncedLocalState} from "@/hooks/useDebouncedLocalState";
 import {useHasPermission, useHasWarehousePermission} from "@/hooks/usePermission";
@@ -107,6 +110,16 @@ function parseStatus(value: string | null): PrintRunStatus | null {
 }
 
 const getRunId = (run: PrintRunDto) => run.id;
+
+function canCancelPendingRun(run: PrintRunDto, now: number) {
+  return (
+    !run.startedAt &&
+    !run.outcome &&
+    (!run.autoPlanShiftStartAt ||
+      !!run.operatorStartedAt ||
+      Date.parse(run.autoPlanShiftStartAt) <= now)
+  );
+}
 const runNoun = {one: "прогон", few: "прогона", many: "прогонов"};
 
 function PrintRunSearch({search, onChange}: {search: string; onChange: (value: string) => void}) {
@@ -159,6 +172,7 @@ export default function PrintRunsPage() {
   const runs = useQuery({
     ...printRunsGetAllOptions({query: {...pagination.fetchParams, page}}),
     refetchInterval: (query) =>
+      status === null ||
       status === "assigned" ||
       query.state.data?.items.some((run) => run.tracksPrinterTelemetry && !run.outcome)
         ? 10000
@@ -215,8 +229,7 @@ export default function PrintRunsPage() {
   const {user} = useAuth();
   const cancellable = selection.selectedItems.filter(
     (run) =>
-      !run.startedAt &&
-      !run.outcome &&
+      canCancelPendingRun(run, runs.dataUpdatedAt) &&
       (canManageAll || (canManage && user?.assignedWarehouseIds.includes(run.warehouseId))),
   );
   const searchTokens = toSearchTokens(searchTerm);
@@ -263,6 +276,19 @@ export default function PrintRunsPage() {
     meta: {suppressGlobalError: true},
     onSuccess: assignmentSaved,
   });
+  const createWithGCode = useMutation({
+    ...printRunsCreateWithGCodeMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: (run) => {
+      pagination.setPage(1);
+      assignmentSaved(run);
+    },
+  });
+  const updateWithGCode = useMutation({
+    ...printRunsUpdateWithGCodeMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: assignmentSaved,
+  });
   const createPrinter = useMutation({
     ...printersCreateMutation(),
     meta: {suppressGlobalError: true},
@@ -303,7 +329,7 @@ export default function PrintRunsPage() {
         count: result.transitionedIds.length,
         failures: result.failedItems.map(({id, error}) => ({
           id,
-          label: cancelTargets?.find((run) => run.id === id)?.plateName ?? "Прогон",
+          label: cancelTargets?.find((run) => run.id === id)?.plateName || "Прогон",
           message: resolveErrorMessage(error),
         })),
       });
@@ -311,7 +337,12 @@ export default function PrintRunsPage() {
       await invalidateRuns();
     },
   });
-  const savingAssignment = create.isPending || update.isPending || createPrinter.isPending;
+  const savingAssignment =
+    create.isPending ||
+    update.isPending ||
+    createPrinter.isPending ||
+    createWithGCode.isPending ||
+    updateWithGCode.isPending;
   const savingAction =
     start.isPending || startRemote.isPending || release.isPending || setOutcome.isPending;
 
@@ -319,10 +350,14 @@ export default function PrintRunsPage() {
     if (!actionTarget) return;
     const {
       action,
-      run: {id, printerId, plateVersionId, startedAt},
+      run: {id, printerId, plateVersionId, gCodeFileId, startedAt},
     } = actionTarget;
     if (action === "start" || action === "startRemote") {
-      const body = {expectedPrinterId: printerId, expectedPlateVersionId: plateVersionId};
+      const body = {
+        expectedPrinterId: printerId,
+        expectedPlateVersionId: plateVersionId,
+        expectedGCodeFileId: gCodeFileId,
+      };
       if (action === "start") start.mutate({path: {id}, body});
       else startRemote.mutate({path: {id}, body});
     } else if (action === "releaseBed") release.mutate({path: {id}});
@@ -346,7 +381,7 @@ export default function PrintRunsPage() {
               startIcon={<AddIcon />}
               onClick={() => setAssignment({run: null})}
             >
-              Назначить прогон
+              Создать ручной прогон
             </Button>
           )
         }
@@ -499,12 +534,13 @@ export default function PrintRunsPage() {
                       <SelectionTableCell
                         checked={selection.isSelected(run.id)}
                         onCheck={(extendRange) => selection.toggle(run, extendRange)}
-                        checkboxLabel={`Выделить прогон ${run.plateName} · ${run.printerName}`}
+                        checkboxLabel={`Выделить прогон ${printRunLabel(run)} · ${run.printerName}`}
                       />
                     )}
                     <TableCell sx={{py: 2}}>
                       <RunRow
                         run={run}
+                        canCancelPending={canCancelPendingRun(run, runs.dataUpdatedAt)}
                         onEdit={() => setAssignment({run})}
                         onAction={(action) => setActionTarget({run, action})}
                         onInspect={() => setInspecting(run)}
@@ -548,7 +584,7 @@ export default function PrintRunsPage() {
       </ConfirmDialog>
       <PrintFormDialog
         target={assignment}
-        title={assignment?.run ? "Изменить назначение" : "Назначить прогон"}
+        title={assignment?.run ? "Редактировать ручной прогон" : "Создать ручной прогон"}
         busy={savingAssignment}
         onClose={() => setAssignment(null)}
       >
@@ -567,19 +603,21 @@ export default function PrintRunsPage() {
                 {onSuccess, onError},
               )
             }
-            onSave={(body, onError) => {
-              if (!run) create.mutate({body}, {onError});
-              else
-                update.mutate(
-                  {
-                    path: {id: run.id},
-                    body: {
-                      printerId: body.printerId,
-                      plateVersionId: body.plateVersionId,
-                    },
-                  },
-                  {onError},
-                );
+            onSave={({warehouseId, ...body}, file, onError) => {
+              if (file) {
+                const upload = {
+                  PrinterId: body.printerId,
+                  DurationMinutes: body.durationMinutes ?? undefined,
+                  ManualPriority: body.manualPriority ?? undefined,
+                  File: file,
+                };
+                if (!run) createWithGCode.mutate({query: {warehouseId}, body: upload}, {onError});
+                else updateWithGCode.mutate({path: {id: run.id}, body: upload}, {onError});
+              } else if (!run) {
+                create.mutate({body: {warehouseId, ...body}}, {onError});
+              } else {
+                update.mutate({path: {id: run.id}, body}, {onError});
+              }
             }}
           />
         )}
@@ -616,7 +654,7 @@ function RunActionMessage({run, action}: ActionTarget) {
     return (
       <Stack spacing={1}>
         <Typography>
-          {run.printerName} · {run.plateName} · версия {run.plateVersionNumber}
+          {run.printerName} · {printRunLabel(run)}
         </Typography>
         <Typography>Проверьте свободный стол и материал перед запуском.</Typography>
         {action === "start" && (
@@ -637,11 +675,13 @@ function RunActionMessage({run, action}: ActionTarget) {
 
 function RunRow({
   run,
+  canCancelPending,
   onEdit,
   onAction,
   onInspect,
 }: {
   run: PrintRunDto;
+  canCancelPending: boolean;
   onEdit: () => void;
   onAction: (action: RunAction) => void;
   onInspect: () => void;
@@ -667,13 +707,14 @@ function RunRow({
     ? ["canceled"]
     : isPending
       ? run.canStartRemotely
-        ? ["startRemote", "start", "canceled"]
-        : ["start", "canceled"]
+        ? ["startRemote", "start"]
+        : ["start"]
       : isPrinting
         ? ["completed", "failed", "canceled"]
         : awaitsRelease
           ? ["releaseBed"]
           : [];
+  if (canCancelPending) actions.push("canceled");
 
   return (
     <Stack
@@ -683,9 +724,7 @@ function RunRow({
     >
       <Stack spacing={0.5} sx={{overflowWrap: "anywhere"}}>
         <Stack direction="row" useFlexGap sx={{flexWrap: "wrap", alignItems: "center"}} spacing={1}>
-          <Typography sx={{fontWeight: 600}}>
-            {run.plateName} · версия {run.plateVersionNumber}
-          </Typography>
+          <Typography sx={{fontWeight: 600}}>{printRunLabel(run)}</Typography>
           <Chip
             size="small"
             variant="outlined"
@@ -726,11 +765,18 @@ function RunRow({
         <Typography variant="body2" color="text.secondary">
           {run.printerName} · {printerTypeLabels[run.printerType]} · {run.warehouseName} ·{" "}
           {run.durationMinutes} мин
+          {isPending &&
+            !run.autoPlanShiftStartAt &&
+            (run.manualPriority === "beforeDemands"
+              ? " · до потребностей"
+              : " · после потребностей")}
         </Typography>
-        <Typography variant="body2">
-          {run.expectedOutputs.map((part) => `${part.partName} × ${part.quantity}`).join(", ")}
-        </Typography>
-        {run.inspectedAt && (
+        {run.expectedOutputs.length > 0 && (
+          <Typography variant="body2">
+            {run.expectedOutputs.map((part) => `${part.partName} × ${part.quantity}`).join(", ")}
+          </Typography>
+        )}
+        {run.inspectedAt && run.actualOutputs.length > 0 && (
           <Typography variant="body2">
             Факт:{" "}
             {run.actualOutputs
@@ -754,7 +800,11 @@ function RunRow({
         </Box>
       </Stack>
       <Stack direction="row" sx={{flexWrap: "wrap"}} useFlexGap spacing={0.5}>
-        <PrintGCodeButton versionId={run.plateVersionId} fileName={run.fileName} />
+        <PrintGCodeButton
+          versionId={run.plateVersionId}
+          runId={run.gCodeFileId ? run.id : undefined}
+          fileName={run.fileName}
+        />
         <Tooltip title="Показать прогон в расписании">
           <IconButton
             component={Link}
@@ -775,9 +825,9 @@ function RunRow({
             Проверить детали
           </Button>
         )}
-        {canEdit && isPending && !run.plannedStartAt && (
+        {canEdit && isPending && !run.autoPlanShiftStartAt && (
           <Button size="small" onClick={onEdit}>
-            Изменить назначение
+            Редактировать прогон
           </Button>
         )}
         {canEdit &&

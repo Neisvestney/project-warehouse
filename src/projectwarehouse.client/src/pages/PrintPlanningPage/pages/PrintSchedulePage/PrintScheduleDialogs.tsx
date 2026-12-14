@@ -2,10 +2,8 @@ import {useState} from "react";
 import {
   Alert,
   Button,
-  Checkbox,
   DialogActions,
   DialogContent,
-  FormControlLabel,
   MenuItem,
   Stack,
   TextField,
@@ -22,6 +20,7 @@ import type {
 import PrintFormDialog from "@/features/printPlanning/PrintFormDialog";
 import PrintGCodeButton from "@/features/printPlanning/PrintGCodeButton";
 import {printerOptionLabel} from "@/features/printPlanning/printerTypes";
+import {printRunLabel} from "@/features/printPlanning/runLabel";
 import {warehouseWallTime, warehouseWallTimeToIso} from "./scheduleTime";
 
 type MoveProps = {
@@ -35,7 +34,12 @@ type MoveProps = {
 
 export function PrintMoveDialog({target, board, busy, error, onClose, onPreview}: MoveProps) {
   return (
-    <PrintFormDialog target={target} title="Перенос прогона" busy={busy} onClose={onClose}>
+    <PrintFormDialog
+      target={target}
+      title={target?.isPinned ? "Изменить закрепление" : "Закрепить прогон"}
+      busy={busy}
+      onClose={onClose}
+    >
       {(selected) => (
         <MoveForm
           key={selected.run.id}
@@ -59,14 +63,13 @@ function MoveForm({
   const [start, setStart] = useState(() =>
     warehouseWallTime(new Date(selected.slot?.startAt ?? board.asOf), board.timeZoneId),
   );
-  const [pinned, setPinned] = useState(selected.isPinned);
   const options = board.printers.filter((printer) =>
     selected.compatiblePrinterIds.includes(printer.id),
   );
   const startAt = start
     ? warehouseWallTimeToIso(start, board.timeZoneId, selected.slot?.startAt)
     : null;
-  const payload = {runId: selected.run.id, printerId, isPinned: pinned};
+  const payload = {runId: selected.run.id, printerId, isPinned: true};
 
   return (
     <form
@@ -79,9 +82,7 @@ function MoveForm({
     >
       <DialogContent>
         <Stack spacing={2} sx={{pt: 0.5}}>
-          <Typography>
-            {selected.run.plateName} · версия {selected.run.plateVersionNumber}
-          </Typography>
+          <Typography>{printRunLabel(selected.run)}</Typography>
           <TextField
             select
             label="Принтер"
@@ -107,21 +108,11 @@ function MoveForm({
               start && startAt === null ? "Такого местного времени нет" : board.timeZoneId
             }
           />
-          <FormControlLabel
-            label="Закрепить интервал"
-            control={
-              <Checkbox
-                checked={pinned}
-                disabled={busy}
-                onChange={(_, checked) => setPinned(checked)}
-              />
-            }
-          />
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
       <DialogActions sx={{flexWrap: "wrap"}}>
-        {selected.run.plannedStartAt && (
+        {selected.isPinned && (
           <Button
             disabled={busy}
             color="warning"
@@ -134,7 +125,7 @@ function MoveForm({
               })
             }
           >
-            Снять слот
+            Снять закрепление
           </Button>
         )}
         <Button onClick={onClose} disabled={busy}>
@@ -211,7 +202,7 @@ function TaskForm({
         <Stack spacing={2} sx={{pt: 0.5}}>
           <Typography>
             {action.task.kind === "start" ? action.run.printerName : action.task.subject} ·{" "}
-            {action.run.plateName} · версия {action.run.plateVersionNumber}
+            {printRunLabel(action.run)}
           </Typography>
           {action.task.kind === "start" && (
             <Stack sx={{alignItems: "flex-start"}} spacing={1}>
@@ -222,6 +213,7 @@ function TaskForm({
               </Typography>
               <PrintGCodeButton
                 versionId={action.run.plateVersionId}
+                runId={action.run.gCodeFileId ? action.run.id : undefined}
                 fileName={action.run.fileName}
               />
             </Stack>

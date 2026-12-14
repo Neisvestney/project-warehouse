@@ -5,6 +5,7 @@ import {
   Button,
   DialogActions,
   DialogContent,
+  MenuItem,
   Stack,
   TextField,
   Typography,
@@ -20,8 +21,10 @@ import type {
   CreatePrintRunRequest,
   PrintPrinterOption,
   PrintRunDto,
+  PrintRunManualPriority,
   PrintVersionOption,
 } from "@/api/types.gen";
+import {FormTextField} from "@/components/form/FormTextField";
 import {
   printPlanningManage,
   printPlanningManageAssigned,
@@ -43,10 +46,15 @@ type Props = {
     onSuccess: (printer: PrintPrinterOption) => void,
     onError: (error: unknown) => void,
   ) => void;
-  onSave: (request: CreatePrintRunRequest, onError: (error: unknown) => void) => void;
+  onSave: (
+    request: CreatePrintRunRequest,
+    file: File | null,
+    onError: (error: unknown) => void,
+  ) => void;
 };
 
 type PrinterChoice = PrintPrinterOption | {createName: string};
+type PrintSource = "library" | "file" | "none";
 
 function versionLabel(version: PrintVersionOption): string {
   return `${version.plateName} · версия ${version.number}`;
@@ -62,6 +70,7 @@ export default function PrintRunAssignmentForm({
 }: Props) {
   const [printerInput, setPrinterInput] = useState<string | null>(null);
   const [versionSearch, setVersionSearch] = useState("");
+  const [file, setFile] = useState<File | null>(null);
   const printerSearch = printerInput?.trim() ?? "";
   const printerFilter = useDebounce(printerSearch);
   const versionFilter = useDebounce(versionSearch);
@@ -75,16 +84,26 @@ export default function PrintRunAssignmentForm({
       printerId: run
         ? {id: run.printerId, name: run.printerName, type: run.printerType}
         : (null as PrintPrinterOption | null),
-      plateVersionId: run
-        ? {
-            id: run.plateVersionId,
-            plateName: run.plateName,
-            number: run.plateVersionNumber,
-            durationMinutes: run.durationMinutes,
-            fileName: run.fileName,
-            outputs: run.expectedOutputs,
-          }
-        : (null as PrintVersionOption | null),
+      plateVersionId:
+        run?.plateVersionId && run.plateVersionNumber != null && run.fileName
+          ? {
+              id: run.plateVersionId,
+              plateName: run.plateName,
+              number: run.plateVersionNumber,
+              durationMinutes: run.durationMinutes,
+              fileName: run.fileName,
+              outputs: run.expectedOutputs,
+            }
+          : (null as PrintVersionOption | null),
+      source: (run
+        ? run.plateVersionId
+          ? "library"
+          : run.gCodeFileId
+            ? "file"
+            : "none"
+        : "library") as PrintSource,
+      durationMinutes: run && !run.plateVersionId ? String(run.durationMinutes) : "",
+      manualPriority: (run?.manualPriority ?? "afterDemands") as PrintRunManualPriority,
     },
   });
   const warehouseId = useWatch({control: form.control, name: "warehouseId"});
@@ -95,6 +114,8 @@ export default function PrintRunAssignmentForm({
   );
   const printer = useWatch({control: form.control, name: "printerId"});
   const version = useWatch({control: form.control, name: "plateVersionId"});
+  const source = useWatch({control: form.control, name: "source"});
+  const pinned = run?.isSchedulePinned === true;
   const printers = useQuery({
     ...printersGetAllOptions({
       query: {warehouseId, isActive: true, search: printerFilter || undefined},
@@ -107,12 +128,11 @@ export default function PrintRunAssignmentForm({
       query: {
         warehouseId,
         printerId: printer?.id,
-        plateId: run?.plateId,
         runId: run?.id,
         search: versionFilter || undefined,
       },
     }),
-    enabled: !!warehouseId && !!printer,
+    enabled: !!warehouseId && !!printer && source === "library",
     retry: false,
     meta: {suppressGlobalError: true},
   });
@@ -121,6 +141,7 @@ export default function PrintRunAssignmentForm({
     form.formState.errors.warehouseId?.message ||
     form.formState.errors.printerId?.message ||
     form.formState.errors.plateVersionId?.message ||
+    form.formState.errors.durationMinutes?.message ||
     form.formState.errors.root?.message;
 
   function selectPrinter(selected: PrintPrinterOption | null) {
@@ -139,14 +160,19 @@ export default function PrintRunAssignmentForm({
           printerInput === null &&
           value.warehouseId &&
           value.printerId &&
-          value.plateVersionId
+          (value.source !== "library" || value.plateVersionId) &&
+          (value.source !== "file" || file || run?.gCodeFileId)
         ) {
           onSave(
             {
               warehouseId: value.warehouseId,
               printerId: value.printerId.id,
-              plateVersionId: value.plateVersionId.id,
+              plateVersionId: value.source === "library" ? value.plateVersionId?.id : null,
+              gCodeFileId: value.source === "file" && !file ? run?.gCodeFileId : null,
+              durationMinutes: value.source !== "library" ? Number(value.durationMinutes) : null,
+              manualPriority: value.manualPriority,
             },
+            value.source === "file" ? file : null,
             setApiError,
           );
         }
@@ -210,7 +236,7 @@ export default function PrintRunAssignmentForm({
                   options={choices}
                   filterOptions={(choices) => choices}
                   loading={printers.isFetching}
-                  disabled={busy || !warehouseId}
+                  disabled={busy || pinned || !warehouseId}
                   getOptionLabel={(item) =>
                     "createName" in item
                       ? `Создать неуправляемый «${item.createName}»`
@@ -254,32 +280,50 @@ export default function PrintRunAssignmentForm({
               );
             }}
           />
-          <Controller
+          {pinned && (
+            <Alert severity="info">
+              Чтобы изменить принтер, источник или длительность, снимите закрепление в расписании.
+            </Alert>
+          )}
+          <FormTextField
             control={form.control}
-            name="plateVersionId"
-            rules={{required: "Выберите версию нарезки"}}
-            render={({field}) => (
-              <Autocomplete
-                value={field.value}
-                options={withSelected(versions.data?.items, field.value)}
-                filterOptions={(choices) => choices}
-                loading={versions.isFetching}
-                disabled={busy || !printer}
-                getOptionLabel={versionLabel}
-                getOptionKey={(item) => item.id}
-                isOptionEqualToValue={(item, selected) => item.id === selected.id}
-                onChange={(_, selected) => field.onChange(selected)}
-                onInputChange={(_, text, reason) => {
-                  if (reason === "input" || reason === "clear")
-                    setVersionSearch(text.slice(0, 200));
-                }}
-                noOptionsText="Совместимые версии не найдены"
-                loadingText="Поиск версий…"
-                renderInput={(params) => <TextField {...params} label="Версия нарезки" />}
-              />
-            )}
-          />
-          {version && (
+            name="source"
+            label="Источник печати"
+            select
+            disabled={busy || pinned}
+          >
+            <MenuItem value="library">Нарезка из библиотеки</MenuItem>
+            <MenuItem value="file">Разовый G-code</MenuItem>
+            <MenuItem value="none">Запуск на принтере без файла в WMS</MenuItem>
+          </FormTextField>
+          {source === "library" && (
+            <Controller
+              control={form.control}
+              name="plateVersionId"
+              rules={{required: "Выберите версию нарезки"}}
+              render={({field}) => (
+                <Autocomplete
+                  value={field.value}
+                  options={withSelected(versions.data?.items, field.value)}
+                  filterOptions={(choices) => choices}
+                  loading={versions.isFetching}
+                  disabled={busy || pinned || !printer}
+                  getOptionLabel={versionLabel}
+                  getOptionKey={(item) => item.id}
+                  isOptionEqualToValue={(item, selected) => item.id === selected.id}
+                  onChange={(_, selected) => field.onChange(selected)}
+                  onInputChange={(_, text, reason) => {
+                    if (reason === "input" || reason === "clear")
+                      setVersionSearch(text.slice(0, 200));
+                  }}
+                  noOptionsText="Совместимые версии не найдены"
+                  loadingText="Поиск версий…"
+                  renderInput={(params) => <TextField {...params} label="Версия нарезки" />}
+                />
+              )}
+            />
+          )}
+          {source === "library" && version && (
             <Stack spacing={0.5} sx={{color: "text.secondary"}}>
               <Typography variant="body2" sx={{overflowWrap: "anywhere"}}>
                 {version.fileName} · {version.durationMinutes} мин
@@ -289,8 +333,64 @@ export default function PrintRunAssignmentForm({
               </Typography>
             </Stack>
           )}
+          {source === "file" && (
+            <Stack spacing={0.5} sx={{alignItems: "flex-start"}}>
+              <Button component="label" variant="outlined" disabled={busy || pinned}>
+                {file || run?.gCodeFileId ? "Заменить G-code" : "Выбрать G-code"}
+                <input
+                  type="file"
+                  accept=".gcode,.gco"
+                  aria-label="Файл G-code"
+                  disabled={busy || pinned}
+                  onChange={(event) => {
+                    if (event.target.files?.[0]) setFile(event.target.files[0]);
+                    event.target.value = "";
+                  }}
+                  style={{
+                    position: "absolute",
+                    width: 1,
+                    height: 1,
+                    overflow: "hidden",
+                    clipPath: "inset(50%)",
+                  }}
+                />
+              </Button>
+              <Typography variant="body2" sx={{overflowWrap: "anywhere"}}>
+                {file?.name ?? (run?.gCodeFileId ? run.fileName : "Файл не выбран")}
+              </Typography>
+            </Stack>
+          )}
+          {source !== "library" && (
+            <FormTextField
+              control={form.control}
+              name="durationMinutes"
+              label="Длительность печати, мин"
+              type="number"
+              disabled={busy || pinned}
+              slotProps={{htmlInput: {min: 1, max: 525600, step: 1}}}
+              rules={{
+                validate: (value) => {
+                  const minutes = Number(value);
+                  return (
+                    (Number.isInteger(minutes) && minutes > 0 && minutes <= 525600) ||
+                    "Укажите длительность от 1 до 525 600 минут"
+                  );
+                },
+              }}
+            />
+          )}
+          <FormTextField
+            control={form.control}
+            name="manualPriority"
+            label="Приоритет"
+            select
+            disabled={busy}
+          >
+            <MenuItem value="afterDemands">После потребностей</MenuItem>
+            <MenuItem value="beforeDemands">До потребностей</MenuItem>
+          </FormTextField>
           {printers.isLoadingError && <Alert severity="error">Не удалось загрузить принтеры</Alert>}
-          {versions.isLoadingError && (
+          {source === "library" && versions.isLoadingError && (
             <Alert severity="error">
               Не удалось подобрать версии. Проверьте, что принтер активен и находится на складе
               прогона.
@@ -307,7 +407,12 @@ export default function PrintRunAssignmentForm({
           type="submit"
           variant="contained"
           loading={busy}
-          disabled={printerInput !== null || !version || versions.isLoadingError}
+          disabled={
+            printerInput !== null ||
+            !printer ||
+            (source === "library" && (!version || versions.isLoadingError)) ||
+            (source === "file" && !file && !run?.gCodeFileId)
+          }
         >
           Сохранить
         </Button>

@@ -2,6 +2,7 @@ import {Alert, Box, Button, Chip, Divider, Stack, Typography} from "@mui/materia
 import {Link} from "react-router";
 import type {PrintScheduleBoard, PrintSchedulePreview, PrintScheduleRun} from "@/api/types.gen";
 import PrintRunTimeline from "@/features/printPlanning/PrintRunTimeline";
+import {printRunLabel} from "@/features/printPlanning/runLabel";
 import {formatDateOnly} from "@/utils/dateOnly";
 import {resolveErrorMessage} from "@/utils/errorUtils";
 import {issueLabels, reasonLabels, scheduleDateTime} from "./scheduleTime";
@@ -23,16 +24,14 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
       {selected && (
         <Stack id={`print-schedule-details-${selected.run.id}`} spacing={1}>
           <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
-            <Typography variant="h6">
-              {selected.run.plateName} · версия {selected.run.plateVersionNumber}
-            </Typography>
+            <Typography variant="h6">{printRunLabel(selected.run)}</Typography>
             {selected.isPinned && <Chip size="small" label="Закреплён" />}
           </Stack>
           <Typography variant="body2">
             {selected.run.expectedOutputs
               .map((part) => `${part.partName} × ${part.quantity}`)
               .join(", ")}
-            {" · "}
+            {selected.run.expectedOutputs.length > 0 && " · "}
             {selected.run.durationMinutes} мин
           </Typography>
           {selected.run.remoteStartError && (
@@ -73,7 +72,7 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
           {onMove && (
             <Box>
               <Button variant="outlined" onClick={onMove}>
-                Перенести или закрепить
+                {selected.isPinned ? "Изменить закрепление" : "Закрепить"}
               </Button>
             </Box>
           )}

@@ -29,9 +29,11 @@ internal sealed partial class PrintScheduleService(
     IChangeLogService<PrintRunDto> runLog,
     IChangeLogService<WarehouseDto> warehouseLog,
     IMapper mapper,
+    PrintAutoPlanState autoPlanState,
     IOptions<PrintPlanningOptions> options) : IPrintScheduleService
 {
     internal const int HorizonDays = 14;
+    private const int ForecastHorizonDays = 366;
     private static readonly TimeSpan PreviewLifetime = TimeSpan.FromMinutes(3);
 
     public async Task<PrintScheduleBoard?> GetAsync(Guid warehouseId, ClaimsPrincipal user, CancellationToken ct)
@@ -67,10 +69,13 @@ internal sealed partial class PrintScheduleService(
     private async Task<PrintDemandPlan?> LoadDemandPlanAsync(
         Guid warehouseId, IReadOnlyCollection<Guid>? lockedPrinters, CancellationToken ct)
     {
-        var source = await LoadAsync(warehouseId, Minute(DateTime.UtcNow), ct, lockedPrinters);
+        var source = await LoadAsync(warehouseId, Minute(DateTime.UtcNow), ct, lockedPrinters, forForecast: true);
         if (source is null)
             return null;
-        var calculation = source.Demand.Calculate(source.Build(false).Availability, includeUnscheduled: true);
+        var current = source.Build(false);
+        var calculation = source.Demand.Calculate(current.Availability, includeUnscheduled: true);
+        if (lockedPrinters is null)
+            calculation = AddDemandForecast(source, current, calculation);
         return PrintDemandService.ToPlan(calculation, source.Demand.ActiveRunIds);
     }
 
@@ -121,12 +126,15 @@ internal sealed partial class PrintScheduleService(
                 StringComparison.Ordinal))
             return Changed();
 
+        var originals = source.Inputs.ToDictionary(input => input.Run.Id, input => input.Run);
         var updates = plan!.Placements.Where(placement => placement.Input.Run is { StartedAt: null, Outcome: null })
-            .Where(placement => placement.Input.Run.Id == request.Move?.RunId || !placement.Input.Run.IsSchedulePinned)
-            .Where(placement => placement.Slot?.StartAt != placement.Input.Run.PlannedStartAt ||
-                (placement.Slot?.PrinterId ?? placement.Input.Run.PrinterId) != placement.Input.Run.PrinterId ||
-                placement.IsPinned != placement.Input.Run.IsSchedulePinned)
-            .ToDictionary(placement => placement.Input.Run.Id);
+            .Where(placement => request.Move is null || placement.Input.Run.Id == request.Move.RunId)
+            .Select(placement => (Placement: placement, Original: originals[placement.Input.Run.Id]))
+            .Where(row => row.Original.Id == request.Move?.RunId || !row.Original.IsSchedulePinned)
+            .Where(row => row.Placement.Slot?.StartAt != row.Original.PlannedStartAt ||
+                (row.Placement.Slot?.PrinterId ?? row.Original.PrinterId) != row.Original.PrinterId ||
+                row.Placement.IsPinned != row.Original.IsSchedulePinned)
+            .ToDictionary(row => row.Original.Id, row => row.Placement);
         if (updates.Count == 0)
             return null;
 
@@ -136,7 +144,8 @@ internal sealed partial class PrintScheduleService(
         {
             var placement = updates[run.Id];
             run.PrinterId = placement.Slot?.PrinterId ?? run.PrinterId;
-            run.PlannedStartAt = placement.Slot?.StartAt;
+            run.PlannedStartAt = placement.Slot?.StartAt ??
+                (request.Move is { StartAt: null, IsPinned: false } && run.IsSchedulePinned ? run.PlannedStartAt : null);
             run.IsSchedulePinned = placement.IsPinned;
             run.ScheduleUpdatedAt = now;
         }
@@ -144,7 +153,7 @@ internal sealed partial class PrintScheduleService(
         var updated = await db.PrintRuns.Where(run => updateIds.Contains(run.Id)).AsSplitQuery()
             .Select(PrintRunDto.Projection).ToListAsync(ct);
         await runLog.CompareAndSaveBatchToChangelog(updated.Select(snapshot =>
-            new ChangeLogChange<PrintRunDto>(updates[snapshot.Id].Input.Run, snapshot)), ct);
+            new ChangeLogChange<PrintRunDto>(originals[snapshot.Id], snapshot)), ct);
         return null;
     }
 
@@ -156,7 +165,14 @@ internal sealed partial class PrintScheduleService(
                 (move.StartAt.HasValue || input.Run.PrinterId == move.PrinterId)) ||
                 (move.StartAt is { } start && (start.UtcDateTime < source.AsOf || start.UtcDateTime >= source.EndsAt))))
             return (null, InvalidSlot());
-        var plan = source.Build(true, move);
+        var target = source.Inputs.FirstOrDefault(input => input.Run.Id == move?.RunId);
+        var plan = move is { StartAt: null, IsPinned: false } && target?.Run.IsSchedulePinned == true
+            ? (source with
+            {
+                Inputs = source.Inputs.Select(row => row.Run.Id == move.RunId
+                    ? row with { Run = row.Run with { IsSchedulePinned = false } } : row).ToList(),
+            }).Build(false)
+            : source.Build(move is null, move);
         if (move?.StartAt is not null && plan.Placements.Any(placement =>
                 placement.Input.Run.Id == move.RunId && placement.Issues.Count > 0))
             return (null, InvalidSlot());

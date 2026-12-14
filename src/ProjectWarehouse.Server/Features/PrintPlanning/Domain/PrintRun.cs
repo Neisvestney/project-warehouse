@@ -11,8 +11,16 @@ public sealed class PrintRun
     public Warehouse Warehouse { get; set; } = null!;
     public Guid PrinterId { get; set; }
     public Printer Printer { get; set; } = null!;
-    public Guid PlateVersionId { get; set; }
-    public PrintPlateVersion PlateVersion { get; set; } = null!;
+    public Guid? PlateVersionId { get; set; }
+    public PrintPlateVersion? PlateVersion { get; set; }
+    public Guid? GCodeFileId { get; set; }
+    public DataFile? GCodeFile { get; set; }
+    public string? GCodeSha256 { get; set; }
+    public int? CustomDurationMinutes { get; set; }
+    public PrintRunManualPriority ManualPriority { get; set; }
+    public DateTime? AutoPlanShiftStartAt { get; set; }
+    public Guid? AutoPlanMixCatalogItemId { get; set; }
+    public Guid? AutoPlanMixRevision { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? PlannedStartAt { get; set; }
     public bool IsSchedulePinned { get; set; }
@@ -33,6 +41,12 @@ public sealed class PrintRun
     public List<PrintRunOutput> ActualOutputs { get; set; } = [];
 
     [Projectable]
+    public int DurationMinutes => CustomDurationMinutes ?? PlateVersion!.DurationMinutes!.Value;
+
+    [Projectable]
+    public string DisplayName => (PlateVersionId != null ? PlateVersion!.Plate.Name : GCodeFile!.OriginalFileName) ?? "";
+
+    [Projectable]
     public PrintRunStatus Status => Outcome == null
         ? StartedAt == null ? PrintRunStatus.Assigned : PrintRunStatus.Printing
         : StartedAt != null && BedReleasedAt == null
@@ -43,6 +57,12 @@ public sealed class PrintRun
 
     [Projectable]
     public bool AwaitsInspection => BedReleasedAt != null && InspectedAt == null;
+}
+
+public enum PrintRunManualPriority
+{
+    AfterDemands = 0,
+    BeforeDemands = 1,
 }
 
 public enum PrintRunStatus

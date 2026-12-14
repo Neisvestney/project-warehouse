@@ -11,24 +11,36 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 internal sealed partial class PrintScheduleService
 {
     private async Task<ScheduleSource?> LoadAsync(Guid warehouseId, DateTime asOf, CancellationToken ct,
-        IReadOnlyCollection<Guid>? lockedPrinters = null)
+        IReadOnlyCollection<Guid>? lockedPrinters = null, bool forForecast = false, bool includeMix = false)
     {
         var warehouse = await db.Warehouses.Where(row => row.Id == warehouseId)
-            .Select(row => new { row.TimeZoneId, row.PrintSettings }).SingleOrDefaultAsync(ct);
+            .Select(row => new { row.TimeZoneId, row.PrintSettings, row.PrintMix, row.PrintMixRevision }).SingleOrDefaultAsync(ct);
         if (warehouse is null)
             return null;
 
         var zone = WarehouseWorkSchedule.ResolveTimeZone(warehouse.TimeZoneId);
         var today = PrintSchedulePlanner.LocalDate(asOf, zone);
         var startsAt = PrintSchedulePlanner.ToUtc(today, TimeSpan.Zero, zone);
-        var endsAt = PrintSchedulePlanner.ToUtc(today.AddDays(HorizonDays), TimeSpan.Zero, zone);
+        var daysCount = HorizonDays;
+        if (forForecast)
+        {
+            var lastDue = await db.PrintDemands.Where(row => row.WarehouseId == warehouseId && row.ClosedAt == null)
+                .MaxAsync(row => (DateOnly?)row.DueDate, ct);
+            if (lastDue is { } due)
+                daysCount = Math.Clamp(due.DayNumber - today.DayNumber + 2, HorizonDays, ForecastHorizonDays);
+        }
+        var endsAt = PrintSchedulePlanner.ToUtc(today.AddDays(daysCount), TimeSpan.Zero, zone);
         var settings = warehouse.PrintSettings ?? WarehousePrintSettings.Default(options.Value.AllowUnattendedPrinting);
-        var (configured, periods) = await LoadPeriodsAsync(warehouseId, today, startsAt, endsAt, settings, ct);
+        var (configured, periods) = await LoadPeriodsAsync(warehouseId, today, daysCount, endsAt, settings, ct);
 
         var printers = await db.PrintPrinters.Where(printer => printer.WarehouseId == warehouseId)
             .OrderBy(printer => printer.Name).ThenBy(printer => printer.Id)
             .Select(printer => new PrintSchedulePrinter(printer.Id, printer.Name, printer.Type, printer.IsActive,
-                printer.PreparationMinutes))
+                printer.PreparationMinutes)
+            {
+                IsAvailable = printer.IsActive && printer.ObservedConnection != PrinterConnectionStatus.PrinterUnavailable &&
+                    printer.ObservedActivity != "error",
+            })
             .ToListAsync(ct);
         var localPrinterIds = printers.Select(printer => printer.Id).ToList();
         var runs = db.PrintRuns.Where(run => run.WarehouseId == warehouseId &&
@@ -38,7 +50,7 @@ internal sealed partial class PrintScheduleService
         var snapshots = await runs.AsSplitQuery().OrderBy(run => run.Id).Select(PrintRunDto.Projection).ToListAsync(ct);
         var updates = await runs.Where(run => run.ScheduleUpdatedAt != null)
             .ToDictionaryAsync(run => run.Id, run => run.ScheduleUpdatedAt, ct);
-        var versionIds = snapshots.Select(run => run.PlateVersionId).Distinct().ToList();
+        var versionIds = snapshots.Select(run => run.PlateVersionId).OfType<Guid>().Distinct().ToList();
         var versions = await db.PrintPlateVersions.Where(version => versionIds.Contains(version.Id)).AsSplitQuery()
             .Select(version => new
             {
@@ -49,7 +61,7 @@ internal sealed partial class PrintScheduleService
                 localPrinterIds.Contains(run.PrinterId) && run.StartedAt != null && run.BedReleasedAt == null)
             .OrderBy(run => run.PrinterId)
             .Select(run => new PrintScheduleOccupancy(run.PrinterId, run.StartedAt!.Value, run.EndedAt,
-                run.PlateVersion.DurationMinutes!.Value, run.ObservedPrintingAt,
+                run.DurationMinutes, run.ObservedPrintingAt,
                 run.RemoteFileName != null, run.RemoteStartUnconfirmed || run.RemoteNeedsReview))
             .ToListAsync(ct);
         var latestReleases = await db.PrintRuns.Where(run => localPrinterIds.Contains(run.PrinterId) &&
@@ -60,8 +72,11 @@ internal sealed partial class PrintScheduleService
             .ToDictionaryAsync(group => group.PrinterId, group => group.At, ct);
         var pauseThreshold = asOf.AddMinutes(-settings.BetweenRunsMinutes);
         var recentReleases = latestReleases.Where(release => release.Value > pauseThreshold).ToDictionary();
-        var demand = await demandService.LoadScheduleSourceAsync(warehouseId, lockedPrinters, asOf, zone, settings,
-            recentReleases, ct);
+        var mix = includeMix ? warehouse.PrintMix ?? [] : [];
+        var usablePrinters = printers.Where(printer => printer.IsAvailable &&
+            (lockedPrinters is null || lockedPrinters.Contains(printer.Id))).Select(printer => printer.Id).ToArray();
+        var demand = await demandService.LoadScheduleSourceAsync(warehouseId, usablePrinters, asOf, zone, settings,
+            recentReleases, ct, mix);
         var estimated = demand.Calculate();
         var demandById = estimated.Demands.ToDictionary(row => row.Demand.Id, row => row.Demand);
         var priority = estimated.RunAllocations.GroupBy(allocation => allocation.RunId)
@@ -69,9 +84,10 @@ internal sealed partial class PrintScheduleService
                 .OrderByDescending(row => row.Priority).ThenBy(row => row.DueDate).First());
         var inputs = snapshots.Select(run =>
         {
-            var version = versions[run.PlateVersionId];
-            var compatible = printers.Where(printer => printer.IsActive &&
-                    (version.AnyPrinter || version.Compatible.Contains(printer.Id)))
+            var compatible = printers.Where(printer => printer.IsAvailable &&
+                    (run.PlateVersionId is { } id && versions.TryGetValue(id, out var version)
+                        ? version.AnyPrinter || version.Compatible.Contains(printer.Id)
+                        : printer.Id == run.PrinterId))
                 .Select(printer => printer.Id).Order().ToList();
             var demandForRun = priority.GetValueOrDefault(run.Id);
             return new PrintScheduleRunInput(run, compatible, demandForRun?.Priority ?? PrintDemandPriority.Normal,
@@ -79,15 +95,15 @@ internal sealed partial class PrintScheduleService
         }).ToList();
 
         return new ScheduleSource(warehouseId, zone, startsAt, endsAt, asOf, configured, periods, printers, inputs,
-            external, demand, settings, latestReleases);
+            external, demand, settings, latestReleases, mix, warehouse.PrintMixRevision);
     }
 
     private async Task<(bool Configured, IReadOnlyList<PrintSchedulePeriod> Periods)> LoadPeriodsAsync(
-        Guid warehouseId, DateOnly today, DateTime startsAt, DateTime endsAt, WarehousePrintSettings settings,
+        Guid warehouseId, DateOnly today, int count, DateTime endsAt, WarehousePrintSettings settings,
         CancellationToken ct)
     {
         var firstDate = today.AddDays(-1);
-        var days = await warehouseSchedule.GetDaysAsync(warehouseId, firstDate, HorizonDays + 2, ct);
+        var days = await warehouseSchedule.GetDaysAsync(warehouseId, firstDate, count + 2, ct);
         if (days is null || !days[0].IsConfigured)
             return (false, []);
         var periods = new List<PrintSchedulePeriod>();
@@ -108,12 +124,11 @@ internal sealed partial class PrintScheduleService
             }
         }
         var windows = periods.Select(period => new PrintSchedulePeriod(
-                Later(startsAt, period.Start.AddMinutes(settings.ShiftStartOffsetMinutes)),
+                period.Start.AddMinutes(settings.ShiftStartOffsetMinutes),
                 Earlier(endsAt, period.End.AddMinutes(-settings.ShiftEndOffsetMinutes))))
             .Where(period => period.Start < period.End).ToList();
         return (true, windows);
 
-        static DateTime Later(DateTime left, DateTime right) => left > right ? left : right;
         static DateTime Earlier(DateTime left, DateTime right) => left < right ? left : right;
     }
 
@@ -130,9 +145,12 @@ internal sealed partial class PrintScheduleService
         var today = PrintSchedulePlanner.LocalDate(source.AsOf, source.Zone);
         var days = Enumerable.Range(0, HorizonDays + 1)
             .Select(index => PrintSchedulePlanner.ToUtc(today.AddDays(index), TimeSpan.Zero, source.Zone)).ToList();
-        return new(zoneId, source.StartsAt, source.EndsAt, source.AsOf, source.Configured,
+        return new PrintScheduleBoard(zoneId, source.StartsAt, source.EndsAt, source.AsOf, source.Configured,
             source.Settings.AllowUnattendedPrinting, days, source.Periods, rows, plan.Runs, plan.Demands, tasks,
-            source.Settings);
+            source.Settings)
+        {
+            AutoPlan = autoPlanState.Get(source.WarehouseId, source.MixRevision),
+        };
     }
 
     private sealed record ScheduleSource(
@@ -140,14 +158,15 @@ internal sealed partial class PrintScheduleService
         IReadOnlyList<PrintSchedulePeriod> Periods, IReadOnlyList<PrintSchedulePrinter> LocalPrinters,
         IReadOnlyList<PrintScheduleRunInput> Inputs, IReadOnlyList<PrintScheduleOccupancy> External,
         PrintDemandService.ScheduleSource Demand, WarehousePrintSettings Settings,
-        IReadOnlyDictionary<Guid, DateTime> LatestReleases)
+        IReadOnlyDictionary<Guid, DateTime> LatestReleases, WarehousePrintMixItem[] Mix, Guid? MixRevision)
     {
+        internal PrintSchedulePlanner Planner() => new(Periods, Zone, AsOf, EndsAt, Settings,
+            LocalPrinters.Where(printer => printer.PreparationMinutes.HasValue)
+                .ToDictionary(printer => printer.Id, printer => printer.PreparationMinutes!.Value));
+
         internal SchedulePlan Build(bool propose, MovePrintScheduleRunRequest? move = null)
         {
-            var preparation = LocalPrinters.Where(printer => printer.PreparationMinutes.HasValue)
-                .ToDictionary(printer => printer.Id, printer => printer.PreparationMinutes!.Value);
-            var placements = new PrintSchedulePlanner(Periods, Zone, AsOf, EndsAt, Settings, preparation)
-                .Build(Inputs, External, propose, move, LatestReleases);
+            var placements = Planner().Build(Inputs, External, propose, move, LatestReleases);
             var readyByRun = placements.Where(row => row.Slot?.AvailableAt is not null)
                 .ToDictionary(row => row.Input.Run.Id, row => row.Slot!.AvailableAt!.Value);
             foreach (var part in Demand.EstimatedParts.Where(part => part.IsUnconfirmed))

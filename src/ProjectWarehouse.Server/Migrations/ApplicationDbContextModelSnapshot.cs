@@ -2452,6 +2452,12 @@ namespace ProjectWarehouse.Server.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("PrintMix")
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid?>("PrintMixRevision")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("PrintSettings")
                         .HasColumnType("jsonb");
 
@@ -2910,20 +2916,42 @@ namespace ProjectWarehouse.Server.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("AutoPlanMixCatalogItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AutoPlanMixRevision")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("AutoPlanShiftStartAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("BedReleasedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("CustomDurationMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("EndedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("GCodeFileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("GCodeSha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<DateTime?>("InspectedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("IsSchedulePinned")
                         .HasColumnType("boolean");
+
+                    b.Property<int>("ManualPriority")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime?>("ObservedPrintingAt")
                         .HasColumnType("timestamp with time zone");
@@ -2937,7 +2965,7 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<DateTime?>("PlannedStartAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid>("PlateVersionId")
+                    b.Property<Guid?>("PlateVersionId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("PrinterId")
@@ -2972,6 +3000,8 @@ namespace ProjectWarehouse.Server.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("GCodeFileId");
 
                     b.HasIndex("PlateVersionId");
 
@@ -4541,11 +4571,15 @@ namespace ProjectWarehouse.Server.Migrations
 
             modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintRun", b =>
                 {
+                    b.HasOne("ProjectWarehouse.Server.Domain.DataFile", "GCodeFile")
+                        .WithMany()
+                        .HasForeignKey("GCodeFileId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintPlateVersion", "PlateVersion")
                         .WithMany()
                         .HasForeignKey("PlateVersionId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.Printer", "Printer")
                         .WithMany()
@@ -4558,6 +4592,8 @@ namespace ProjectWarehouse.Server.Migrations
                         .HasForeignKey("WarehouseId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("GCodeFile");
 
                     b.Navigation("PlateVersion");
 

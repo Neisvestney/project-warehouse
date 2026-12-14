@@ -13,6 +13,8 @@ using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Access;
 using ProjectWarehouse.Server.Infrastructure.ChangeLog;
 using ProjectWarehouse.Server.Infrastructure.Concurrency;
+using ProjectWarehouse.Server.Infrastructure.Files;
+using ProjectWarehouse.Server.Infrastructure.Observability;
 using ProjectWarehouse.Server.Infrastructure.Realtime;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Services;
@@ -27,6 +29,8 @@ public sealed class PrintRunsController(
     IPrintRunService service,
     IFlashForgeRunService flashForge,
     IPrintOutputService output,
+    IPrintGCodeService gCode,
+    IDataFileContentService fileContent,
     IEntityLockService locks,
     IRealtimeNotifier notifier,
     IChangeLogService<PrintRunDto> changeLog) : AppControllerBase
@@ -67,7 +71,7 @@ public sealed class PrintRunsController(
             runs = runs.Where(run => run.PrinterId == printer);
         if (status is { } state)
             runs = runs.Where(run => run.Status == state);
-        runs = runs.WhereMatchesSearch(run => run.PlateVersion.Plate.Name, search);
+        runs = runs.WhereMatchesSearch(run => run.DisplayName, search);
 
         var counts = await runs.GroupBy(_ => 1).Select(group => new
         {
@@ -84,7 +88,7 @@ public sealed class PrintRunsController(
             counts?.AwaitingBed ?? 0, counts?.AwaitingInspection ?? 0)));
     }
 
-    /// <summary>Get a print run and its version snapshot.</summary>
+    /// <summary>Get a print run and its assignment.</summary>
     /// <remarks>Returns 404 <c>printRunNotFound</c> for an unknown run.</remarks>
     [HttpGet("{id:guid}")]
     [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
@@ -147,7 +151,7 @@ public sealed class PrintRunsController(
             .ToPaginatedAsync(page, pageSize, ct));
     }
 
-    /// <summary>Assign a published plate version to a printer in a warehouse.</summary>
+    /// <summary>Create a manual run from the library or reserve printer time for an external print.</summary>
     /// <remarks>
     /// The warehouse is fixed on the run. Returns 422 <c>printPrinterUnavailable</c>,
     /// <c>printPrinterIncompatible</c>, <c>printPlateVersionNotPublished</c> or
@@ -162,9 +166,16 @@ public sealed class PrintRunsController(
         if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, request.WarehouseId, ct)) is { } denied)
             return denied;
 
-        var run = new PrintRun { Id = Guid.NewGuid(), WarehouseId = request.WarehouseId, CreatedAt = DateTime.UtcNow };
-        if (await service.AssignAsync(run, request.PrinterId, request.PlateVersionId, ct) is { } error)
+        return await CreateAsync(request.WarehouseId, request, ct);
+    }
+
+    private async Task<IActionResult> CreateAsync(Guid warehouseId, UpdatePrintRunAssignmentRequest request,
+        CancellationToken ct, string? uploadedGCodeSha256 = null)
+    {
+        var run = new PrintRun { Id = Guid.NewGuid(), WarehouseId = warehouseId, CreatedAt = DateTime.UtcNow };
+        if (await service.AssignAsync(run, request, ct, uploadedGCodeSha256) is { } error)
             return Problem(error);
+        await locks.LockAsync<Warehouse>(warehouseId, ct);
         db.PrintRuns.Add(run);
         await db.SaveChangesAsync(ct);
 
@@ -173,7 +184,7 @@ public sealed class PrintRunsController(
         return CreatedAtAction(nameof(GetById), new { id = run.Id }, dto);
     }
 
-    /// <summary>Change a pending run's printer or switch to another published version of the same plate.</summary>
+    /// <summary>Edit a pending manual run's printer, source, duration and priority.</summary>
     /// <remarks>
     /// The warehouse stays fixed. Returns 409 <c>printRunInvalidState</c> once the run has started or ended,
     /// and 422 for an unavailable printer or an incompatible or unpublished version.
@@ -185,7 +196,97 @@ public sealed class PrintRunsController(
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public Task<IActionResult> UpdateAssignment(Guid id, UpdatePrintRunAssignmentRequest request, CancellationToken ct) =>
-        MutateAsync(id, run => service.AssignAsync(run, request.PrinterId, request.PlateVersionId, ct), ct);
+        MutateAsync(id, run => service.AssignAsync(run, request, ct), ct);
+
+    /// <summary>Create a manual run from an uploaded G-code file.</summary>
+    [HttpPost("g-code")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(PrintGCodeService.MaxFileSizeBytes + 1024 * 1024)]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> CreateWithGCode([FromQuery] Guid warehouseId,
+        [FromForm] UploadPrintRunGCodeRequest request, CancellationToken ct)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct)) is { } denied)
+            return denied;
+        return await WithGCodeAsync(request, (assignment, hash) => CreateAsync(warehouseId, assignment, ct, hash), ct);
+    }
+
+    /// <summary>Replace a pending manual run's source with an uploaded G-code file.</summary>
+    [HttpPut("{id:guid}/g-code")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(PrintGCodeService.MaxFileSizeBytes + 1024 * 1024)]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> UpdateWithGCode(Guid id, [FromForm] UploadPrintRunGCodeRequest request,
+        CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.Edit, ct)) is { } denied)
+            return denied;
+        var runs = await Rule.QueryAsync(User, AccessLevel.Edit, ct);
+        if (!await runs.AnyAsync(run => run.Id == id, ct))
+            return NotFound(ErrorCode.PrintRunNotFound, "Print run not found.");
+
+        return await WithGCodeAsync(request, async (assignment, hash) =>
+        {
+            await locks.LockAsync<PrintRun>(id, ct);
+            return await MutateAsync(id, run => service.AssignAsync(run, assignment, ct, hash), ct);
+        }, ct);
+    }
+
+    /// <summary>Download the G-code uploaded for a manual run.</summary>
+    [HttpGet("{id:guid}/g-code")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DownloadGCode(Guid id, CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.View, ct)) is { } denied)
+            return denied;
+        var runs = await Rule.QueryAsync(User, AccessLevel.View, ct);
+        var file = await runs.Where(run => run.Id == id).Select(run => run.GCodeFile).SingleOrDefaultAsync(ct);
+        var content = file is null ? null : await fileContent.OpenOriginalAsync(file, ct);
+        if (content is null)
+            return NotFound(ErrorCode.DataFileNotFound, "G-code file content is missing.");
+
+        Response.Headers.CacheControl = "private, no-store";
+        return StreamDataFile(content with { ContentType = "application/octet-stream" });
+    }
+
+    private async Task<IActionResult> WithGCodeAsync(UploadPrintRunGCodeRequest request,
+        Func<UpdatePrintRunAssignmentRequest, string, Task<IActionResult>> mutate, CancellationToken ct)
+    {
+        // A failed attach leaves an unreferenced file for storage GC.
+        var (file, hash, problem) = await gCode.StoreAsync(request.File, GetCurrentUserId(), ct);
+        if (problem is not null)
+            return Problem(problem);
+        var assignment = new UpdatePrintRunAssignmentRequest
+        {
+            PrinterId = request.PrinterId,
+            GCodeFileId = file!.Id,
+            DurationMinutes = request.DurationMinutes,
+            ManualPriority = request.ManualPriority,
+        };
+        var outbox = RealtimeOutbox.Open(HttpContext);
+        IActionResult result;
+        try
+        {
+            result = await db.Database.ExecuteInTransactionAsync("print.run.attach_gcode", () => mutate(assignment, hash!), ct);
+        }
+        catch (EntityLockedException)
+        {
+            outbox.Discard(HttpContext);
+            return Conflict(ErrorCode.EntityLocked, "The print run is being changed by another request.");
+        }
+        catch
+        {
+            outbox.Discard(HttpContext);
+            throw;
+        }
+        await outbox.FlushAsync(HttpContext, notifier, ct);
+        return result;
+    }
 
     /// <summary>Reserve the assignment and printer bed before a manual start.</summary>
     /// <remarks>

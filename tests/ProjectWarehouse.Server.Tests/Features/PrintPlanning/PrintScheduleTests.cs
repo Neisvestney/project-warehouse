@@ -12,6 +12,216 @@ public class PrintScheduleTests
     private static readonly Guid Warehouse = Guid.NewGuid();
 
     [Fact]
+    public void ShiftBeginningRetainsItsAutoRunsAndAdvancesPlanningWindow()
+    {
+        var first = new PrintSchedulePeriod(At(1, 9), At(1, 17));
+        var second = new PrintSchedulePeriod(At(2, 9), At(2, 17));
+        var run = Input(Printer, duration: 30).Run with { AutoPlanShiftStartAt = first.Start };
+
+        Assert.Equal(first, PrintScheduleService.NextShift([first, second], At(1, 8, 59), At(4, 0), TimeZoneInfo.Utc));
+        Assert.True(PrintScheduleService.CanReplace(run, At(1, 8, 59)));
+        Assert.Equal(second, PrintScheduleService.NextShift([first, second], first.Start, At(4, 0), TimeZoneInfo.Utc));
+        Assert.False(PrintScheduleService.CanReplace(run, first.Start));
+        Assert.False(PrintScheduleService.CanReplace(run with { OperatorStartedAt = At(1, 8, 50) }, At(1, 8, 59)));
+    }
+
+    [Fact]
+    public void ContinuousSchedulePlansTheNextLocalCalendarDay()
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Moscow");
+        var endsAt = At(10, 21);
+        var shift = PrintScheduleService.NextShift([new(At(1, 0), endsAt)], At(2, 12), endsAt, zone);
+
+        Assert.Equal(new PrintSchedulePeriod(At(2, 21), At(3, 21)), shift);
+    }
+
+    [Fact]
+    public void DistantDemandTakesAvailableSlotsInTheNextShift()
+    {
+        var item = Guid.NewGuid();
+        var part = new PrintPartQuantityDto(Guid.NewGuid(), "Part", 1);
+        var demand = new PrintDemandInput(new PrintDemandDto(Guid.NewGuid(), Warehouse, item, "Product",
+            5, new(2026, 12, 6), PrintDemandPriority.Normal, At(1, 8), null), 0, [part]);
+        var version = new PrintVersionCandidate(Guid.NewGuid(), "Plate", 1, 110, [part], [new(Printer, "Printer", 115)]);
+        var source = new PrintDemandService.ScheduleSource([demand], [], new Dictionary<Guid, long>(), [],
+            [version], new Dictionary<Guid, long>(), [], [], new(2026, 12, 1), TimeZoneInfo.Utc,
+            new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> { [item] = [part] });
+        var shift = new PrintSchedulePeriod(At(2, 9), At(2, 17));
+        var planner = Planner(At(1, 9), false, shift, new PrintSchedulePeriod(At(3, 9), At(3, 17)));
+        var plan = new PrintShiftPlanner(planner, shift, source, [], [],
+            new Dictionary<Guid, DateTime>(), preferLateNight: true);
+
+        plan.CoverDemands();
+
+        Assert.Equal(4, plan.Prints.Count);
+        Assert.Equal(1, Assert.Single(plan.Coverage().Demands).ShortfallByDue);
+        Assert.All(plan.Prints, row => Assert.InRange(row.Slot.StartAt, shift.Start, shift.End.AddMinutes(-1)));
+    }
+
+    [Theory]
+    [InlineData(2, 1)]
+    [InlineData(1, 0)]
+    public void EarlierShiftAddsAReplacementOnlyIfItCanMeetTheDueDate(int dueDay, int replacementCount)
+    {
+        var item = Guid.NewGuid();
+        var part = new PrintPartQuantityDto(Guid.NewGuid(), "Part", 1);
+        var demand = new PrintDemandInput(new PrintDemandDto(Guid.NewGuid(), Warehouse, item, "Product",
+            1, new(2026, 12, dueDay), PrintDemandPriority.Normal, At(1, 8), null), 0, [part]);
+        var version = new PrintVersionCandidate(Guid.NewGuid(), "Plate", 1, 60, [part], [new(Printer, "Printer", 65)]);
+        var late = Input(Printer, 60, plannedAt: At(3, 9), pinned: true);
+        var lateSlot = new PrintScheduleSlot(Printer, At(3, 9), At(3, 10), At(3, 10, 5), At(3, 10, 20),
+            PrintSlotReason.Pinned);
+        var source = new PrintDemandService.ScheduleSource([demand], [], new Dictionary<Guid, long>(), [],
+            [version], new Dictionary<Guid, long>(), [new(part.PartId, 1, new(2026, 12, 3), late.Run.Id)],
+            [late.Run.Id], new(2026, 12, 1), TimeZoneInfo.Utc,
+            new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> { [item] = [part] });
+        var shift = new PrintSchedulePeriod(At(2, 9), At(2, 17));
+        var planner = Planner(At(1, 9), false, shift, new PrintSchedulePeriod(At(3, 9), At(3, 17)));
+        var plan = new PrintShiftPlanner(planner, shift, source, [new(late, lateSlot, true, [])], [],
+            new Dictionary<Guid, DateTime>(), preferLateNight: true);
+
+        plan.CoverDemands();
+
+        Assert.Equal(replacementCount, plan.Prints.Count);
+        Assert.Equal(1 - replacementCount, Assert.Single(plan.Coverage().Demands).ShortfallByDue);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ShiftMixExcludesFutureAndUnconfirmedParts(bool unconfirmed)
+    {
+        var item = Guid.NewGuid();
+        var firstPart = new PrintPartQuantityDto(Guid.NewGuid(), "First part", 1);
+        var secondPart = new PrintPartQuantityDto(Guid.NewGuid(), "Second part", 1);
+        var version = new PrintVersionCandidate(Guid.NewGuid(), "Plate", 1, 60, [firstPart], [new(Printer, "Printer", 65)]);
+        var late = Input(Printer, 60, plannedAt: At(3, 9), pinned: true);
+        var lateSlot = new PrintScheduleSlot(Printer, At(3, 9), At(3, 10), At(3, 10, 5), At(3, 10, 20),
+            PrintSlotReason.Pinned);
+        var projected = new PrintPartSupply(secondPart.PartId, 1, new(2026, 12, 3), late.Run.Id,
+            IsUnconfirmed: unconfirmed);
+        var source = new PrintDemandService.ScheduleSource([], [], new Dictionary<Guid, long>(), [], [version],
+            new Dictionary<Guid, long>(), [projected], [late.Run.Id], new(2026, 12, 1), TimeZoneInfo.Utc,
+            new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> { [item] = [firstPart, secondPart] });
+        var shift = new PrintSchedulePeriod(At(2, 9), At(2, 17));
+        var plan = new PrintShiftPlanner(Planner(At(1, 9), false, shift), shift, source,
+            unconfirmed ? [] : [new(late, lateSlot, true, [])], [], new Dictionary<Guid, DateTime>(),
+            preferLateNight: true);
+
+        var output = Assert.Single(plan.FillMix([new(item, 100)], new Dictionary<Guid, decimal>()));
+
+        Assert.Equal(0, output.Value.Quantity);
+        Assert.Equal(PrintMixLimit.NoCompatiblePlate, output.Value.Limit);
+    }
+
+    [Fact]
+    public void AnEarlyReleaseDoesNotPullAnAutoRunOutOfItsFutureShift()
+    {
+        var upcoming = Input(Printer, 60, plannedAt: At(2, 10));
+        upcoming = upcoming with
+        {
+            Run = upcoming.Run with { AutoPlanShiftStartAt = At(2, 9) },
+            ScheduleUpdatedAt = At(1, 10),
+        };
+        var periods = new[] { new PrintSchedulePeriod(At(1, 9), At(1, 17)), new(At(2, 9), At(2, 17)) };
+
+        var plan = Planner(At(1, 12), false, periods).Build([upcoming], [], propose: false,
+            latestReleases: new Dictionary<Guid, DateTime> { [Printer] = At(1, 11) });
+
+        Assert.Equal(At(2, 10), Assert.Single(plan).Slot!.StartAt);
+    }
+
+    [Fact]
+    public void ShiftMixBalancesCompleteProductsInsteadOfRunCount()
+    {
+        var firstItem = Guid.NewGuid();
+        var secondItem = Guid.NewGuid();
+        var first = new PrintPartQuantityDto(Guid.NewGuid(), "First part", 1);
+        var second = new PrintPartQuantityDto(Guid.NewGuid(), "Second part", 1);
+        var recipes = new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>>
+        {
+            [firstItem] = [first],
+            [secondItem] = [second],
+        };
+        var versions = new PrintVersionCandidate[]
+        {
+            new(Guid.NewGuid(), "First plate", 1, 50, [first], [new(Printer, "Printer", 55)]),
+            new(Guid.NewGuid(), "Second plate", 1, 50, [second with { Quantity = 2 }], [new(Printer, "Printer", 55)]),
+        };
+        var source = new PrintDemandService.ScheduleSource([], [], new Dictionary<Guid, long>(), [],
+            versions, new Dictionary<Guid, long>(), [], [], new(2026, 12, 1), TimeZoneInfo.Utc, recipes);
+        var shift = new PrintSchedulePeriod(At(2, 9), At(2, 13));
+        var plan = new PrintShiftPlanner(Planner(At(1, 9), false, shift), shift, source, [], [],
+            new Dictionary<Guid, DateTime>(), preferLateNight: true);
+
+        var quantities = plan.FillMix([new(firstItem, 50), new(secondItem, 50)], new Dictionary<Guid, decimal>());
+
+        Assert.Equal(4, plan.Prints.Count);
+        Assert.Equal(new PrintShiftPlanner.MixPlacement(3, PrintMixLimit.NoSlot), quantities[firstItem]);
+        Assert.Equal(new PrintShiftPlanner.MixPlacement(2, PrintMixLimit.NoSlot), quantities[secondItem]);
+    }
+
+    [Fact]
+    public void MixRevisionChangesOnlyWhenActiveProportionsChange()
+    {
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var inactive = Guid.NewGuid();
+
+        Assert.False(PrintScheduleService.MixProportionsChanged([new(first, 50), new(second, 50)],
+            [new(second, 50), new(inactive, 0), new(first, 50)]));
+        Assert.False(PrintScheduleService.MixProportionsChanged([new(inactive, 0)], []));
+        Assert.True(PrintScheduleService.MixProportionsChanged([new(first, 50), new(second, 50)],
+            [new(first, 80), new(second, 20)]));
+        Assert.True(PrintScheduleService.MixProportionsChanged([new(first, 100)], [new(second, 100)]));
+        Assert.True(PrintScheduleService.MixProportionsChanged([new(first, 100)], [new(first, 0)]));
+    }
+
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(2, 1)]
+    public void ShiftMixCountsPinnedOutputLeftAfterDemands(int needed, int expected)
+    {
+        var item = Guid.NewGuid();
+        var part = new PrintPartQuantityDto(Guid.NewGuid(), "Part", 1);
+        var input = Input(Printer, duration: 60, plannedAt: At(2, 9), pinned: true);
+        input = input with { Run = input.Run with { AutoPlanMixCatalogItemId = item } };
+        var slot = new PrintScheduleSlot(Printer, At(2, 9), At(2, 10), At(2, 10, 5), At(2, 10, 20),
+            PrintSlotReason.Pinned);
+        PrintDemandInput[] demands = needed == 0 ? [] : [new(new(Guid.NewGuid(), Warehouse, item, "Product",
+            needed, new(2026, 12, 2), PrintDemandPriority.Normal, At(1, 8), null), 0, [part])];
+        var source = new PrintDemandService.ScheduleSource(demands, [], new Dictionary<Guid, long>(), [], [],
+            new Dictionary<Guid, long>(), [new(part.PartId, 3, new(2026, 12, 2), input.Run.Id)], [input.Run.Id],
+            new(2026, 12, 1), TimeZoneInfo.Utc,
+            new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> { [item] = [part] });
+        var shift = new PrintSchedulePeriod(At(2, 9), At(2, 17));
+        var plan = new PrintShiftPlanner(Planner(At(1, 9), false, shift), shift, source,
+            [new(input, slot, true, [])], [], new Dictionary<Guid, DateTime>(), preferLateNight: true);
+
+        var output = plan.FillMix([new(item, 100)], new Dictionary<Guid, decimal>());
+
+        Assert.Equal(expected, output[item].Quantity);
+        Assert.Empty(plan.Prints);
+    }
+
+    [Fact]
+    public void BeforeDemandsManualRunGetsTheFirstSlot()
+    {
+        var demand = Input(Printer, duration: 30, priority: PrintDemandPriority.Urgent) with
+        {
+            DueDate = new DateOnly(2026, 12, 1),
+        };
+        var manual = Input(Printer, duration: 30);
+        var before = manual with { Run = manual.Run with { ManualPriority = PrintRunManualPriority.BeforeDemands } };
+        var after = Input(Printer, duration: 30);
+        var planner = Planner(At(1, 9), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+
+        var plan = planner.Build([after, demand, before], [], true);
+
+        Assert.Equal(new[] { before.Run.Id, demand.Run.Id, after.Run.Id }, plan.Select(row => row.Input.Run.Id));
+    }
+
+    [Fact]
     public void OvernightPrintOccupiesBedUntilOperatorReturns()
     {
         var first = Input(Printer, duration: 180, priority: PrintDemandPriority.Urgent);
@@ -165,11 +375,12 @@ public class PrintScheduleTests
         var part = new PrintPartQuantityDto(Guid.NewGuid(), "Part", 1);
         var demand = new PrintDemandInput(new(Guid.NewGuid(), Warehouse, Guid.NewGuid(), "Product", 1,
             new(2026, 12, 1), PrintDemandPriority.Normal, At(1, 8), null), 0, [part]);
-        var version = new PrintVersionCandidate(input.Run.PlateVersionId, "Plate", 1, 60, [part],
+        var version = new PrintVersionCandidate(input.Run.PlateVersionId!.Value, "Plate", 1, 60, [part],
             [new(Alternative, "Alternative", 65)]);
         var source = new PrintDemandService.ScheduleSource([demand], [], new Dictionary<Guid, long>(), [],
             [version], new Dictionary<Guid, long>(), [new(part.PartId, 1, DateOnly.MaxValue, input.Run.Id)],
-            [input.Run.Id], demand.Demand.DueDate, TimeZoneInfo.Utc);
+            [input.Run.Id], demand.Demand.DueDate, TimeZoneInfo.Utc,
+            new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>>());
         var planner = Planner(At(1, 9), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
 
         var current = Assert.Single(planner.Build([input], [], false));

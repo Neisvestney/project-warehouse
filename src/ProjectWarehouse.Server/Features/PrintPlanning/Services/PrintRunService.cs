@@ -12,26 +12,38 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService locks) : IPrintRunService
 {
     public async Task<AppProblemDetails?> AssignAsync(
-        PrintRun run, Guid printerId, Guid versionId, CancellationToken ct)
+        PrintRun run, UpdatePrintRunAssignmentRequest request, CancellationToken ct, string? uploadedGCodeSha256 = null)
     {
         if (run.StartedAt is not null || run.Outcome is not null)
             return InvalidState("Only a pending print run can be reassigned.");
-        if (run.PlannedStartAt is not null && (run.PrinterId != printerId || run.PlateVersionId != versionId))
+        if (run.AutoPlanShiftStartAt is not null)
+            return InvalidState("Only a manual print run can be edited.");
+
+        var (printerId, versionId, fileId, duration) =
+            (request.PrinterId, request.PlateVersionId, request.GCodeFileId, request.DurationMinutes);
+        if (request.ManualPriority is { } priority && !Enum.IsDefined(priority))
+            return AppProblems.UnprocessableEntity("manualPriority", ErrorCode.InvalidFormat, "Unknown manual run priority.");
+        if (versionId is null && duration is null)
+            return AppProblems.UnprocessableEntity("durationMinutes", ErrorCode.Required,
+                "Enter the estimated print duration.");
+        if (versionId is not null && (fileId is not null || duration is not null))
+            return AppProblems.UnprocessableEntity("plateVersionId", ErrorCode.ValidationError,
+                "Use the plate version's file and duration for a library run.");
+        if (fileId is not null && fileId != run.GCodeFileId && uploadedGCodeSha256 is null)
+            return AppProblems.UnprocessableEntity("gCodeFileId", ErrorCode.ValidationError,
+                "Upload a G-code file for this print run.");
+
+        var changed = run.PrinterId != printerId || run.PlateVersionId != versionId ||
+            run.GCodeFileId != fileId || run.CustomDurationMinutes != duration;
+        if (run.IsSchedulePinned && changed)
             return AppProblems.Conflict(ErrorCode.PrintScheduleSlotUnavailable,
-                "Clear the accepted schedule slot before changing the print assignment.");
+                "Remove the pin before changing the print assignment.");
 
         if (await CheckAssignmentAsync(run.WarehouseId, printerId, versionId,
                 requireActiveVersion: run.PlateVersionId != versionId, ct) is { } error)
             return error;
 
-        if (run.PlateVersionId != Guid.Empty && run.PlateVersionId != versionId &&
-            !await db.PrintPlateVersions.AnyAsync(version => version.Id == versionId &&
-                db.PrintPlateVersions.Any(current => current.Id == run.PlateVersionId &&
-                    current.PlateId == version.PlateId), ct))
-            return AppProblems.UnprocessableEntity("plateVersionId", ErrorCode.ValidationError,
-                "Choose a version of the same print plate.");
-
-        if (run.PrinterId != printerId || run.PlateVersionId != versionId)
+        if (changed)
         {
             run.PlannedStartAt = null;
             run.IsSchedulePinned = false;
@@ -40,12 +52,16 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
         }
         run.PrinterId = printerId;
         run.PlateVersionId = versionId;
+        run.GCodeFileId = fileId;
+        run.GCodeSha256 = fileId is null ? null : uploadedGCodeSha256 ?? run.GCodeSha256;
+        run.CustomDurationMinutes = duration;
+        run.ManualPriority = request.ManualPriority ?? run.ManualPriority;
         return null;
     }
 
     public async Task<AppProblemDetails?> StartAsync(PrintRun run, StartPrintRunRequest request, CancellationToken ct)
     {
-        if (CheckExpectedAssignment(request, run.PrinterId, run.PlateVersionId) is { } changed)
+        if (CheckExpectedAssignment(request, run) is { } changed)
             return changed;
         if (run.Outcome is not null)
             return InvalidState("A finished or canceled print run cannot be started.");
@@ -72,6 +88,9 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
             return AppProblems.UnprocessableEntity("outcome", ErrorCode.InvalidFormat, "Unknown print run outcome.");
         if (run.Outcome == outcome)
             return null;
+        if (outcome == PrintRunOutcome.Canceled && run.StartedAt is null && run.OperatorStartedAt is null &&
+            run.AutoPlanShiftStartAt > DateTime.UtcNow)
+            return InvalidState("Change the demand or production mix to remove a future auto-planned print run.");
         if (run.Outcome is not null ||
             ((run.StartedAt is null || run.RemoteStartPending) && outcome != PrintRunOutcome.Canceled))
             return InvalidState("This outcome is not available in the current state.");
@@ -102,17 +121,22 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
 
         await locks.LockAsync<Printer>(run.PrinterId, ct);
         run.BedReleasedAt = DateTime.UtcNow;
+        if (run.PlateVersionId is null)
+            run.InspectedAt = run.BedReleasedAt;
         return null;
     }
 
     private async Task<AppProblemDetails?> CheckAssignmentAsync(
-        Guid warehouseId, Guid printerId, Guid versionId, bool requireActiveVersion, CancellationToken ct)
+        Guid warehouseId, Guid printerId, Guid? versionId, bool requireActiveVersion, CancellationToken ct)
     {
         await locks.LockAsync<Printer>(printerId, ct);
         if (!await db.PrintPrinters.AnyAsync(
                 printer => printer.Id == printerId && printer.WarehouseId == warehouseId && printer.IsActive, ct))
             return AppProblems.UnprocessableEntity("printerId", ErrorCode.PrintPrinterUnavailable,
                 "Choose an active printer from the warehouse of the print run.");
+
+        if (versionId is null)
+            return null;
 
         var versions = db.PrintPlateVersions.Where(version => version.Id == versionId);
         if (requireActiveVersion)
@@ -144,10 +168,11 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
     }
 
     internal static AppProblemDetails? CheckExpectedAssignment(
-        StartPrintRunRequest request, Guid printerId, Guid plateVersionId) =>
-        request.ExpectedPrinterId == printerId && request.ExpectedPlateVersionId == plateVersionId
+        StartPrintRunRequest request, PrintRun run) =>
+        request.ExpectedPrinterId == run.PrinterId && request.ExpectedPlateVersionId == run.PlateVersionId &&
+            request.ExpectedGCodeFileId == run.GCodeFileId
             ? null
-            : AppProblems.Conflict(ErrorCode.PrintRunAssignmentChanged, "The printer or plate version has changed.");
+            : AppProblems.Conflict(ErrorCode.PrintRunAssignmentChanged, "The printer or print source has changed.");
 
     private static AppProblemDetails InvalidState(string message) =>
         AppProblems.Conflict(ErrorCode.PrintRunInvalidState, message);

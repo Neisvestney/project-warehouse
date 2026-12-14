@@ -15,7 +15,9 @@ internal sealed record PrintDemandRunAllocation(Guid RunId, Guid DemandId, Guid 
 internal sealed record PrintDemandCalculation(
     IReadOnlyList<PrintDemandCoverage> Demands, IReadOnlyList<PrintProposedBatch> Batches,
     IReadOnlyList<PrintDemandRunAllocation> RunAllocations, bool BatchLimitReached,
-    IReadOnlyDictionary<Guid, DateTime> AssignedAvailability, IReadOnlyDictionary<Guid, long> UnallocatedGoodParts);
+    IReadOnlyDictionary<Guid, DateTime> AssignedAvailability, IReadOnlyDictionary<Guid, long> UnallocatedGoodParts,
+    IReadOnlyDictionary<Guid, long> UnallocatedParts);
+internal sealed record PrintDemandCandidate(PrintVersionCandidate Version, PrintDemandPrinter Printer, decimal Benefit);
 
 internal static class PrintDemandPlanner
 {
@@ -24,7 +26,9 @@ internal static class PrintDemandPlanner
     internal static PrintDemandCalculation Calculate(
         IEnumerable<PrintDemandInput> demands, IReadOnlyDictionary<Guid, long> stock,
         IEnumerable<PrintProductSupply> incomingProducts, IEnumerable<PrintPartSupply> availableParts,
-        IReadOnlyList<PrintVersionCandidate> versions, IReadOnlyDictionary<Guid, long> printerLoad, DateOnly today)
+        IReadOnlyList<PrintVersionCandidate> versions, IReadOnlyDictionary<Guid, long> printerLoad, DateOnly today,
+        Func<PrintDemandInput, IReadOnlyList<PrintDemandCandidate>, PrintDemandCandidate?>? choose = null,
+        int maxProposedRuns = MaxProposedRuns, bool preferTimelySupply = false)
     {
         var productLots = incomingProducts.OrderBy(lot => lot.AvailableOn)
             .ToLookup(lot => lot.CatalogItemId, lot => new Lot<PrintProductSupply>(lot, lot.Quantity));
@@ -56,19 +60,20 @@ internal static class PrintDemandPlanner
             foreach (var component in input.Recipe)
                 Take(partLots[component.PartId], (long)component.Quantity * good);
 
-            var timely = CountKits(input.Recipe, remaining, part => partLots[part]
-                .Where(lot => lot.Source.RunId is null || (lot.Source.AvailableOn != DateOnly.MaxValue &&
-                    lot.Source.AvailableOn <= demand.DueDate))
+            var timely = CountKits(input.Recipe, remaining, part => partLots[part].Where(IsTimely)
                 .Sum(lot => lot.Quantity));
-            var assigned = CountKits(input.Recipe, remaining, part => partLots[part].Sum(lot => lot.Quantity));
+            IEnumerable<Lot<PrintPartSupply>> Eligible(Guid part) => !preferTimelySupply ? partLots[part]
+                : partLots[part].Where(lot => IsTimely(lot) || lot.Source.IsUnconfirmed);
+            var assigned = CountKits(input.Recipe, remaining, part => Eligible(part).Sum(lot => lot.Quantity));
             var scheduled = CountKits(input.Recipe, remaining, part => partLots[part]
-                .Where(lot => lot.Source.AvailableOn != DateOnly.MaxValue).Sum(lot => lot.Quantity));
+                .Where(lot => lot.Source.AvailableOn != DateOnly.MaxValue && (!preferTimelySupply || IsTimely(lot)))
+                .Sum(lot => lot.Quantity));
             var missing = new Dictionary<Guid, long>();
             foreach (var component in input.Recipe)
             {
                 var required = (long)remaining * component.Quantity;
                 var kitParts = (long)scheduled * component.Quantity;
-                var allocated = Take(partLots[component.PartId], required,
+                var allocated = Take(Eligible(component.PartId), required,
                     (lot, quantity) =>
                     {
                         if (lot.RunId is { } runId)
@@ -85,10 +90,13 @@ internal static class PrintDemandPlanner
 
             rows.Add(new WorkingDemand(input, stocked, inbound, assembled, good, assigned, scheduled - timely,
                 assigned - scheduled, remaining - assigned, missing));
+
+            bool IsTimely(Lot<PrintPartSupply> lot) => lot.Source.RunId is null ||
+                lot.Source.AvailableOn != DateOnly.MaxValue && lot.Source.AvailableOn <= demand.DueDate;
         }
 
         var batches = new List<PrintProposedBatch>();
-        var possibleRuns = MaxProposedRuns;
+        var possibleRuns = maxProposedRuns;
         var limitReached = false;
         var availableProposalParts = new Dictionary<Guid, long>();
         var loads = new Dictionary<Guid, long>(printerLoad);
@@ -107,26 +115,29 @@ internal static class PrintDemandPlanner
                 if (largestDeficit == 0)
                     break;
 
-                var choice = compatibleVersions
+                var candidates = compatibleVersions
                     .Where(candidate => candidate.Output.Any(output =>
-                        kitDeficits.GetValueOrDefault(output.PartId) == largestDeficit))
-                    .Select(candidate => (Version: candidate,
-                        Printer: candidate.Printers.OrderBy(printer => loads.GetValueOrDefault(printer.Id) + printer.CycleMinutes)
-                            .ThenBy(printer => printer.Id).First(),
-                        Benefit: candidate.Output.Sum(output =>
-                            (decimal)Math.Min(output.Quantity, row.Missing.GetValueOrDefault(output.PartId)))))
+                        kitDeficits.GetValueOrDefault(output.PartId) == largestDeficit ||
+                        choose is not null && kitDeficits.GetValueOrDefault(output.PartId) > 0));
+                var options = candidates.SelectMany(version => (choose is null
+                        ? version.Printers.OrderBy(printer => loads.GetValueOrDefault(printer.Id) + printer.CycleMinutes)
+                            .ThenBy(printer => printer.Id).Take(1)
+                        : version.Printers)
+                    .Select(printer => new PrintDemandCandidate(version, printer, version.Output.Sum(output =>
+                        (decimal)Math.Min(output.Quantity, row.Missing.GetValueOrDefault(output.PartId))))))
                     .OrderByDescending(candidate => candidate.Benefit / candidate.Printer.CycleMinutes)
                     .ThenByDescending(candidate => candidate.Benefit)
                     .ThenByDescending(candidate => candidate.Version.Number)
                     .ThenBy(candidate => candidate.Version.Id)
-                    .FirstOrDefault();
-                if (choice.Version is null)
-                    break;
+                    .ThenBy(candidate => candidate.Printer.Id);
                 if (possibleRuns == 0)
                 {
-                    limitReached = true;
+                    limitReached |= options.Any();
                     break;
                 }
+                var choice = choose is null ? options.FirstOrDefault() : choose(row.Input, options.ToList());
+                if (choice is null)
+                    break;
 
                 var (version, printer, _) = choice;
                 loads[printer.Id] = loads.GetValueOrDefault(printer.Id) + printer.CycleMinutes;
@@ -146,7 +157,9 @@ internal static class PrintDemandPlanner
 
         return new PrintDemandCalculation(rows.Select(row => row.ToCoverage()).ToList(), batches, allocatedRuns,
             limitReached, assignedAvailability, partLots.ToDictionary(group => group.Key,
-                group => group.Where(lot => lot.Source.RunId is null).Sum(lot => lot.Quantity)));
+                group => group.Where(lot => lot.Source.RunId is null).Sum(lot => lot.Quantity)),
+            partLots.ToDictionary(group => group.Key, group => group.Where(lot =>
+                !lot.Source.IsUnconfirmed && lot.Source.AvailableOn != DateOnly.MaxValue).Sum(lot => lot.Quantity)));
     }
 
     private static int CountKits(IReadOnlyList<PrintPartQuantityDto> recipe, int limit, Func<Guid, long> count) =>

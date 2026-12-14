@@ -33,7 +33,7 @@ internal sealed class FlashForgeRunService(
     public async Task<(PrintRunDto? Run, AppProblemDetails? Error)> QueueStartAsync(
         PrintRun run, StartPrintRunRequest request, CancellationToken ct)
     {
-        if (PrintRunService.CheckExpectedAssignment(request, run.PrinterId, run.PlateVersionId) is { } changed)
+        if (PrintRunService.CheckExpectedAssignment(request, run) is { } changed)
             return (null, changed);
         if (run.Outcome is not null)
             return (null, InvalidState("The print run already has an outcome."));
@@ -41,6 +41,8 @@ internal sealed class FlashForgeRunService(
             return run.RemoteFileName is null
                 ? (null, InvalidState("The print run has already been started manually."))
                 : (await SnapshotAsync(run.Id, ct), null);
+        if (run.PlateVersionId is null && run.GCodeFileId is null)
+            return (null, InvalidState("Load the G-code on the printer before starting this run manually."));
 
         await locks.LockAsync<Printer>(run.PrinterId, ct);
         var target = (await LoadAsync(run.Id, ct))!;
@@ -337,7 +339,7 @@ internal sealed class FlashForgeRunService(
     private async Task<AppProblemDetails?> UploadAsync(
         Target target, GatewayPrinterRequest credentials, string fileName, CancellationToken ct)
     {
-        await using var stream = await files.OpenReadAsync(target.StorageKey, ct);
+        await using var stream = target.StorageKey is { } key ? await files.OpenReadAsync(key, ct) : null;
         if (stream is null)
             return AppProblems.NotFound(ErrorCode.DataFileNotFound, "The G-code file could not be read.");
 
@@ -365,9 +367,12 @@ internal sealed class FlashForgeRunService(
         .Where(run => run.Id == id).Select(PrintRunDto.Projection).SingleOrDefaultAsync(ct);
 
     private Task<Target?> LoadAsync(Guid id, CancellationToken ct) => db.PrintRuns.AsNoTracking().Where(run => run.Id == id)
-        .Select(run => new Target(run.WarehouseId, run.PrinterId, run.PlateVersionId, run.Printer, run.StartedAt,
-            run.Outcome, run.RemoteFileName, run.RemoteStartPending, run.PlateVersion.Sha256, run.PlateVersion.File.StorageKey,
-            run.PlateVersion.File.SizeBytes)).SingleOrDefaultAsync(ct);
+        .Select(run => new Target(run.WarehouseId, run.PrinterId, run.Printer, run.StartedAt,
+            run.Outcome, run.RemoteFileName, run.RemoteStartPending,
+            run.PlateVersionId != null ? run.PlateVersion!.Sha256 : run.GCodeSha256,
+            run.PlateVersionId != null ? run.PlateVersion!.File.StorageKey : run.GCodeFile!.StorageKey,
+            (run.PlateVersionId != null ? (long?)run.PlateVersion!.File.SizeBytes : run.GCodeFile!.SizeBytes) ?? 0))
+        .SingleOrDefaultAsync(ct);
 
     private GatewayPrinterRequest? GetCredentials(Printer printer) =>
         printer is { Type: PrinterType.FlashForgeAdventurer5M, GatewayId: not null } ? credentialsStore.Read(printer) : null;
@@ -378,6 +383,7 @@ internal sealed class FlashForgeRunService(
         StatusCodes.Status502BadGateway, ErrorCode.WarehouseGatewayTransportError, message,
         code is { } value ? new Dictionary<string, object> { ["printerCode"] = value } : null);
 
-    private sealed record Target(Guid WarehouseId, Guid PrinterId, Guid PlateVersionId, Printer Printer,
-        DateTime? StartedAt, PrintRunOutcome? Outcome, string? RemoteFileName, bool RemoteStartPending, string Sha256, string StorageKey, long FileBytes);
+    private sealed record Target(Guid WarehouseId, Guid PrinterId, Printer Printer,
+        DateTime? StartedAt, PrintRunOutcome? Outcome, string? RemoteFileName, bool RemoteStartPending,
+        string? Sha256, string? StorageKey, long FileBytes);
 }

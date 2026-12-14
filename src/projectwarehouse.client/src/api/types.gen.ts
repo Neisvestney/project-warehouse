@@ -1344,7 +1344,10 @@ export type CreatePrintPlateRequest = {
 export type CreatePrintRunRequest = {
   warehouseId: string;
   printerId: string;
-  plateVersionId: string;
+  plateVersionId?: null | string;
+  gCodeFileId?: null | string;
+  durationMinutes?: null | number;
+  manualPriority?: null | PrintRunManualPriority;
 };
 
 export type CreateReceiptRequest = {
@@ -3487,6 +3490,25 @@ export type PrintAssemblyReleaseDto = {
   components: Array<PrintPartQuantityDto>;
 };
 
+export type PrintAutoPlanMixOutput = {
+  catalogItemId: string;
+  catalogItemName: string;
+  percent: number;
+  quantity: number;
+  actualQuantity: null | number;
+  carryQuantity: number;
+  limit: null | PrintMixLimit;
+};
+
+export type PrintAutoPlanStatus = {
+  shiftStartsAt: null | string;
+  shiftEndsAt: null | string;
+  updatedAt: null | string;
+  isRunning: boolean;
+  hasError: boolean;
+  mix: Array<PrintAutoPlanMixOutput>;
+};
+
 export type PrintDemandCoverage = {
   demand: PrintDemandDto;
   stockQuantity: number;
@@ -3500,6 +3522,7 @@ export type PrintDemandCoverage = {
   remainingQuantity: number;
   proposedQuantity: number;
   missingParts: Array<PrintDemandMissingPart>;
+  forecastShortfallByDue?: null | number;
 };
 
 export type PrintDemandDefaults = {
@@ -3585,6 +3608,18 @@ export type PrinterStatusDto = {
 };
 
 export type PrinterType = "unmanaged" | "flashForgeAdventurer5M";
+
+export type PrintMixDto = {
+  items: Array<PrintMixItemDto>;
+};
+
+export type PrintMixItemDto = {
+  catalogItemId: string;
+  catalogItemName: string;
+  percent: number;
+};
+
+export type PrintMixLimit = "missingRecipe" | "noCompatiblePlate" | "noSlot";
 
 export type PrintOperatorTask = {
   kind: PrintOperatorTaskKind;
@@ -3703,12 +3738,12 @@ export type PrintRunDto = {
   printerId: string;
   printerName: string;
   printerType: PrinterType;
-  plateId: string;
-  plateVersionId: string;
+  plateId: null | string;
+  plateVersionId: null | string;
   plateName: string;
-  plateVersionNumber: number;
+  plateVersionNumber: null | number;
   durationMinutes: number;
-  fileName: string;
+  fileName: null | string;
   expectedOutputs: Array<PrintPartQuantityDto>;
   createdAt: string;
   plannedStartAt: null | string;
@@ -3729,6 +3764,10 @@ export type PrintRunDto = {
   remotePrinterError: boolean;
   operatorStartedAt?: null | string;
   observedPrintingAt?: null | string;
+  gCodeFileId?: null | string;
+  manualPriority: PrintRunManualPriority;
+  autoPlanShiftStartAt?: null | string;
+  autoPlanMixCatalogItemId?: null | string;
 };
 
 export type PrintRunListMeta = {
@@ -3738,6 +3777,8 @@ export type PrintRunListMeta = {
   awaitingBedCount: number;
   awaitingInspectionCount: number;
 };
+
+export type PrintRunManualPriority = "afterDemands" | "beforeDemands";
 
 export type PrintRunOutcome = "completed" | "canceled" | "failed";
 
@@ -3788,6 +3829,7 @@ export type PrintScheduleBoard = {
   demands: Array<PrintScheduleDemand>;
   tasks: Array<PrintOperatorTask>;
   settings: WarehousePrintSettings;
+  autoPlan?: null | PrintAutoPlanStatus;
 };
 
 export type PrintScheduleDemand = {
@@ -3831,6 +3873,7 @@ export type PrintSchedulePrinter = {
   type: PrinterType;
   isActive: boolean;
   preparationMinutes?: null | number;
+  isAvailable: boolean;
 };
 
 export type PrintScheduleRun = {
@@ -4357,6 +4400,15 @@ export type SavePrinterRequest = {
   preparationMinutes?: null | number;
 };
 
+export type SavePrintMixItem = {
+  catalogItemId: string;
+  percent: number;
+};
+
+export type SavePrintMixRequest = {
+  items: Array<SavePrintMixItem>;
+};
+
 export type SavePrintPartRequest = {
   name: string;
 };
@@ -4453,7 +4505,8 @@ export type SortOrder = "asc" | "desc";
 
 export type StartPrintRunRequest = {
   expectedPrinterId: string;
-  expectedPlateVersionId: string;
+  expectedPlateVersionId: null | string;
+  expectedGCodeFileId?: null | string;
 };
 
 export type StartSyncRequest = {
@@ -5547,7 +5600,10 @@ export type UpdateOrderRequest = {
 
 export type UpdatePrintRunAssignmentRequest = {
   printerId: string;
-  plateVersionId: string;
+  plateVersionId?: null | string;
+  gCodeFileId?: null | string;
+  durationMinutes?: null | number;
+  manualPriority?: null | PrintRunManualPriority;
 };
 
 export type UpdateReceiptRequest = {
@@ -5678,6 +5734,7 @@ export type WarehouseDto = {
   timeZoneId?: null | string;
   workSchedule?: null | WarehouseWorkSchedule;
   printSettings?: null | WarehousePrintSettings;
+  printMix?: null | Array<WarehousePrintMixItem>;
   stockWarningDays?: null | number;
   consumptionWindowDays?: null | number;
   useWeightedConsumption: boolean;
@@ -5723,6 +5780,11 @@ export type WarehouseLayoutElementItem = {
 };
 
 export type WarehouseLayoutObjectType = "wall" | "passage";
+
+export type WarehousePrintMixItem = {
+  catalogItemId: string;
+  percent: number;
+};
 
 export type WarehousePrintSettings = {
   preparationMinutes: number;
@@ -5911,6 +5973,104 @@ export type PrintDemandsGetPlanResponses = {
 
 export type PrintDemandsGetPlanResponse =
   PrintDemandsGetPlanResponses[keyof PrintDemandsGetPlanResponses];
+
+export type PrintDemandsGetMixData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/demands/{warehouseId}/mix";
+};
+
+export type PrintDemandsGetMixErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintDemandsGetMixError = PrintDemandsGetMixErrors[keyof PrintDemandsGetMixErrors];
+
+export type PrintDemandsGetMixResponses = {
+  /**
+   * OK
+   */
+  200: PrintMixDto;
+};
+
+export type PrintDemandsGetMixResponse =
+  PrintDemandsGetMixResponses[keyof PrintDemandsGetMixResponses];
+
+export type PrintDemandsSaveMixData = {
+  body: SavePrintMixRequest;
+  path: {
+    warehouseId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/demands/{warehouseId}/mix";
+};
+
+export type PrintDemandsSaveMixErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintDemandsSaveMixError = PrintDemandsSaveMixErrors[keyof PrintDemandsSaveMixErrors];
+
+export type PrintDemandsSaveMixResponses = {
+  /**
+   * OK
+   */
+  200: PrintMixDto;
+};
+
+export type PrintDemandsSaveMixResponse =
+  PrintDemandsSaveMixResponses[keyof PrintDemandsSaveMixResponses];
+
+export type PrintDemandsAddToMixData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+    catalogItemId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/demands/{warehouseId}/mix/{catalogItemId}";
+};
+
+export type PrintDemandsAddToMixErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintDemandsAddToMixError =
+  PrintDemandsAddToMixErrors[keyof PrintDemandsAddToMixErrors];
+
+export type PrintDemandsAddToMixResponses = {
+  /**
+   * OK
+   */
+  200: PrintMixDto;
+};
+
+export type PrintDemandsAddToMixResponse =
+  PrintDemandsAddToMixResponses[keyof PrintDemandsAddToMixResponses];
 
 export type PrintDemandsGetEligibleData = {
   body?: never;
@@ -7914,6 +8074,132 @@ export type PrintRunsUpdateAssignmentResponses = {
 
 export type PrintRunsUpdateAssignmentResponse =
   PrintRunsUpdateAssignmentResponses[keyof PrintRunsUpdateAssignmentResponses];
+
+export type PrintRunsCreateWithGCodeData = {
+  body: {
+    PrinterId?: string;
+    DurationMinutes?: number;
+    ManualPriority?: PrintRunManualPriority;
+    File?: IFormFile;
+  };
+  path?: never;
+  query?: {
+    warehouseId?: string;
+  };
+  url: "/api/print-planning/runs/g-code";
+};
+
+export type PrintRunsCreateWithGCodeErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintRunsCreateWithGCodeError =
+  PrintRunsCreateWithGCodeErrors[keyof PrintRunsCreateWithGCodeErrors];
+
+export type PrintRunsCreateWithGCodeResponses = {
+  /**
+   * Created
+   */
+  201: PrintRunDto;
+};
+
+export type PrintRunsCreateWithGCodeResponse =
+  PrintRunsCreateWithGCodeResponses[keyof PrintRunsCreateWithGCodeResponses];
+
+export type PrintRunsDownloadGCodeData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/runs/{id}/g-code";
+};
+
+export type PrintRunsDownloadGCodeErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintRunsDownloadGCodeError =
+  PrintRunsDownloadGCodeErrors[keyof PrintRunsDownloadGCodeErrors];
+
+export type PrintRunsDownloadGCodeResponses = {
+  /**
+   * OK
+   */
+  200: unknown;
+};
+
+export type PrintRunsUpdateWithGCodeData = {
+  body: {
+    PrinterId?: string;
+    DurationMinutes?: number;
+    ManualPriority?: PrintRunManualPriority;
+    File?: IFormFile;
+  };
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/runs/{id}/g-code";
+};
+
+export type PrintRunsUpdateWithGCodeErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintRunsUpdateWithGCodeError =
+  PrintRunsUpdateWithGCodeErrors[keyof PrintRunsUpdateWithGCodeErrors];
+
+export type PrintRunsUpdateWithGCodeResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunDto;
+};
+
+export type PrintRunsUpdateWithGCodeResponse =
+  PrintRunsUpdateWithGCodeResponses[keyof PrintRunsUpdateWithGCodeResponses];
 
 export type PrintRunsStartData = {
   body: StartPrintRunRequest;

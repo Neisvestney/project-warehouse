@@ -16,6 +16,7 @@ public class WarehouseDto : IHasIdentity
     public string? TimeZoneId { get; init; }
     public WarehouseWorkSchedule? WorkSchedule { get; init; }
     public WarehousePrintSettings? PrintSettings { get; init; }
+    public WarehousePrintMixItem[]? PrintMix { get; init; }
 
     // Carried on the read DTO so the changelog diffs them like any other warehouse field, whichever
     // endpoint wrote them. Only TimeZoneId is also writable through UpdateWarehouseRequest.

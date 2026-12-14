@@ -12,9 +12,16 @@ interface PrintDemandFormProps {
   submit: (request: SavePrintDemandRequest) => Promise<unknown>;
   busy: boolean;
   onCancel: () => void;
+  submitLabel?: string;
 }
 
-export default function PrintDemandForm({initial, submit, busy, onCancel}: PrintDemandFormProps) {
+export default function PrintDemandForm({
+  initial,
+  submit,
+  busy,
+  onCancel,
+  submitLabel = "Сохранить",
+}: PrintDemandFormProps) {
   const form = useForm<Values>({
     defaultValues: {
       quantity: initial.quantity == null ? "" : String(initial.quantity),
@@ -70,12 +77,12 @@ export default function PrintDemandForm({initial, submit, busy, onCancel}: Print
         <MenuItem value="normal">Обычный</MenuItem>
         <MenuItem value="urgent">Срочный</MenuItem>
       </FormTextField>
-      <Stack direction="row" spacing={1} sx={{justifyContent: "flex-end"}}>
+      <Stack direction="row" sx={{gap: 1, flexWrap: "wrap", justifyContent: "flex-end"}}>
         <Button onClick={onCancel} disabled={busy}>
           Отмена
         </Button>
         <Button type="submit" variant="contained" disabled={busy}>
-          Сохранить
+          {submitLabel}
         </Button>
       </Stack>
     </Stack>
