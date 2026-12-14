@@ -271,4 +271,7 @@ public enum ErrorCode
     PrinterDeviceNameUnavailable = 232,
     PrinterConnectionInUse = 233,
     PrintRunAssignmentChanged = 234,
+    PrintPlateVersionActive = 235,
+    PrintPlateVersionInUse = 236,
+    PrintPlateAlreadyHasActiveVersion = 237,
 }

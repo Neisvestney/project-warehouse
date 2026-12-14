@@ -20,7 +20,15 @@ public sealed record PrintProductRecipeDto(
                 .ToList());
 }
 
-public sealed record PrintPlateDto(Guid Id, string Name) : IHasIdentity;
+public sealed record PrintPlateDto(Guid Id, string Name, bool IsDisabled) : IHasIdentity
+{
+    public static Expression<Func<PrintPlate, PrintPlateDto>> Projection { get; } =
+        plate => new PrintPlateDto(plate.Id, plate.Name, plate.IsDisabled);
+
+    public static PrintPlateDto From(PrintPlate plate) => new(plate.Id, plate.Name, plate.IsDisabled);
+}
+
+public sealed record PrintPlateDetailsDto(Guid Id, string Name, bool IsDisabled, bool HasActiveVersion);
 
 public sealed record PrintPrinterOption(Guid Id, string Name, PrinterType Type);
 
@@ -36,8 +44,7 @@ public sealed record PrintPlateVersionDto(
     DateTime? RetiredAt,
     bool AnyPrinter,
     IReadOnlyList<PrintPartQuantityDto> Outputs,
-    IReadOnlyList<PrintPrinterOption> CompatiblePrinters,
-    bool HasPrintOnlyDuration) : IHasIdentity
+    IReadOnlyList<PrintPrinterOption> CompatiblePrinters) : IHasIdentity
 {
     public static PrintPlateVersionDto From(PrintPlateVersion version, IReadOnlySet<Guid>? visiblePrinters = null) =>
         new(version.Id, version.PlateId, version.Plate.Name, version.Number, version.File.OriginalFileName,
@@ -48,7 +55,7 @@ public sealed record PrintPlateVersionDto(
                 .Where(compatibility => visiblePrinters is null || visiblePrinters.Contains(compatibility.PrinterId))
                 .OrderBy(compatibility => compatibility.Printer.Name).ThenBy(compatibility => compatibility.PrinterId)
                 .Select(compatibility => new PrintPrinterOption(compatibility.PrinterId, compatibility.Printer.Name,
-                    compatibility.Printer.Type)).ToList(), version.HasPrintOnlyDuration);
+                    compatibility.Printer.Type)).ToList());
 }
 
 public sealed class SavePrintPartRequest
@@ -62,6 +69,8 @@ public sealed class CreatePrintPlateRequest
     [JsonRequired, Required, MaxLength(PrintPlate.NameMaxLength)]
     public string Name { get; init; } = null!;
 }
+
+public sealed record SetPrintPlateDisabledRequest([property: JsonRequired] bool IsDisabled);
 
 public sealed class PrintPartQuantityRequest
 {

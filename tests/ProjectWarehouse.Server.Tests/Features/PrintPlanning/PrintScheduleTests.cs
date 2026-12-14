@@ -95,7 +95,7 @@ public class PrintScheduleTests
         var plannedAt = At(1, 9);
         var overdue = Input(Printer, duration: 55, plannedAt: plannedAt, pinned: true);
         var next = Input(Printer, duration: 30, plannedAt: At(1, nextHour, nextMinute), pinned: true);
-        var settings = WarehousePrintSettings.Default(false) with { BetweenRunsMinutes = pauseMinutes };
+        var settings = WarehousePrintSettings.Default(false) with { PreparationMinutes = 0, BetweenRunsMinutes = pauseMinutes };
         var planner = new PrintSchedulePlanner([new(At(1, 9), At(1, 17))], TimeZoneInfo.Utc, now, At(10, 0),
             settings, new Dictionary<Guid, int>());
         var placement = Assert.Single(planner.Build([overdue, next], [], false),
@@ -192,7 +192,7 @@ public class PrintScheduleTests
     [Fact]
     public void PreparationRemovalAndPauseReserveSeparatePartsOfThePrinterTimeline()
     {
-        var first = Input(Printer, duration: 30, priority: PrintDemandPriority.Urgent) with { HasPrintOnlyDuration = true };
+        var first = Input(Printer, duration: 30, priority: PrintDemandPriority.Urgent);
         var second = Input(Printer, duration: 20);
         var settings = WarehousePrintSettings.Default(false) with { BetweenRunsMinutes = 7, RemovalMinutes = 8 };
         var planner = new PrintSchedulePlanner([new(At(1, 9, 30), At(1, 16, 40))], TimeZoneInfo.Utc, At(1, 9),
@@ -206,7 +206,8 @@ public class PrintScheduleTests
         Assert.Equal(At(1, 10, 18), plan[0].Slot!.PrintEndAt);
         Assert.Equal(At(1, 10, 26), plan[0].Slot!.ReleaseAt);
         Assert.Equal(At(1, 10, 33), plan[1].Slot!.StartAt);
-        Assert.Equal(At(1, 10, 53), plan[1].Slot!.PrintEndAt);
+        Assert.Equal(At(1, 10, 48), plan[1].Slot!.PrintStartAt);
+        Assert.Equal(At(1, 11, 8), plan[1].Slot!.PrintEndAt);
     }
 
     [Theory]
@@ -237,7 +238,6 @@ public class PrintScheduleTests
         var tracking = initial with
         {
             Run = initial.Run with { TracksPrinterTelemetry = true },
-            HasPrintOnlyDuration = true,
         };
         var planner = Planner(At(1, 9, 20), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
 
@@ -262,14 +262,15 @@ public class PrintScheduleTests
                 RemoteStartUnconfirmed = unconfirmed,
                 RemoteNeedsReview = needsReview,
             },
-            HasPrintOnlyDuration = true,
         };
         var pending = Input(Printer, duration: 15);
         var work = new PrintSchedulePeriod(At(1, 9), At(1, 17));
 
         foreach (var now in new[] { At(1, 9, 20), At(1, 10) })
         {
-            var plan = Planner(now, false, work).Build([tracking, pending], [], true);
+            var planner = new PrintSchedulePlanner([work], TimeZoneInfo.Utc, now, At(10, 0),
+                WarehousePrintSettings.Default(false) with { PreparationMinutes = 10 }, new Dictionary<Guid, int>());
+            var plan = planner.Build([tracking, pending], [], true);
             var slot = Assert.Single(plan, row => row.Input.Run.Id == tracking.Run.Id).Slot!;
             Assert.Equal(At(1, 9, 40), slot.PrintEndAt);
             Assert.Null(slot.ReleaseAt);
@@ -306,7 +307,7 @@ public class PrintScheduleTests
     }
 
     private static PrintSchedulePlanner Planner(DateTime now, bool unattended, params PrintSchedulePeriod[] periods) =>
-        new(periods, TimeZoneInfo.Utc, now, At(10, 0), WarehousePrintSettings.Default(unattended),
+        new(periods, TimeZoneInfo.Utc, now, At(10, 0), WarehousePrintSettings.Default(unattended) with { PreparationMinutes = 0 },
             new Dictionary<Guid, int>());
 
     private static PrintScheduleRunInput Input(Guid id, int duration, DateTime? startedAt = null,

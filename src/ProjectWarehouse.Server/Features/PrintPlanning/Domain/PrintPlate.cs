@@ -8,6 +8,7 @@ public sealed class PrintPlate
 
     public Guid Id { get; set; }
     public string Name { get; set; } = null!;
+    public bool IsDisabled { get; set; }
     public int LastVersionNumber { get; set; }
     public List<PrintPlateVersion> Versions { get; set; } = [];
 }
@@ -22,7 +23,6 @@ public sealed class PrintPlateVersion
     public DataFile File { get; set; } = null!;
     public string Sha256 { get; set; } = null!;
     public int? DurationMinutes { get; set; }
-    public bool HasPrintOnlyDuration { get; set; }
     public bool AnyPrinter { get; set; }
     public DateTime? PublishedAt { get; set; }
     public DateTime? RetiredAt { get; set; }

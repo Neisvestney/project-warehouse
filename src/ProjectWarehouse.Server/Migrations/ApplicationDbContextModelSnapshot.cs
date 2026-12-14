@@ -2771,6 +2771,9 @@ namespace ProjectWarehouse.Server.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("IsDisabled")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("LastVersionNumber")
                         .HasColumnType("integer");
 
@@ -2834,9 +2837,6 @@ namespace ProjectWarehouse.Server.Migrations
 
                     b.Property<Guid>("FileId")
                         .HasColumnType("uuid");
-
-                    b.Property<bool>("HasPrintOnlyDuration")
-                        .HasColumnType("boolean");
 
                     b.Property<int>("Number")
                         .HasColumnType("integer");

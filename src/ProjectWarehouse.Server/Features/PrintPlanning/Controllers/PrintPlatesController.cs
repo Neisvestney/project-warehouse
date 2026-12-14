@@ -48,11 +48,11 @@ public sealed class PrintPlatesController(
         if (!CanEditLibrary)
             plates = plates.Where(plate => plate.Versions.Any(version => version.PublishedAt != null));
         return Ok(await plates.OrderBy(plate => plate.Name).ThenBy(plate => plate.Id)
-            .Select(plate => new PrintPlateDto(plate.Id, plate.Name)).ToPaginatedAsync(page, pageSize, ct));
+            .Select(PrintPlateDto.Projection).ToPaginatedAsync(page, pageSize, ct));
     }
 
     /// <summary>Create a shared print plate.</summary>
-    /// <remarks>Requires unscoped <c>print_planning.manage</c>. A plate has a stable name and hosts successive versions.</remarks>
+    /// <remarks>Requires unscoped <c>print_planning.manage</c>. A plate hosts successive versions.</remarks>
     [HttpPost]
     [Transactional]
     [ProducesResponseType<PrintPlateDto>(StatusCodes.Status200OK)]
@@ -65,7 +65,7 @@ public sealed class PrintPlatesController(
         db.PrintPlates.Add(plate);
         await db.SaveChangesAsync(ct);
 
-        var dto = new PrintPlateDto(plate.Id, plate.Name);
+        var dto = PrintPlateDto.From(plate);
         await plateChangeLog.CompareAndSaveToChangelog(null, dto);
         return Ok(dto);
     }
@@ -73,7 +73,7 @@ public sealed class PrintPlatesController(
     /// <summary>Get a print plate by ID.</summary>
     /// <remarks>Returns 404 <c>printPlateNotFound</c> for an unknown or inaccessible plate.</remarks>
     [HttpGet("{id:guid}")]
-    [ProducesResponseType<PrintPlateDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<PrintPlateDetailsDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetById(Guid id, CancellationToken ct)
     {
@@ -83,8 +83,63 @@ public sealed class PrintPlatesController(
         var canEdit = CanEditLibrary;
         var dto = await db.PrintPlates.Where(plate => plate.Id == id &&
                 (canEdit || plate.Versions.Any(version => version.PublishedAt != null)))
-            .Select(plate => new PrintPlateDto(plate.Id, plate.Name)).FirstOrDefaultAsync(ct);
+            .Select(plate => new PrintPlateDetailsDto(plate.Id, plate.Name, plate.IsDisabled,
+                plate.Versions.Any(version => version.PublishedAt != null && version.RetiredAt == null)))
+            .FirstOrDefaultAsync(ct);
         return dto is null ? NotFound(ErrorCode.PrintPlateNotFound, "Print plate not found.") : Ok(dto);
+    }
+
+    /// <summary>Rename a print plate across all its versions.</summary>
+    /// <remarks>Requires unscoped <c>print_planning.manage</c>. Returns 404 <c>printPlateNotFound</c> for an unknown plate.</remarks>
+    [HttpPut("{id:guid}/name")]
+    [Authorize(Policy = Permissions.PrintPlanning.Manage)]
+    [LocksEntity<PrintPlate>]
+    [ProducesResponseType<PrintPlateDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Rename(Guid id, CreatePrintPlateRequest request, CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.Edit, ct)) is { } denied)
+            return denied;
+
+        var plate = await db.PrintPlates.FindAsync([id], ct);
+        if (plate is null)
+            return NotFound(ErrorCode.PrintPlateNotFound, "Print plate not found.");
+
+        var before = PrintPlateDto.From(plate);
+        plate.Name = request.Name.Trim();
+        await db.SaveChangesAsync(ct);
+        var dto = PrintPlateDto.From(plate);
+        await plateChangeLog.CompareAndSaveToChangelog(before, dto);
+        return Ok(dto);
+    }
+
+    /// <summary>Disable or enable a print plate for new assignments and planning.</summary>
+    /// <remarks>
+    /// Requires unscoped <c>print_planning.manage</c>. Keeps publication and existing assignments intact.
+    /// Returns 404 <c>printPlateNotFound</c> for an unknown plate.
+    /// </remarks>
+    [HttpPut("{id:guid}/disabled")]
+    [Authorize(Policy = Permissions.PrintPlanning.Manage)]
+    [LocksEntity<PrintPlate>]
+    [ProducesResponseType<PrintPlateDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SetDisabled(Guid id, SetPrintPlateDisabledRequest request, CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.Edit, ct)) is { } denied)
+            return denied;
+
+        var plate = await db.PrintPlates.FindAsync([id], ct);
+        if (plate is null)
+            return NotFound(ErrorCode.PrintPlateNotFound, "Print plate not found.");
+
+        var before = PrintPlateDto.From(plate);
+        plate.IsDisabled = request.IsDisabled;
+        await db.SaveChangesAsync(ct);
+        var dto = PrintPlateDto.From(plate);
+        await plateChangeLog.CompareAndSaveToChangelog(before, dto);
+        return Ok(dto);
     }
 
     /// <summary>Delete a shared print plate with no versions.</summary>
@@ -106,7 +161,7 @@ public sealed class PrintPlatesController(
         if (await db.PrintPlateVersions.AnyAsync(version => version.PlateId == id, ct))
             return Conflict(ErrorCode.PrintPlateHasVersions, "Print plates that have versions cannot be deleted.");
 
-        var before = new PrintPlateDto(plate.Id, plate.Name);
+        var before = PrintPlateDto.From(plate);
         db.PrintPlates.Remove(plate);
         await db.SaveChangesAsync(ct);
         await plateChangeLog.CompareAndSaveToChangelog(before, null);
@@ -184,17 +239,7 @@ public sealed class PrintPlatesController(
                 if (plate is null)
                     return NotFound(ErrorCode.PrintPlateNotFound, "Print plate not found.");
 
-                var version = new PrintPlateVersion
-                {
-                    Id = Guid.NewGuid(),
-                    PlateId = id,
-                    Plate = plate,
-                    Number = ++plate.LastVersionNumber,
-                    FileId = storedFile!.Id,
-                    File = storedFile,
-                    Sha256 = sha256!,
-                };
-                db.PrintPlateVersions.Add(version);
+                var version = library.CreateDraft(plate, storedFile!, sha256!);
                 await db.SaveChangesAsync(ct);
 
                 var dto = PrintPlateVersionDto.From(version);
@@ -208,7 +253,7 @@ public sealed class PrintPlatesController(
         }
     }
 
-    /// <summary>Set the duration, expected output and printer compatibility of a draft version.</summary>
+    /// <summary>Set the print duration, expected output and printer compatibility of a draft version.</summary>
     /// <remarks>
     /// Requires unscoped <c>print_planning.manage</c>. Returns 404 <c>printPlateVersionNotFound</c> for an unknown
     /// version, 409 <c>printPlateVersionPublished</c> for a published version, and 422 <c>printPartNotFound</c> or
@@ -242,6 +287,40 @@ public sealed class PrintPlatesController(
         return Ok(dto);
     }
 
+    /// <summary>Save edited parameters as a new draft using the file of a published version.</summary>
+    /// <remarks>
+    /// Requires unscoped <c>print_planning.manage</c>. Returns 404 <c>printPlateVersionNotFound</c> for an unknown
+    /// version, 409 <c>printPlateVersionNotPublished</c> for a draft source, and 422 <c>printPartNotFound</c> or
+    /// <c>printerNotFound</c> for unknown references.
+    /// </remarks>
+    [HttpPost("versions/{id:guid}/copy")]
+    [Transactional]
+    [ProducesResponseType<PrintPlateVersionDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> CopyVersion(Guid id, SavePrintPlateVersionRequest request, CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.Edit, ct)) is { } denied)
+            return denied;
+
+        await locks.LockManyAsync<Printer>(request.CompatiblePrinterIds, ct);
+        var source = await library.LockVersionForEditAsync(id, ct);
+        if (source is null)
+            return NotFound(ErrorCode.PrintPlateVersionNotFound, "Print plate version not found.");
+        if (source.PublishedAt is null)
+            return Conflict(ErrorCode.PrintPlateVersionNotPublished, "Only published versions can be copied.");
+
+        var version = library.CreateDraft(source.Plate, source.File, source.Sha256);
+        if (await library.SetVersionParametersAsync(version, request, ct) is { } error)
+            return Problem(error);
+        await db.SaveChangesAsync(ct);
+
+        var dto = PrintPlateVersionDto.From(version);
+        await versionChangeLog.CompareAndSaveToChangelog(null, dto);
+        return Ok(dto);
+    }
+
     /// <summary>Publish a complete version and retire the previously active version of this plate.</summary>
     /// <remarks>
     /// Requires unscoped <c>print_planning.manage</c>. Returns 404 <c>printPlateVersionNotFound</c> for an unknown
@@ -271,12 +350,7 @@ public sealed class PrintPlatesController(
         var previous = await library.VersionsWithDetails().SingleOrDefaultAsync(other =>
             other.PlateId == version.PlateId && other.PublishedAt != null && other.RetiredAt == null, ct);
         if (previous is not null)
-        {
-            var previousBefore = PrintPlateVersionDto.From(previous);
-            previous.RetiredAt = publishedAt;
-            await db.SaveChangesAsync(ct);
-            await versionChangeLog.CompareAndSaveToChangelog(previousBefore, PrintPlateVersionDto.From(previous));
-        }
+            await library.SetVersionRetiredAtAsync(previous, publishedAt, ct);
 
         version.PublishedAt = publishedAt;
         await db.SaveChangesAsync(ct);
@@ -286,10 +360,69 @@ public sealed class PrintPlatesController(
         return Ok(dto);
     }
 
-    /// <summary>Delete a draft plate version.</summary>
+    /// <summary>Retire a published version so it can no longer be assigned to new runs.</summary>
+    /// <remarks>
+    /// Requires unscoped <c>print_planning.manage</c>. Existing runs keep their version.
+    /// Returns 404 <c>printPlateVersionNotFound</c> for an unknown version or 409
+    /// <c>printPlateVersionNotPublished</c> for a draft.
+    /// </remarks>
+    [HttpPost("versions/{id:guid}/retire")]
+    [Transactional]
+    [ProducesResponseType<PrintPlateVersionDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RetireVersion(Guid id, CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.Edit, ct)) is { } denied)
+            return denied;
+
+        var version = await library.LockVersionForEditAsync(id, ct);
+        if (version is null)
+            return NotFound(ErrorCode.PrintPlateVersionNotFound, "Print plate version not found.");
+        if (version.PublishedAt is null)
+            return Conflict(ErrorCode.PrintPlateVersionNotPublished, "Only published versions can be retired.");
+
+        return Ok(version.RetiredAt is null
+            ? await library.SetVersionRetiredAtAsync(version, DateTime.UtcNow, ct)
+            : PrintPlateVersionDto.From(version));
+    }
+
+    /// <summary>Reactivate a retired plate version when no other version is active.</summary>
+    /// <remarks>
+    /// Requires unscoped <c>print_planning.manage</c>. A disabled plate remains unavailable for new runs.
+    /// Returns 404 <c>printPlateVersionNotFound</c> for an unknown version, 409 <c>printPlateVersionNotPublished</c>
+    /// for a draft or 409 <c>printPlateAlreadyHasActiveVersion</c> when another version is active.
+    /// </remarks>
+    [HttpPost("versions/{id:guid}/reactivate")]
+    [Transactional]
+    [ProducesResponseType<PrintPlateVersionDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReactivateVersion(Guid id, CancellationToken ct)
+    {
+        if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.Edit, ct)) is { } denied)
+            return denied;
+
+        var version = await library.LockVersionForEditAsync(id, ct);
+        if (version is null)
+            return NotFound(ErrorCode.PrintPlateVersionNotFound, "Print plate version not found.");
+        if (version.PublishedAt is null)
+            return Conflict(ErrorCode.PrintPlateVersionNotPublished, "Only published versions can be reactivated.");
+        if (version.RetiredAt is null)
+            return Ok(PrintPlateVersionDto.From(version));
+
+        if (await db.PrintPlateVersions.AnyAsync(other =>
+                other.PlateId == version.PlateId && other.PublishedAt != null && other.RetiredAt == null, ct))
+            return Conflict(ErrorCode.PrintPlateAlreadyHasActiveVersion, "This print plate already has an active version.");
+
+        return Ok(await library.SetVersionRetiredAtAsync(version, null, ct));
+    }
+
+    /// <summary>Delete a draft or retired plate version that is unused by print runs.</summary>
     /// <remarks>
     /// Requires unscoped <c>print_planning.manage</c>. Returns 404 <c>printPlateVersionNotFound</c> for an unknown
-    /// version and 409 <c>printPlateVersionPublished</c> if the version was published.
+    /// version and 409 <c>printPlateVersionActive</c> for an active version or
+    /// <c>printPlateVersionInUse</c> for a version referenced by a run.
     /// </remarks>
     [HttpDelete("versions/{id:guid}")]
     [Transactional]
@@ -304,8 +437,12 @@ public sealed class PrintPlatesController(
         var version = await library.LockVersionForEditAsync(id, ct);
         if (version is null)
             return NotFound(ErrorCode.PrintPlateVersionNotFound, "Print plate version not found.");
-        if (version.PublishedAt is not null)
-            return Conflict(ErrorCode.PrintPlateVersionPublished, "Published versions cannot be deleted.");
+        if (version.PublishedAt is not null && version.RetiredAt is null)
+            return Conflict(ErrorCode.PrintPlateVersionActive, "Retire the active version before deleting it.");
+
+        await locks.LockAsync<PrintPlateVersion>(id, forDelete: true, ct: ct);
+        if (await db.PrintRuns.AnyAsync(run => run.PlateVersionId == id, ct))
+            return Conflict(ErrorCode.PrintPlateVersionInUse, "Versions referenced by print runs cannot be deleted.");
 
         var before = PrintPlateVersionDto.From(version);
         db.PrintPlateVersions.Remove(version);

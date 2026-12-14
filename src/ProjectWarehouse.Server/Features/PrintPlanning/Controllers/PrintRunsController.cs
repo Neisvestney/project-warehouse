@@ -125,7 +125,7 @@ public sealed class PrintRunsController(
                 "Choose an active printer from the warehouse of the print run.");
 
         var versions = db.PrintPlateVersions.Where(version => version.PublishedAt != null &&
-                (version.RetiredAt == null || db.PrintRuns.Any(run => run.Id == runId &&
+                ((version.RetiredAt == null && !version.Plate.IsDisabled) || db.PrintRuns.Any(run => run.Id == runId &&
                     run.WarehouseId == warehouseId && run.StartedAt == null && run.Outcome == null &&
                     run.PlateVersionId == version.Id)) &&
                 (version.AnyPrinter || version.CompatiblePrinters.Any(link => link.PrinterId == printerId)))

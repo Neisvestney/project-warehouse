@@ -116,6 +116,7 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
             {
                 version.PublishedAt,
                 version.RetiredAt,
+                version.Plate.IsDisabled,
                 Compatible = version.AnyPrinter ||
                     version.CompatiblePrinters.Any(compatibility => compatibility.PrinterId == printerId),
             }).FirstOrDefaultAsync(ct);
@@ -123,7 +124,7 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
         if (version?.PublishedAt is null)
             return AppProblems.UnprocessableEntity("plateVersionId", ErrorCode.PrintPlateVersionNotPublished,
                 "Choose a published print plate version.");
-        if (requireActiveVersion && version.RetiredAt is not null)
+        if (requireActiveVersion && (version.RetiredAt is not null || version.IsDisabled))
             return AppProblems.UnprocessableEntity("plateVersionId", ErrorCode.PrintPlateVersionRetired,
                 "Choose the active version of this print plate.");
 

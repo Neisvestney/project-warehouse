@@ -1777,7 +1777,10 @@ export type ErrorCode =
   | "printerSerialAlreadyRegistered"
   | "printerDeviceNameUnavailable"
   | "printerConnectionInUse"
-  | "printRunAssignmentChanged";
+  | "printRunAssignmentChanged"
+  | "printPlateVersionActive"
+  | "printPlateVersionInUse"
+  | "printPlateAlreadyHasActiveVersion";
 
 export type EventDto = {
   appEntity: AppEntity;
@@ -3636,9 +3639,17 @@ export type PrintPartStockDto = {
   quantity: number;
 };
 
+export type PrintPlateDetailsDto = {
+  id: string;
+  name: string;
+  isDisabled: boolean;
+  hasActiveVersion: boolean;
+};
+
 export type PrintPlateDto = {
   id: string;
   name: string;
+  isDisabled: boolean;
 };
 
 export type PrintPlateVersionDto = {
@@ -3654,7 +3665,6 @@ export type PrintPlateVersionDto = {
   anyPrinter: boolean;
   outputs: Array<PrintPartQuantityDto>;
   compatiblePrinters: Array<PrintPrinterOption>;
-  hasPrintOnlyDuration: boolean;
 };
 
 export type PrintPrinterOption = {
@@ -4393,6 +4403,10 @@ export type SetCardMappingRequest = {
 export type SetPrintPartStockRequest = {
   previousQuantity: number;
   quantity: number;
+};
+
+export type SetPrintPlateDisabledRequest = {
+  isDisabled: boolean;
 };
 
 export type SetPrintRunOutcomeRequest = {
@@ -7086,11 +7100,92 @@ export type PrintPlatesGetByIdResponses = {
   /**
    * OK
    */
-  200: PrintPlateDto;
+  200: PrintPlateDetailsDto;
 };
 
 export type PrintPlatesGetByIdResponse =
   PrintPlatesGetByIdResponses[keyof PrintPlatesGetByIdResponses];
+
+export type PrintPlatesRenameData = {
+  body: CreatePrintPlateRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/{id}/name";
+};
+
+export type PrintPlatesRenameErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintPlatesRenameError = PrintPlatesRenameErrors[keyof PrintPlatesRenameErrors];
+
+export type PrintPlatesRenameResponses = {
+  /**
+   * OK
+   */
+  200: PrintPlateDto;
+};
+
+export type PrintPlatesRenameResponse =
+  PrintPlatesRenameResponses[keyof PrintPlatesRenameResponses];
+
+export type PrintPlatesSetDisabledData = {
+  body: SetPrintPlateDisabledRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/{id}/disabled";
+};
+
+export type PrintPlatesSetDisabledErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintPlatesSetDisabledError =
+  PrintPlatesSetDisabledErrors[keyof PrintPlatesSetDisabledErrors];
+
+export type PrintPlatesSetDisabledResponses = {
+  /**
+   * OK
+   */
+  200: PrintPlateDto;
+};
+
+export type PrintPlatesSetDisabledResponse =
+  PrintPlatesSetDisabledResponses[keyof PrintPlatesSetDisabledResponses];
 
 export type PrintPlatesGetVersionsData = {
   body?: never;
@@ -7265,6 +7360,51 @@ export type PrintPlatesUpdateVersionResponses = {
 export type PrintPlatesUpdateVersionResponse =
   PrintPlatesUpdateVersionResponses[keyof PrintPlatesUpdateVersionResponses];
 
+export type PrintPlatesCopyVersionData = {
+  body: SavePrintPlateVersionRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/versions/{id}/copy";
+};
+
+export type PrintPlatesCopyVersionErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type PrintPlatesCopyVersionError =
+  PrintPlatesCopyVersionErrors[keyof PrintPlatesCopyVersionErrors];
+
+export type PrintPlatesCopyVersionResponses = {
+  /**
+   * OK
+   */
+  200: PrintPlateVersionDto;
+};
+
+export type PrintPlatesCopyVersionResponse =
+  PrintPlatesCopyVersionResponses[keyof PrintPlatesCopyVersionResponses];
+
 export type PrintPlatesPublishVersionData = {
   body?: never;
   path: {
@@ -7305,6 +7445,88 @@ export type PrintPlatesPublishVersionResponses = {
 
 export type PrintPlatesPublishVersionResponse =
   PrintPlatesPublishVersionResponses[keyof PrintPlatesPublishVersionResponses];
+
+export type PrintPlatesRetireVersionData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/versions/{id}/retire";
+};
+
+export type PrintPlatesRetireVersionErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintPlatesRetireVersionError =
+  PrintPlatesRetireVersionErrors[keyof PrintPlatesRetireVersionErrors];
+
+export type PrintPlatesRetireVersionResponses = {
+  /**
+   * OK
+   */
+  200: PrintPlateVersionDto;
+};
+
+export type PrintPlatesRetireVersionResponse =
+  PrintPlatesRetireVersionResponses[keyof PrintPlatesRetireVersionResponses];
+
+export type PrintPlatesReactivateVersionData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/print-planning/plates/versions/{id}/reactivate";
+};
+
+export type PrintPlatesReactivateVersionErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintPlatesReactivateVersionError =
+  PrintPlatesReactivateVersionErrors[keyof PrintPlatesReactivateVersionErrors];
+
+export type PrintPlatesReactivateVersionResponses = {
+  /**
+   * OK
+   */
+  200: PrintPlateVersionDto;
+};
+
+export type PrintPlatesReactivateVersionResponse =
+  PrintPlatesReactivateVersionResponses[keyof PrintPlatesReactivateVersionResponses];
 
 export type PrintPlatesDownloadGCodeData = {
   body?: never;

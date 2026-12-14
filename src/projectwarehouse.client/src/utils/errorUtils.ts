@@ -57,6 +57,9 @@ export const errorCodeMessages: Record<ErrorCode, string> = {
   printPlateNotFound: "Нарезка не найдена",
   printPlateVersionNotFound: "Версия нарезки не найдена",
   printPlateVersionPublished: "Версия уже опубликована",
+  printPlateVersionActive: "Отключите версию перед удалением",
+  printPlateVersionInUse: "Версия используется в прогонах и не может быть удалена",
+  printPlateAlreadyHasActiveVersion: "У нарезки уже есть активная версия",
   printPlateVersionRetired: "Выберите активную версию этой нарезки",
   printPlateHasVersions:
     "Нарезку можно удалить, только когда у неё нет версий. Черновики можно удалить в карточке нарезки",

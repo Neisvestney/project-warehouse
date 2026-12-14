@@ -1,15 +1,21 @@
 using AutoMapper;
 using Microsoft.EntityFrameworkCore;
 using ProjectWarehouse.Server.Data;
+using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Infrastructure;
+using ProjectWarehouse.Server.Infrastructure.ChangeLog;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Services;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
-public sealed class PrintLibraryService(ApplicationDbContext db, IListUpdater listUpdater, IEntityLockService locks)
+public sealed class PrintLibraryService(
+    ApplicationDbContext db,
+    IListUpdater listUpdater,
+    IEntityLockService locks,
+    IChangeLogService<PrintPlateVersionDto> versionChangeLog)
     : IPrintLibraryService
 {
     public IQueryable<PrintPlateVersion> VersionsWithDetails() => db.PrintPlateVersions
@@ -28,6 +34,33 @@ public sealed class PrintLibraryService(ApplicationDbContext db, IListUpdater li
 
         await locks.LockAsync<PrintPlate>(id, ct);
         return await VersionsWithDetails().SingleOrDefaultAsync(version => version.Id == versionId, ct);
+    }
+
+    public PrintPlateVersion CreateDraft(PrintPlate plate, DataFile file, string sha256)
+    {
+        var version = new PrintPlateVersion
+        {
+            Id = Guid.NewGuid(),
+            PlateId = plate.Id,
+            Plate = plate,
+            Number = ++plate.LastVersionNumber,
+            FileId = file.Id,
+            File = file,
+            Sha256 = sha256,
+        };
+        db.PrintPlateVersions.Add(version);
+        return version;
+    }
+
+    public async Task<PrintPlateVersionDto> SetVersionRetiredAtAsync(
+        PrintPlateVersion version, DateTime? retiredAt, CancellationToken ct)
+    {
+        var before = PrintPlateVersionDto.From(version);
+        version.RetiredAt = retiredAt;
+        await db.SaveChangesAsync(ct);
+        var dto = PrintPlateVersionDto.From(version);
+        await versionChangeLog.CompareAndSaveToChangelog(before, dto);
+        return dto;
     }
 
     public async Task<AppProblemDetails?> SetComponentsAsync(
@@ -67,7 +100,6 @@ public sealed class PrintLibraryService(ApplicationDbContext db, IListUpdater li
                 "A compatible printer does not exist.");
 
         version.DurationMinutes = request.DurationMinutes;
-        version.HasPrintOnlyDuration = true;
         version.AnyPrinter = request.AnyPrinter;
         listUpdater.UpdateList(request.Outputs.ToList(), version.Outputs, db.Set<PrintPlateOutput>(),
             (output, input) => output.PartId == input.PartId,

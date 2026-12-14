@@ -13,6 +13,7 @@ import {
 interface ConfirmDialogProps {
   open: boolean;
   onClose: () => void;
+  onExited?: () => void;
   title: string;
   children?: React.ReactNode;
   onConfirm: () => void;
@@ -26,6 +27,7 @@ interface ConfirmDialogProps {
 function ConfirmDialog({
   open,
   onClose,
+  onExited,
   title,
   children,
   onConfirm,
@@ -38,7 +40,16 @@ function ConfirmDialog({
   useBackClosable(open, onClose, {blockBack: isPending});
 
   return (
-    <Dialog open={open} onClose={isPending ? undefined : onClose} maxWidth={maxWidth} fullWidth>
+    <Dialog
+      open={open}
+      onClose={isPending ? undefined : onClose}
+      maxWidth={maxWidth}
+      fullWidth
+      slotProps={{
+        transition: {onExited},
+        paper: {sx: {pointerEvents: open ? undefined : "none"}},
+      }}
+    >
       <DialogTitle>{title}</DialogTitle>
       {children && <DialogContent>{children}</DialogContent>}
       <DialogActions>

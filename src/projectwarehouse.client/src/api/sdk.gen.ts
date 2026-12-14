@@ -454,6 +454,9 @@ import type {
   PrintPartsUpdateData,
   PrintPartsUpdateErrors,
   PrintPartsUpdateResponses,
+  PrintPlatesCopyVersionData,
+  PrintPlatesCopyVersionErrors,
+  PrintPlatesCopyVersionResponses,
   PrintPlatesCreateData,
   PrintPlatesCreateErrors,
   PrintPlatesCreateResponses,
@@ -478,6 +481,18 @@ import type {
   PrintPlatesPublishVersionData,
   PrintPlatesPublishVersionErrors,
   PrintPlatesPublishVersionResponses,
+  PrintPlatesReactivateVersionData,
+  PrintPlatesReactivateVersionErrors,
+  PrintPlatesReactivateVersionResponses,
+  PrintPlatesRenameData,
+  PrintPlatesRenameErrors,
+  PrintPlatesRenameResponses,
+  PrintPlatesRetireVersionData,
+  PrintPlatesRetireVersionErrors,
+  PrintPlatesRetireVersionResponses,
+  PrintPlatesSetDisabledData,
+  PrintPlatesSetDisabledErrors,
+  PrintPlatesSetDisabledResponses,
   PrintPlatesUpdateVersionData,
   PrintPlatesUpdateVersionErrors,
   PrintPlatesUpdateVersionResponses,
@@ -1454,7 +1469,7 @@ export const printPlatesGetAll = <ThrowOnError extends boolean = false>(
 /**
  * Create a shared print plate.
  *
- * Requires unscoped `print_planning.manage`. A plate has a stable name and hosts successive versions.
+ * Requires unscoped `print_planning.manage`. A plate hosts successive versions.
  */
 export const printPlatesCreate = <ThrowOnError extends boolean = false>(
   options: Options<PrintPlatesCreateData, ThrowOnError>,
@@ -1501,6 +1516,47 @@ export const printPlatesGetById = <ThrowOnError extends boolean = false>(
   >({url: "/api/print-planning/plates/{id}", ...options});
 
 /**
+ * Rename a print plate across all its versions.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPlateNotFound` for an unknown plate.
+ */
+export const printPlatesRename = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesRenameData, ThrowOnError>,
+): RequestResult<PrintPlatesRenameResponses, PrintPlatesRenameErrors, ThrowOnError> =>
+  (options.client ?? client).put<PrintPlatesRenameResponses, PrintPlatesRenameErrors, ThrowOnError>(
+    {
+      url: "/api/print-planning/plates/{id}/name",
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...options.headers,
+      },
+    },
+  );
+
+/**
+ * Disable or enable a print plate for new assignments and planning.
+ *
+ * Requires unscoped `print_planning.manage`. Keeps publication and existing assignments intact.
+ * Returns 404 `printPlateNotFound` for an unknown plate.
+ */
+export const printPlatesSetDisabled = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesSetDisabledData, ThrowOnError>,
+): RequestResult<PrintPlatesSetDisabledResponses, PrintPlatesSetDisabledErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    PrintPlatesSetDisabledResponses,
+    PrintPlatesSetDisabledErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/plates/{id}/disabled",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * List versions of a plate in descending version order.
  *
  * Drafts are visible to library managers. Compatibility names and IDs respect the caller's printer scope.
@@ -1541,10 +1597,11 @@ export const printPlatesUploadVersion = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Delete a draft plate version.
+ * Delete a draft or retired plate version that is unused by print runs.
  *
  * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
- * version and 409 `printPlateVersionPublished` if the version was published.
+ * version and 409 `printPlateVersionActive` for an active version or
+ * `printPlateVersionInUse` for a version referenced by a run.
  */
 export const printPlatesDeleteVersion = <ThrowOnError extends boolean = false>(
   options: Options<PrintPlatesDeleteVersionData, ThrowOnError>,
@@ -1556,7 +1613,7 @@ export const printPlatesDeleteVersion = <ThrowOnError extends boolean = false>(
   >({url: "/api/print-planning/plates/versions/{id}", ...options});
 
 /**
- * Set the duration, expected output and printer compatibility of a draft version.
+ * Set the print duration, expected output and printer compatibility of a draft version.
  *
  * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
  * version, 409 `printPlateVersionPublished` for a published version, and 422 `printPartNotFound` or
@@ -1571,6 +1628,29 @@ export const printPlatesUpdateVersion = <ThrowOnError extends boolean = false>(
     ThrowOnError
   >({
     url: "/api/print-planning/plates/versions/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Save edited parameters as a new draft using the file of a published version.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
+ * version, 409 `printPlateVersionNotPublished` for a draft source, and 422 `printPartNotFound` or
+ * `printerNotFound` for unknown references.
+ */
+export const printPlatesCopyVersion = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesCopyVersionData, ThrowOnError>,
+): RequestResult<PrintPlatesCopyVersionResponses, PrintPlatesCopyVersionErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintPlatesCopyVersionResponses,
+    PrintPlatesCopyVersionErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/plates/versions/{id}/copy",
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -1596,6 +1676,42 @@ export const printPlatesPublishVersion = <ThrowOnError extends boolean = false>(
     PrintPlatesPublishVersionErrors,
     ThrowOnError
   >({url: "/api/print-planning/plates/versions/{id}/publish", ...options});
+
+/**
+ * Retire a published version so it can no longer be assigned to new runs.
+ *
+ * Requires unscoped `print_planning.manage`. Existing runs keep their version.
+ * Returns 404 `printPlateVersionNotFound` for an unknown version or 409
+ * `printPlateVersionNotPublished` for a draft.
+ */
+export const printPlatesRetireVersion = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesRetireVersionData, ThrowOnError>,
+): RequestResult<PrintPlatesRetireVersionResponses, PrintPlatesRetireVersionErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintPlatesRetireVersionResponses,
+    PrintPlatesRetireVersionErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/plates/versions/{id}/retire", ...options});
+
+/**
+ * Reactivate a retired plate version when no other version is active.
+ *
+ * Requires unscoped `print_planning.manage`. A disabled plate remains unavailable for new runs.
+ * Returns 404 `printPlateVersionNotFound` for an unknown version, 409 `printPlateVersionNotPublished`
+ * for a draft or 409 `printPlateAlreadyHasActiveVersion` when another version is active.
+ */
+export const printPlatesReactivateVersion = <ThrowOnError extends boolean = false>(
+  options: Options<PrintPlatesReactivateVersionData, ThrowOnError>,
+): RequestResult<
+  PrintPlatesReactivateVersionResponses,
+  PrintPlatesReactivateVersionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PrintPlatesReactivateVersionResponses,
+    PrintPlatesReactivateVersionErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/plates/versions/{id}/reactivate", ...options});
 
 /**
  * Download the immutable G-code bytes for manual transfer to a printer.

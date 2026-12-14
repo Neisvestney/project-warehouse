@@ -1,5 +1,5 @@
 import {useState} from "react";
-import {Alert, Button, Link, Paper, Stack, Tab, Tabs, Typography} from "@mui/material";
+import {Alert, Button, Chip, Link, Paper, Stack, Tab, Tabs, Typography} from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {Link as RouterLink, useNavigate} from "react-router";
@@ -143,14 +143,22 @@ function PlatesTab({canEdit}: {canEdit: boolean}) {
             spacing={1}
             sx={{justifyContent: "space-between", alignItems: "center"}}
           >
-            <Link
-              component={RouterLink}
-              to={`/print-planning/library/plates/${plate.id}`}
-              underline="hover"
-              sx={{overflowWrap: "anywhere"}}
+            <Stack
+              direction="row"
+              spacing={1}
+              useFlexGap
+              sx={{alignItems: "center", flexWrap: "wrap", minWidth: 0}}
             >
-              {plate.name}
-            </Link>
+              <Link
+                component={RouterLink}
+                to={`/print-planning/library/plates/${plate.id}`}
+                underline="hover"
+                sx={{overflowWrap: "anywhere"}}
+              >
+                {plate.name}
+              </Link>
+              {plate.isDisabled && <Chip label="Отключена" size="small" variant="outlined" />}
+            </Stack>
             {canEdit && (
               <Button
                 size="small"

@@ -1,17 +1,23 @@
 import {useRef, useState} from "react";
-import {Button, Chip, Stack, Typography} from "@mui/material";
+import {Alert, Button, Chip, Stack, Typography} from "@mui/material";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
+import {useSnackbar} from "notistack";
 import {useParams} from "react-router";
 import {
+  printPlatesCopyVersionMutation,
   printPlatesDeleteVersionMutation,
   printPlatesGetByIdOptions,
   printPlatesGetVersionsOptions,
   printPlatesPublishVersionMutation,
+  printPlatesReactivateVersionMutation,
+  printPlatesRenameMutation,
+  printPlatesRetireVersionMutation,
+  printPlatesSetDisabledMutation,
   printPlatesUpdateVersionMutation,
   printPlatesUploadVersionMutation,
 } from "@/api/@tanstack/react-query.gen";
-import type {PrintPlateVersionDto} from "@/api/types.gen";
+import type {PrintPlateDto, PrintPlateVersionDto} from "@/api/types.gen";
 import AppBreadcrumbs from "@/components/AppBreadcrumbs";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import NotFound from "@/components/NotFound";
@@ -23,9 +29,20 @@ import PrintList from "@/features/printPlanning/PrintList";
 import {printPlanningManage} from "@/features/printPlanning/permissions";
 import {useHasPermission} from "@/hooks/usePermission";
 import {usePaginatedParams} from "@/hooks/usePaginatedParams";
-import {isNotFoundError} from "@/utils/errorUtils";
+import {useRetainedValue} from "@/hooks/useRetainedValue";
+import {extractErrorMessage, isNotFoundError} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
 import PrintVersionForm from "./PrintVersionForm";
+import PrintNameForm from "./PrintNameForm";
+
+const versionActions = {
+  publish: {title: "Опубликовать версию?", label: "Опубликовать", color: "primary"},
+  reactivate: {title: "Включить версию?", label: "Включить", color: "primary"},
+  retire: {title: "Отключить версию?", label: "Отключить", color: "warning"},
+  delete: {title: "Удалить версию?", label: "Удалить", color: "error"},
+} as const;
+
+type VersionAction = keyof typeof versionActions;
 
 export default function PrintPlatePage() {
   const {id} = useParams();
@@ -35,10 +52,18 @@ export default function PrintPlatePage() {
 
 function PlatePage({id}: {id: string}) {
   const [edit, setEdit] = useState<PrintPlateVersionDto | null>(null);
-  const [publishTarget, setPublishTarget] = useState<PrintPlateVersionDto | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<PrintPlateVersionDto | null>(null);
+  const [renameTarget, setRenameTarget] = useState<PrintPlateDto | null>(null);
+  const [plateTarget, setPlateTarget] = useState<PrintPlateDto | null>(null);
+  const [versionTarget, setVersionTarget] = useState<{
+    action: VersionAction;
+    version: PrintPlateVersionDto;
+  } | null>(null);
+  const [shownPlate, releasePlate] = useRetainedValue(plateTarget);
+  const [shownVersion, releaseVersion] = useRetainedValue(versionTarget);
   const fileInput = useRef<HTMLInputElement>(null);
+  const pageAfterConfirmation = useRef<number | null>(null);
   const queryClient = useQueryClient();
+  const {enqueueSnackbar} = useSnackbar();
   const canEdit = useHasPermission(printPlanningManage);
   const pagination = usePaginatedParams({}, []);
   const plate = useQuery({
@@ -56,6 +81,44 @@ function PlatePage({id}: {id: string}) {
       queryKey: byOperation("printPlatesGetVersions", {path: {id}}),
     });
   }
+  function invalidatePlate() {
+    void queryClient.invalidateQueries({queryKey: byOperation("printPlatesGetById", {path: {id}})});
+    void queryClient.invalidateQueries({queryKey: byOperation("printPlatesGetAll")});
+  }
+  function invalidatePlanning() {
+    void queryClient.invalidateQueries({queryKey: byOperation("printRunsGetVersionOptions")});
+    void queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetEligible")});
+    void queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetDefaults")});
+    void queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")});
+    void queryClient.invalidateQueries({queryKey: byOperation("printSchedulesGet")});
+  }
+  function invalidatePublication() {
+    setVersionTarget(null);
+    invalidateVersions();
+    invalidatePlate();
+    invalidatePlanning();
+  }
+  const rename = useMutation({
+    ...printPlatesRenameMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: () => {
+      setRenameTarget(null);
+      invalidatePlate();
+      invalidateVersions();
+      invalidatePlanning();
+      void queryClient.invalidateQueries({queryKey: byOperation("printRunsGetAll")});
+      void queryClient.invalidateQueries({queryKey: byOperation("printRunsGetById")});
+    },
+  });
+  const setDisabled = useMutation({
+    ...printPlatesSetDisabledMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: () => {
+      setPlateTarget(null);
+      invalidatePlate();
+      invalidatePlanning();
+    },
+  });
   const upload = useMutation({
     ...printPlatesUploadVersionMutation(),
     onSuccess: (version) => {
@@ -72,35 +135,57 @@ function PlatePage({id}: {id: string}) {
       invalidateVersions();
     },
   });
+  const copy = useMutation({
+    ...printPlatesCopyVersionMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: ({number}) => {
+      setEdit(null);
+      invalidateVersions();
+      enqueueSnackbar(`Создан черновик версии ${number}`, {variant: "success"});
+    },
+  });
   const publish = useMutation({
     ...printPlatesPublishVersionMutation(),
-    onSuccess: () => {
-      setPublishTarget(null);
+    meta: {suppressGlobalError: true},
+    onSuccess: invalidatePublication,
+  });
+  const retire = useMutation({
+    ...printPlatesRetireVersionMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: invalidatePublication,
+  });
+  const reactivate = useMutation({
+    ...printPlatesReactivateVersionMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: invalidatePublication,
+    onError: () => {
+      invalidatePlate();
       invalidateVersions();
-      void queryClient.invalidateQueries({queryKey: byOperation("printPlatesGetAll")});
-      void queryClient.invalidateQueries({queryKey: byOperation("printRunsGetVersionOptions")});
-      void queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetEligible")});
-      void queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetDefaults")});
-      void queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")});
-      void queryClient.invalidateQueries({queryKey: byOperation("printSchedulesGet")});
     },
   });
-  const deleteDraft = useMutation({
+  const remove = useMutation({
     ...printPlatesDeleteVersionMutation(),
+    meta: {suppressGlobalError: true},
     onSuccess: () => {
-      setDeleteTarget(null);
+      setVersionTarget(null);
       if (pagination.page > 1 && versions.data?.items.length === 1) {
-        pagination.setPage(pagination.page - 1);
+        pageAfterConfirmation.current = pagination.page - 1;
       }
       invalidateVersions();
+      invalidatePlate();
     },
   });
+  const versionMutations = {publish, reactivate, retire, delete: remove};
+  const action = shownVersion && versionActions[shownVersion.action];
+  const mutation = shownVersion && versionMutations[shownVersion.action];
+  const saving = update.isPending || copy.isPending;
 
   if (plate.isLoadingError) {
     return isNotFoundError(plate.error) ? <NotFound /> : <QueryError error={plate.error} />;
   }
 
-  const title = plate.data?.name ?? "Нарезка";
+  const currentPlate = plate.data;
+  const title = currentPlate?.name ?? "Нарезка";
   return (
     <Stack spacing={2}>
       <AppBreadcrumbs
@@ -111,11 +196,40 @@ function PlatePage({id}: {id: string}) {
         ]}
       />
       <PageGenericHeader
-        title={title}
+        title={
+          <Stack
+            component="span"
+            direction="row"
+            spacing={1}
+            useFlexGap
+            sx={{alignItems: "center", flexWrap: "wrap"}}
+          >
+            <Typography
+              component="span"
+              variant="inherit"
+              sx={{overflowWrap: "anywhere", minWidth: 0}}
+            >
+              {title}
+            </Typography>
+            {currentPlate?.isDisabled && (
+              <Chip component="span" label="Нарезка отключена" size="small" variant="outlined" />
+            )}
+          </Stack>
+        }
         actions={
           canEdit &&
-          plate.data && (
+          currentPlate && (
             <>
+              <Button onClick={() => setRenameTarget(currentPlate)}>Переименовать</Button>
+              <Button
+                color={currentPlate.isDisabled ? "primary" : "warning"}
+                onClick={() => {
+                  setDisabled.reset();
+                  setPlateTarget(currentPlate);
+                }}
+              >
+                {currentPlate.isDisabled ? "Включить нарезку" : "Отключить нарезку"}
+              </Button>
               <Button
                 variant="outlined"
                 loading={upload.isPending}
@@ -144,52 +258,129 @@ function PlatePage({id}: {id: string}) {
           <VersionRow
             version={version}
             canEdit={canEdit}
+            hasNoActiveVersion={currentPlate?.hasActiveVersion === false}
+            plateDisabled={plate.data?.isDisabled ?? false}
             onEdit={() => setEdit(version)}
-            onPublish={() => setPublishTarget(version)}
-            onDelete={() => setDeleteTarget(version)}
+            onAction={(action) => {
+              versionMutations[action].reset();
+              setVersionTarget({action, version});
+            }}
           />
         )}
       </PrintList>
       <PrintFormDialog
         target={edit}
         title="Параметры версии"
-        busy={update.isPending}
+        busy={saving}
         onClose={() => setEdit(null)}
       >
         {(version) => (
           <PrintVersionForm
             version={version}
-            busy={update.isPending}
+            busy={saving}
             onClose={() => setEdit(null)}
-            onSave={(body, onError) => update.mutate({path: {id: version.id}, body}, {onError})}
+            onSave={(body, onError) =>
+              (version.publishedAt ? copy : update).mutate(
+                {path: {id: version.id}, body},
+                {onError},
+              )
+            }
+          />
+        )}
+      </PrintFormDialog>
+      <PrintFormDialog
+        target={renameTarget}
+        title="Переименовать нарезку"
+        busy={rename.isPending}
+        onClose={() => setRenameTarget(null)}
+      >
+        {(target) => (
+          <PrintNameForm
+            initialName={target.name}
+            pending={rename.isPending}
+            onClose={() => setRenameTarget(null)}
+            onSave={(name, onError) => rename.mutate({path: {id}, body: {name}}, {onError})}
           />
         )}
       </PrintFormDialog>
       <ConfirmDialog
-        open={publishTarget !== null}
-        title="Опубликовать версию?"
-        confirmText="Опубликовать"
-        isPending={publish.isPending}
-        onClose={() => setPublishTarget(null)}
+        open={plateTarget !== null}
+        title={shownPlate?.isDisabled ? "Включить нарезку?" : "Отключить нарезку?"}
+        confirmText={shownPlate?.isDisabled ? "Включить" : "Отключить"}
+        confirmColor={shownPlate?.isDisabled ? "primary" : "warning"}
+        isPending={setDisabled.isPending}
+        onClose={() => setPlateTarget(null)}
+        onExited={releasePlate}
         onConfirm={() => {
-          if (publishTarget) publish.mutate({path: {id: publishTarget.id}});
+          if (plateTarget)
+            setDisabled.mutate({path: {id}, body: {isDisabled: !plateTarget.isDisabled}});
         }}
       >
-        Файл и параметры версии будут зафиксированы. Для новых прогонов будет доступна эта версия.
-        Уже назначенные прогоны сохранят свои версии.
+        <Stack spacing={1}>
+          <Typography>
+            {shownPlate?.isDisabled
+              ? "Если у нарезки есть опубликованная активная версия, она будет доступна для новых прогонов и планирования."
+              : "Нарезка исчезнет из подбора для новых прогонов и планирования. Уже назначенные прогоны сохранят свои версии."}
+          </Typography>
+          {setDisabled.isError && (
+            <Alert severity="error">{extractErrorMessage(setDisabled.error)}</Alert>
+          )}
+        </Stack>
       </ConfirmDialog>
       <ConfirmDialog
-        open={deleteTarget !== null}
-        title="Удалить черновик?"
-        confirmText="Удалить"
-        confirmColor="error"
-        isPending={deleteDraft.isPending}
-        onClose={() => setDeleteTarget(null)}
+        open={versionTarget !== null}
+        title={action?.title ?? ""}
+        confirmText={action?.label}
+        confirmColor={action?.color}
+        isPending={mutation?.isPending}
+        onClose={() => setVersionTarget(null)}
+        onExited={() => {
+          releaseVersion();
+          if (pageAfterConfirmation.current !== null) {
+            pagination.setPage(pageAfterConfirmation.current);
+            pageAfterConfirmation.current = null;
+          }
+        }}
         onConfirm={() => {
-          if (deleteTarget) deleteDraft.mutate({path: {id: deleteTarget.id}});
+          if (versionTarget) mutation?.mutate({path: {id: versionTarget.version.id}});
         }}
       >
-        {deleteTarget && `Версия ${deleteTarget.number} будет удалена из библиотеки.`}
+        {shownVersion && (
+          <Stack spacing={1}>
+            {shownVersion.action === "publish" && (
+              <Typography>
+                Файл и параметры версии будут зафиксированы.{" "}
+                {plate.data?.isDisabled
+                  ? "Версия станет доступна для новых прогонов после включения нарезки."
+                  : "Эта версия будет доступна для новых прогонов."}{" "}
+                Уже назначенные прогоны сохранят свои версии.
+              </Typography>
+            )}
+            {shownVersion.action === "retire" && (
+              <Typography>
+                Версия {shownVersion.version.number} станет архивной. Уже назначенные прогоны
+                сохранят её.
+              </Typography>
+            )}
+            {shownVersion.action === "reactivate" && (
+              <Typography>
+                Версия {shownVersion.version.number} снова станет активной.{" "}
+                {currentPlate?.isDisabled
+                  ? "Она будет доступна для новых прогонов после включения нарезки."
+                  : "Её можно будет выбирать для новых прогонов."}
+              </Typography>
+            )}
+            {shownVersion.action === "delete" && (
+              <Typography>
+                Версия {shownVersion.version.number} будет удалена из библиотеки. Удалить можно
+                версию без связанных прогонов.
+              </Typography>
+            )}
+            {mutation?.isError && (
+              <Alert severity="error">{extractErrorMessage(mutation.error)}</Alert>
+            )}
+          </Stack>
+        )}
       </ConfirmDialog>
     </Stack>
   );
@@ -198,16 +389,19 @@ function PlatePage({id}: {id: string}) {
 function VersionRow({
   version,
   canEdit,
+  hasNoActiveVersion,
+  plateDisabled,
   onEdit,
-  onPublish,
-  onDelete,
+  onAction,
 }: {
   version: PrintPlateVersionDto;
   canEdit: boolean;
+  hasNoActiveVersion: boolean;
+  plateDisabled: boolean;
   onEdit: () => void;
-  onPublish: () => void;
-  onDelete: () => void;
+  onAction: (action: VersionAction) => void;
 }) {
+  const active = !!version.publishedAt && !version.retiredAt;
   const canPublish =
     version.durationMinutes !== null &&
     version.outputs.length > 0 &&
@@ -227,14 +421,21 @@ function VersionRow({
           <Chip
             size="small"
             variant="outlined"
-            color={version.publishedAt && !version.retiredAt ? "success" : "default"}
-            label={version.retiredAt ? "Архивная" : version.publishedAt ? "Активная" : "Черновик"}
+            color={active && !plateDisabled ? "success" : "default"}
+            label={
+              version.retiredAt
+                ? "Архивная"
+                : active
+                  ? plateDisabled
+                    ? "Опубликована"
+                    : "Активная"
+                  : "Черновик"
+            }
           />
         </Stack>
         <Typography variant="body2" color="text.secondary">
           {version.fileName}
-          {version.durationMinutes !== null &&
-            ` · ${version.durationMinutes} мин ${version.hasPrintOnlyDuration ? "печати" : "на цикл"}`}
+          {version.durationMinutes !== null && ` · ${version.durationMinutes} мин печати`}
         </Typography>
         {!!version.outputs.length && (
           <Typography variant="body2">
@@ -249,17 +450,30 @@ function VersionRow({
       </Stack>
       <Stack direction="row" sx={{flexWrap: "wrap"}} useFlexGap spacing={0.5}>
         <PrintGCodeButton versionId={version.id} fileName={version.fileName} />
-        {canEdit && !version.publishedAt && (
+        {canEdit && (
           <>
             <Button size="small" onClick={onEdit}>
-              Параметры
+              {version.publishedAt ? "Править через копию" : "Параметры"}
             </Button>
-            <Button size="small" disabled={!canPublish} onClick={onPublish}>
-              Опубликовать
-            </Button>
-            <Button size="small" color="error" onClick={onDelete}>
-              Удалить черновик
-            </Button>
+            {!version.publishedAt && (
+              <Button size="small" disabled={!canPublish} onClick={() => onAction("publish")}>
+                Опубликовать
+              </Button>
+            )}
+            {version.retiredAt && hasNoActiveVersion && (
+              <Button size="small" onClick={() => onAction("reactivate")}>
+                Включить версию
+              </Button>
+            )}
+            {active ? (
+              <Button size="small" color="warning" onClick={() => onAction("retire")}>
+                Отключить версию
+              </Button>
+            ) : (
+              <Button size="small" color="error" onClick={() => onAction("delete")}>
+                {version.publishedAt ? "Удалить версию" : "Удалить черновик"}
+              </Button>
+            )}
           </>
         )}
       </Stack>

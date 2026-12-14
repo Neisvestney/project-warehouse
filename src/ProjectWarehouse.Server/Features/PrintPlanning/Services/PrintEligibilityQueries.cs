@@ -12,9 +12,12 @@ internal static class PrintEligibilityQueries
             recipe.Components.All(part => versions.Any(version => version.Outputs.Any(output => output.PartId == part.PartId))));
     }
 
+    public static IQueryable<PrintPlateVersion> ActivePrintVersions(this IQueryable<PrintPlateVersion> versions) =>
+        versions.Where(version => version.PublishedAt != null && version.RetiredAt == null && !version.Plate.IsDisabled);
+
     public static IQueryable<PrintPlateVersion> CompatiblePrintVersions(this ApplicationDbContext db, Guid warehouseId) =>
-        db.PrintPlateVersions.Where(version =>
-            version.PublishedAt != null && version.RetiredAt == null && version.DurationMinutes > 0 &&
+        db.PrintPlateVersions.ActivePrintVersions().Where(version =>
+            version.DurationMinutes > 0 &&
             (version.AnyPrinter
                 ? db.PrintPrinters.Any(printer => printer.WarehouseId == warehouseId && printer.IsActive)
                 : version.CompatiblePrinters.Any(link => link.Printer.WarehouseId == warehouseId && link.Printer.IsActive)));

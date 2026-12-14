@@ -42,14 +42,14 @@ internal sealed partial class PrintScheduleService
         var versions = await db.PrintPlateVersions.Where(version => versionIds.Contains(version.Id)).AsSplitQuery()
             .Select(version => new
             {
-                version.Id, version.AnyPrinter, version.HasPrintOnlyDuration,
+                version.Id, version.AnyPrinter,
                 Compatible = version.CompatiblePrinters.Select(link => link.PrinterId).ToList(),
             }).ToDictionaryAsync(version => version.Id, ct);
         var external = await db.PrintRuns.Where(run => run.WarehouseId != warehouseId &&
                 localPrinterIds.Contains(run.PrinterId) && run.StartedAt != null && run.BedReleasedAt == null)
             .OrderBy(run => run.PrinterId)
             .Select(run => new PrintScheduleOccupancy(run.PrinterId, run.StartedAt!.Value, run.EndedAt,
-                run.PlateVersion.DurationMinutes!.Value, run.PlateVersion.HasPrintOnlyDuration, run.ObservedPrintingAt,
+                run.PlateVersion.DurationMinutes!.Value, run.ObservedPrintingAt,
                 run.RemoteFileName != null, run.RemoteStartUnconfirmed || run.RemoteNeedsReview))
             .ToListAsync(ct);
         var latestReleases = await db.PrintRuns.Where(run => localPrinterIds.Contains(run.PrinterId) &&
@@ -75,8 +75,7 @@ internal sealed partial class PrintScheduleService
                 .Select(printer => printer.Id).Order().ToList();
             var demandForRun = priority.GetValueOrDefault(run.Id);
             return new PrintScheduleRunInput(run, compatible, demandForRun?.Priority ?? PrintDemandPriority.Normal,
-                demandForRun?.DueDate, updates.GetValueOrDefault(run.Id), version.HasPrintOnlyDuration,
-                run.ObservedPrintingAt);
+                demandForRun?.DueDate, updates.GetValueOrDefault(run.Id), run.ObservedPrintingAt);
         }).ToList();
 
         return new ScheduleSource(warehouseId, zone, startsAt, endsAt, asOf, configured, periods, printers, inputs,

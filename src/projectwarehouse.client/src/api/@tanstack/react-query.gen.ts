@@ -159,6 +159,7 @@ import {
   printPartsDelete,
   printPartsGetAll,
   printPartsUpdate,
+  printPlatesCopyVersion,
   printPlatesCreate,
   printPlatesDelete,
   printPlatesDeleteVersion,
@@ -167,6 +168,10 @@ import {
   printPlatesGetById,
   printPlatesGetVersions,
   printPlatesPublishVersion,
+  printPlatesReactivateVersion,
+  printPlatesRename,
+  printPlatesRetireVersion,
+  printPlatesSetDisabled,
   printPlatesUpdateVersion,
   printPlatesUploadVersion,
   printProductRecipesDelete,
@@ -752,6 +757,9 @@ import type {
   PrintPartsUpdateData,
   PrintPartsUpdateError,
   PrintPartsUpdateResponse,
+  PrintPlatesCopyVersionData,
+  PrintPlatesCopyVersionError,
+  PrintPlatesCopyVersionResponse,
   PrintPlatesCreateData,
   PrintPlatesCreateError,
   PrintPlatesCreateResponse,
@@ -775,6 +783,18 @@ import type {
   PrintPlatesPublishVersionData,
   PrintPlatesPublishVersionError,
   PrintPlatesPublishVersionResponse,
+  PrintPlatesReactivateVersionData,
+  PrintPlatesReactivateVersionError,
+  PrintPlatesReactivateVersionResponse,
+  PrintPlatesRenameData,
+  PrintPlatesRenameError,
+  PrintPlatesRenameResponse,
+  PrintPlatesRetireVersionData,
+  PrintPlatesRetireVersionError,
+  PrintPlatesRetireVersionResponse,
+  PrintPlatesSetDisabledData,
+  PrintPlatesSetDisabledError,
+  PrintPlatesSetDisabledResponse,
   PrintPlatesUpdateVersionData,
   PrintPlatesUpdateVersionError,
   PrintPlatesUpdateVersionResponse,
@@ -2476,7 +2496,7 @@ export const printPlatesGetAllInfiniteOptions = (options?: Options<PrintPlatesGe
 /**
  * Create a shared print plate.
  *
- * Requires unscoped `print_planning.manage`. A plate has a stable name and hosts successive versions.
+ * Requires unscoped `print_planning.manage`. A plate hosts successive versions.
  */
 export const printPlatesCreateMutation = (
   options?: Partial<Options<PrintPlatesCreateData>>,
@@ -2557,6 +2577,65 @@ export const printPlatesGetByIdOptions = (options: Options<PrintPlatesGetByIdDat
     },
     queryKey: printPlatesGetByIdQueryKey(options),
   });
+
+/**
+ * Rename a print plate across all its versions.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPlateNotFound` for an unknown plate.
+ */
+export const printPlatesRenameMutation = (
+  options?: Partial<Options<PrintPlatesRenameData>>,
+): UseMutationOptions<
+  PrintPlatesRenameResponse,
+  PrintPlatesRenameError,
+  Options<PrintPlatesRenameData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesRenameResponse,
+    PrintPlatesRenameError,
+    Options<PrintPlatesRenameData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesRename({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Disable or enable a print plate for new assignments and planning.
+ *
+ * Requires unscoped `print_planning.manage`. Keeps publication and existing assignments intact.
+ * Returns 404 `printPlateNotFound` for an unknown plate.
+ */
+export const printPlatesSetDisabledMutation = (
+  options?: Partial<Options<PrintPlatesSetDisabledData>>,
+): UseMutationOptions<
+  PrintPlatesSetDisabledResponse,
+  PrintPlatesSetDisabledError,
+  Options<PrintPlatesSetDisabledData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesSetDisabledResponse,
+    PrintPlatesSetDisabledError,
+    Options<PrintPlatesSetDisabledData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesSetDisabled({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
 
 export const printPlatesGetVersionsQueryKey = (options: Options<PrintPlatesGetVersionsData>) =>
   createQueryKey("printPlatesGetVersions", options);
@@ -2670,10 +2749,11 @@ export const printPlatesUploadVersionMutation = (
 };
 
 /**
- * Delete a draft plate version.
+ * Delete a draft or retired plate version that is unused by print runs.
  *
  * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
- * version and 409 `printPlateVersionPublished` if the version was published.
+ * version and 409 `printPlateVersionActive` for an active version or
+ * `printPlateVersionInUse` for a version referenced by a run.
  */
 export const printPlatesDeleteVersionMutation = (
   options?: Partial<Options<PrintPlatesDeleteVersionData>>,
@@ -2700,7 +2780,7 @@ export const printPlatesDeleteVersionMutation = (
 };
 
 /**
- * Set the duration, expected output and printer compatibility of a draft version.
+ * Set the print duration, expected output and printer compatibility of a draft version.
  *
  * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
  * version, 409 `printPlateVersionPublished` for a published version, and 422 `printPartNotFound` or
@@ -2731,6 +2811,37 @@ export const printPlatesUpdateVersionMutation = (
 };
 
 /**
+ * Save edited parameters as a new draft using the file of a published version.
+ *
+ * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
+ * version, 409 `printPlateVersionNotPublished` for a draft source, and 422 `printPartNotFound` or
+ * `printerNotFound` for unknown references.
+ */
+export const printPlatesCopyVersionMutation = (
+  options?: Partial<Options<PrintPlatesCopyVersionData>>,
+): UseMutationOptions<
+  PrintPlatesCopyVersionResponse,
+  PrintPlatesCopyVersionError,
+  Options<PrintPlatesCopyVersionData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesCopyVersionResponse,
+    PrintPlatesCopyVersionError,
+    Options<PrintPlatesCopyVersionData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesCopyVersion({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
  * Publish a complete version and retire the previously active version of this plate.
  *
  * Requires unscoped `print_planning.manage`. Returns 404 `printPlateVersionNotFound` for an unknown
@@ -2750,6 +2861,68 @@ export const printPlatesPublishVersionMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const {data} = await printPlatesPublishVersion({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Retire a published version so it can no longer be assigned to new runs.
+ *
+ * Requires unscoped `print_planning.manage`. Existing runs keep their version.
+ * Returns 404 `printPlateVersionNotFound` for an unknown version or 409
+ * `printPlateVersionNotPublished` for a draft.
+ */
+export const printPlatesRetireVersionMutation = (
+  options?: Partial<Options<PrintPlatesRetireVersionData>>,
+): UseMutationOptions<
+  PrintPlatesRetireVersionResponse,
+  PrintPlatesRetireVersionError,
+  Options<PrintPlatesRetireVersionData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesRetireVersionResponse,
+    PrintPlatesRetireVersionError,
+    Options<PrintPlatesRetireVersionData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesRetireVersion({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Reactivate a retired plate version when no other version is active.
+ *
+ * Requires unscoped `print_planning.manage`. A disabled plate remains unavailable for new runs.
+ * Returns 404 `printPlateVersionNotFound` for an unknown version, 409 `printPlateVersionNotPublished`
+ * for a draft or 409 `printPlateAlreadyHasActiveVersion` when another version is active.
+ */
+export const printPlatesReactivateVersionMutation = (
+  options?: Partial<Options<PrintPlatesReactivateVersionData>>,
+): UseMutationOptions<
+  PrintPlatesReactivateVersionResponse,
+  PrintPlatesReactivateVersionError,
+  Options<PrintPlatesReactivateVersionData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintPlatesReactivateVersionResponse,
+    PrintPlatesReactivateVersionError,
+    Options<PrintPlatesReactivateVersionData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printPlatesReactivateVersion({
         ...options,
         ...fnOptions,
         throwOnError: true,

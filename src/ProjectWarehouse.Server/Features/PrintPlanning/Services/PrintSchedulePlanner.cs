@@ -6,11 +6,11 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
 internal sealed record PrintScheduleRunInput(
     PrintRunDto Run, IReadOnlyList<Guid> CompatiblePrinterIds, PrintDemandPriority Priority, DateOnly? DueDate,
-    DateTime? ScheduleUpdatedAt, bool HasPrintOnlyDuration = false, DateTime? ObservedPrintingAt = null);
+    DateTime? ScheduleUpdatedAt, DateTime? ObservedPrintingAt = null);
 
 internal sealed record PrintScheduleOccupancy(
     Guid PrinterId, DateTime StartedAt, DateTime? EndedAt, int DurationMinutes,
-    bool HasPrintOnlyDuration, DateTime? ObservedPrintingAt, bool TracksPrinterTelemetry, bool IsUnconfirmed);
+    DateTime? ObservedPrintingAt, bool TracksPrinterTelemetry, bool IsUnconfirmed);
 
 internal sealed record PrintSchedulePlacement(
     PrintScheduleRunInput Input, PrintScheduleSlot? Slot, bool IsPinned, IReadOnlyList<PrintScheduleIssue> Issues);
@@ -45,7 +45,7 @@ internal sealed class PrintSchedulePlanner(
                 continue;
             }
             var printStart = PrintCycleTiming.PrintingStartsAt(other.StartedAt,
-                PreparationMinutes(other.PrinterId, other.HasPrintOnlyDuration), other.HasPrintOnlyDuration,
+                PreparationMinutes(other.PrinterId),
                 other.TracksPrinterTelemetry, other.ObservedPrintingAt, now);
             var end = other.EndedAt ?? printStart.AddMinutes(other.DurationMinutes);
             Reserve(other.PrinterId, other.StartedAt, WorkEnd(Later(end, now), settings.RemovalMinutes) ?? horizon);
@@ -57,7 +57,7 @@ internal sealed class PrintSchedulePlanner(
             var start = run.StartedAt!.Value;
             var unconfirmed = run.RemoteStartUnconfirmed || run.RemoteNeedsReview;
             var printStart = PrintCycleTiming.PrintingStartsAt(start,
-                PreparationMinutes(run.PrinterId, input.HasPrintOnlyDuration), input.HasPrintOnlyDuration,
+                PreparationMinutes(run.PrinterId),
                 run.TracksPrinterTelemetry && run.Outcome is null && !unconfirmed, input.ObservedPrintingAt, now);
             var end = run.EndedAt ?? printStart.AddMinutes(run.DurationMinutes);
             var release = unconfirmed ? null : run.BedReleasedAt ?? WorkEnd(Later(end, now), settings.RemovalMinutes);
@@ -116,7 +116,7 @@ internal sealed class PrintSchedulePlanner(
                 earliest = Later(now, planned);
 
             var slot = compatible.Select(id => FindSlot(id, earliest, run.DurationMinutes,
-                    PreparationMinutes(id, input.HasPrintOnlyDuration), input.DueDate, busy, removals))
+                    PreparationMinutes(id), input.DueDate, busy, removals))
                 .OfType<PrintScheduleSlot>()
                 .OrderBy(slot => slot.AvailableAt is null).ThenBy(slot => slot.AvailableAt)
                 .ThenBy(slot => slot.StartAt).ThenBy(slot => slot.PrinterId != run.PrinterId)
@@ -185,7 +185,7 @@ internal sealed class PrintSchedulePlanner(
 
     private PrintScheduleSlot FixedSlot(PrintScheduleRunInput input, Guid printerId, DateTime start, PrintSlotReason reason)
     {
-        var printStart = start.AddMinutes(PreparationMinutes(printerId, input.HasPrintOnlyDuration));
+        var printStart = start.AddMinutes(PreparationMinutes(printerId));
         var end = printStart.AddMinutes(input.Run.DurationMinutes);
         return new(printerId, start, end, WorkEnd(end, settings.RemovalMinutes), null, reason, printStart);
     }
@@ -279,7 +279,7 @@ internal sealed class PrintSchedulePlanner(
         occupied?.Where(period => period.End > start && period.Start < end &&
             ignoredReservations?.Contains(period) != true).MaxBy(period => period.End);
 
-    private int PreparationMinutes(Guid printerId, bool printOnly) => PrintCycleTiming.Preparation(printOnly,
+    private int PreparationMinutes(Guid printerId) => PrintCycleTiming.Preparation(
         preparationOverrides.TryGetValue(printerId, out var value) ? value : null, settings);
 
     private DateTime WithPause(DateTime release) => release.AddMinutes(settings.BetweenRunsMinutes);

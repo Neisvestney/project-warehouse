@@ -37,11 +37,10 @@ type Props = {
 };
 
 export default function PrintVersionForm({version, busy, onClose, onSave}: Props) {
+  const isCopy = !!version.publishedAt;
   const form = useForm({
     defaultValues: {
-      durationMinutes: version.hasPrintOnlyDuration
-        ? (version.durationMinutes?.toString() ?? "")
-        : "",
+      durationMinutes: version.durationMinutes?.toString() ?? "",
       outputs: version.outputs,
       anyPrinter: version.anyPrinter,
       compatiblePrinterIds: version.compatiblePrinters,
@@ -72,6 +71,11 @@ export default function PrintVersionForm({version, busy, onClose, onSave}: Props
     >
       <DialogContent>
         <Stack spacing={2} sx={{pt: 1}}>
+          {isCopy && (
+            <Alert severity="info">
+              Новые параметры сохранятся в черновике с тем же файлом G-code.
+            </Alert>
+          )}
           <Typography color="text.secondary" sx={{overflowWrap: "anywhere"}}>
             {version.fileName}
           </Typography>
@@ -145,7 +149,7 @@ export default function PrintVersionForm({version, busy, onClose, onSave}: Props
           Отмена
         </Button>
         <Button type="submit" variant="contained" loading={busy}>
-          Сохранить
+          {isCopy ? "Создать черновик" : "Сохранить"}
         </Button>
       </DialogActions>
     </form>
