@@ -2,6 +2,7 @@ import {useState} from "react";
 import {
   Alert,
   Autocomplete,
+  Box,
   Button,
   Chip,
   IconButton,
@@ -47,6 +48,7 @@ import TableRowEmpty from "@/components/TableRowEmpty";
 import TableRowLoader from "@/components/TableRowLoader";
 import PrintFormDialog from "@/features/printPlanning/PrintFormDialog";
 import PrintGCodeButton from "@/features/printPlanning/PrintGCodeButton";
+import PrintRunTimeline from "@/features/printPlanning/PrintRunTimeline";
 import {
   printPlanningConfirm,
   printPlanningConfirmAssigned,
@@ -738,6 +740,18 @@ function RunRow({
               .join("; ")}
           </Typography>
         )}
+        <Box component="details">
+          <Typography
+            component="summary"
+            variant="body2"
+            sx={{cursor: "pointer", width: "fit-content"}}
+          >
+            События прогона
+          </Typography>
+          <Box sx={{pt: 1}}>
+            <PrintRunTimeline run={run} />
+          </Box>
+        </Box>
       </Stack>
       <Stack direction="row" sx={{flexWrap: "wrap"}} useFlexGap spacing={0.5}>
         <PrintGCodeButton versionId={run.plateVersionId} fileName={run.fileName} />

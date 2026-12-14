@@ -17,6 +17,7 @@ public sealed class PrintRun
     public DateTime? PlannedStartAt { get; set; }
     public bool IsSchedulePinned { get; set; }
     public DateTime? ScheduleUpdatedAt { get; set; }
+    public DateTime? OperatorStartedAt { get; set; }
     public DateTime? StartedAt { get; set; }
     public string? RemoteFileName { get; set; }
     public bool RemoteStartPending { get; set; }

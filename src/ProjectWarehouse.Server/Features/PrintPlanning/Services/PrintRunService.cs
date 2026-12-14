@@ -61,6 +61,7 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
             return AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied, "The printer bed is still occupied.");
 
         run.StartedAt = DateTime.UtcNow;
+        run.OperatorStartedAt = run.StartedAt;
         run.RemoteStartError = null;
         return null;
     }

@@ -1,6 +1,7 @@
 import {Alert, Box, Button, Chip, Divider, Stack, Typography} from "@mui/material";
 import {Link} from "react-router";
 import type {PrintScheduleBoard, PrintSchedulePreview, PrintScheduleRun} from "@/api/types.gen";
+import PrintRunTimeline from "@/features/printPlanning/PrintRunTimeline";
 import {formatDateOnly} from "@/utils/dateOnly";
 import {resolveErrorMessage} from "@/utils/errorUtils";
 import {issueLabels, reasonLabels, scheduleDateTime} from "./scheduleTime";
@@ -47,23 +48,7 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
                   : "Ожидается подтверждение запуска. Покрытие неподтверждено."}
             </Alert>
           )}
-          {slot && !unconfirmed && (
-            <Stack direction="row" sx={{gap: 2, flexWrap: "wrap"}}>
-              <Typography variant="body2">
-                {selected.run.startedAt ? "Фактический запуск" : "Начало подготовки"}{" "}
-                {at(slot.startAt)}
-              </Typography>
-              {slot.printStartAt && slot.printStartAt !== slot.startAt && (
-                <Typography variant="body2">Начало печати {at(slot.printStartAt)}</Typography>
-              )}
-              <Typography variant="body2">Окончание {at(slot.printEndAt)}</Typography>
-              <Typography variant="body2">
-                {selected.run.bedReleasedAt ? "Стол свободен" : "Плановое снятие"}{" "}
-                {at(slot.releaseAt)}
-              </Typography>
-              <Typography variant="body2">Выпуск доступен {at(slot.availableAt)}</Typography>
-            </Stack>
-          )}
+          <PrintRunTimeline run={selected.run} slot={slot} timeZone={board.timeZoneId} />
           {slot && !unconfirmed && (
             <Typography variant="body2" color="text.secondary">
               {reasonLabels[slot.reason]}

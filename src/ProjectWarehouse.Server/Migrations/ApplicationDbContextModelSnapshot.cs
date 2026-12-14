@@ -2928,6 +2928,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<DateTime?>("ObservedPrintingAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("OperatorStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int?>("Outcome")
                         .HasColumnType("integer");
 

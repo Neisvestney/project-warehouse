@@ -3730,6 +3730,7 @@ export type PrintRunDto = {
   remoteStartUnconfirmed: boolean;
   remoteNeedsReview: boolean;
   remotePrinterError: boolean;
+  operatorStartedAt?: null | string;
   observedPrintingAt?: null | string;
 };
 
