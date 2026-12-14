@@ -1,5 +1,5 @@
-import {Alert, Button, Chip, FormControlLabel, Stack, Switch, Typography} from "@mui/material";
-import {useEffect, useRef, useState} from "react";
+import {Alert, Box, Button, Chip, FormControlLabel, Stack, Switch, Typography} from "@mui/material";
+import {useEffect, useId, useRef, useState} from "react";
 import {Link} from "react-router";
 import {useSnackbar} from "notistack";
 import type {PrintOperatorTask, PrintOperatorTaskKind, PrintScheduleBoard} from "@/api/types.gen";
@@ -30,10 +30,20 @@ type Props = {
   onAction: (task: PrintOperatorTask) => void;
 };
 
+type RoundAction = {time: number; kind: PrintOperatorTaskKind; subjects: string[]};
+
+const roundDelay = new Intl.NumberFormat("ru-RU", {
+  style: "unit",
+  unit: "minute",
+  unitDisplay: "short",
+});
+
 export default function PrintOperatorTasks({board, warehouseId, onAction}: Props) {
   const [now, setNow] = useState(Date.now);
   const [sound, setSound] = useState(false);
   const [desktop, setDesktop] = useState(false);
+  const [showShiftRounds, setShowShiftRounds] = useState(false);
+  const shiftRoundsId = useId();
   const audio = useRef<AudioContext | null>(null);
   const checkedAt = useRef(now);
   const readyReleases = useRef<Set<string> | null>(null);
@@ -50,15 +60,20 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
     const previousReadyReleases = readyReleases.current;
     const nextReadyReleases = new Set<string>();
     const due = board.tasks.filter((task) => {
-      if (!task.canAct) return false;
+      if (!task.canAct || !isRoundTask(task)) return false;
+      const time = task.expectedAt ? Date.parse(task.expectedAt) : null;
+      const scheduledNow = time !== null && time > old && time <= now;
       if (task.kind === "releaseBed") {
         if (!task.isReady) return false;
         nextReadyReleases.add(task.id);
-        return previousReadyReleases !== null && !previousReadyReleases.has(task.id);
+        return (
+          scheduledNow ||
+          ((time === null || time <= now) &&
+            previousReadyReleases !== null &&
+            !previousReadyReleases.has(task.id))
+        );
       }
-      if (!task.expectedAt || !isRoundTask(task)) return false;
-      const time = Date.parse(task.expectedAt);
-      return time > old && time <= now;
+      return scheduledNow;
     });
     readyReleases.current = nextReadyReleases;
     if (due.length === 0) return;
@@ -97,31 +112,49 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
     board.runs.filter(({run}) => run.remotePrinterError).map(({run}) => run.id),
   );
   const demandsById = new Map(board.demands.map(({demand}) => [demand.id, demand]));
-  const upcoming = board.tasks
-    .filter(
-      (task) =>
-        task.canAct &&
-        task.expectedAt &&
-        isRoundTask(task) &&
-        !(task.kind === "releaseBed" && task.isReady) &&
-        Date.parse(task.expectedAt) > now,
+  const operatorTasks = board.tasks.toSorted((left, right) => {
+    const leftCurrent = isCurrentPrinterTask(left);
+    const rightCurrent = isCurrentPrinterTask(right);
+    if (leftCurrent && rightCurrent) {
+      return left.subject.localeCompare(right.subject, "ru", {numeric: true});
+    }
+    return Number(rightCurrent) - Number(leftCurrent);
+  });
+  const scheduled = board.tasks
+    .flatMap((task) =>
+      task.expectedAt && isRoundTask(task) ? [{task, time: Date.parse(task.expectedAt)}] : [],
     )
-    .sort((left, right) => Date.parse(left.expectedAt!) - Date.parse(right.expectedAt!));
-  const nextAt = upcoming[0]?.expectedAt;
-  const seconds = nextAt ? Math.ceil((Date.parse(nextAt) - now) / 1000) : 0;
+    .sort((left, right) => left.time - right.time);
+  const upcoming = scheduled.filter(({task, time}) => task.canAct && time > now);
+  const nextAt = upcoming[0]?.time;
+  const seconds = nextAt === undefined ? 0 : Math.ceil((nextAt - now) / 1000);
   const countdown = `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  const shift = getRoundShift(board, now);
+  const shiftRounds = showShiftRounds && shift ? buildShiftRounds(board, scheduled, shift) : [];
 
   return (
     <Stack spacing={2} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
-      <Typography variant="h6">Следующий обход</Typography>
-      {nextAt ? (
+      <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
+        <Typography variant="h6" sx={{flexGrow: 1}}>
+          Следующий обход
+        </Typography>
+        <Button
+          size="small"
+          aria-expanded={showShiftRounds}
+          aria-controls={shiftRoundsId}
+          onClick={() => setShowShiftRounds(!showShiftRounds)}
+        >
+          {showShiftRounds ? "Скрыть обходы смены" : "Все обходы смены"}
+        </Button>
+      </Stack>
+      {nextAt !== undefined ? (
         <Alert severity="info">
           <Typography variant="body2" sx={{fontWeight: 650}}>
             {format.format(new Date(nextAt))} · {countdown}
           </Typography>
           {upcoming
-            .filter((task) => task.expectedAt === nextAt)
-            .map((task) => (
+            .filter(({time}) => time === nextAt)
+            .map(({task}) => (
               <Typography variant="body2" key={`${task.kind}:${task.id}`}>
                 {taskLabels[task.kind]} · {task.subject}
               </Typography>
@@ -130,6 +163,34 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
       ) : (
         <Typography color="text.secondary">Будущих обходов нет</Typography>
       )}
+      <Box hidden={!showShiftRounds} id={shiftRoundsId}>
+        <Stack spacing={1.5} sx={{border: 1, borderColor: "divider", borderRadius: 2, p: 2}}>
+          {shift ? (
+            <>
+              <Typography variant="body2" color="text.secondary">
+                {format.formatRange(shift.start, shift.end)}
+              </Typography>
+              {shiftRounds.length === 0 && (
+                <Typography>На смену обходы не запланированы</Typography>
+              )}
+              {shiftRounds.map(([time, actions]) => (
+                <Stack key={time}>
+                  <Typography variant="subtitle2">{format.format(time)}</Typography>
+                  {[...actions].map(([key, action]) => (
+                    <Typography key={key} variant="body2">
+                      {taskLabels[action.kind]} · {action.subjects.join(", ")}
+                      {action.time > time &&
+                        ` · через ${roundDelay.format(Math.ceil((action.time - time) / 60_000))}`}
+                    </Typography>
+                  ))}
+                </Stack>
+              ))}
+            </>
+          ) : (
+            <Typography>Рабочих смен по графику нет</Typography>
+          )}
+        </Stack>
+      </Box>
       <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
         <FormControlLabel
           label="Звук обхода"
@@ -162,7 +223,7 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
       </Stack>
       <Typography variant="h6">Задачи оператора</Typography>
       {board.tasks.length === 0 && <Typography color="text.secondary">Задач пока нет</Typography>}
-      {board.tasks.map((task) => {
+      {operatorTasks.map((task) => {
         const issues = task.kind === "start" ? issuesByRun.get(task.id) : undefined;
         const overdue = issues?.includes("startOverdue");
         const blockers = issues
@@ -238,4 +299,56 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
 
 function isRoundTask(task: PrintOperatorTask) {
   return task.kind === "start" || task.kind === "recordOutcome" || task.kind === "releaseBed";
+}
+
+function isCurrentPrinterTask(task: PrintOperatorTask) {
+  return task.isReady && (isRoundTask(task) || task.kind === "reconcileRun");
+}
+
+function buildShiftRounds(
+  board: PrintScheduleBoard,
+  scheduled: {task: PrintOperatorTask; time: number}[],
+  shift: {start: number; end: number},
+) {
+  const printerByRun = new Map(
+    board.runs.map(({run, slot}) => [run.id, slot?.printerId ?? run.printerId]),
+  );
+  const maxGap = (board.settings.removalMinutes + board.settings.betweenRunsMinutes) * 60_000;
+  const lastRemoval = new Map<string, number>();
+  const rounds = new Map<number, Map<string, RoundAction>>();
+  for (const {task, time} of scheduled) {
+    if (time < shift.start || time >= shift.end) continue;
+    const printerId = printerByRun.get(task.id);
+    let roundTime = time;
+    if (printerId && task.kind === "releaseBed") {
+      lastRemoval.set(printerId, time);
+    } else if (printerId && task.kind === "start") {
+      const removalTime = lastRemoval.get(printerId);
+      if (removalTime !== undefined && time - removalTime <= maxGap) roundTime = removalTime;
+      lastRemoval.delete(printerId);
+    }
+
+    const actions = rounds.get(roundTime) ?? new Map<string, RoundAction>();
+    const key = `${time}:${task.kind}`;
+    const action = actions.get(key) ?? {time, kind: task.kind, subjects: []};
+    action.subjects.push(task.subject);
+    actions.set(key, action);
+    rounds.set(roundTime, actions);
+  }
+  return [...rounds];
+}
+
+function getRoundShift(board: PrintScheduleBoard, now: number) {
+  const period = board.workPeriods.find(({end}) => Date.parse(end) > now);
+  if (!period) return;
+
+  const start = Date.parse(period.start);
+  const end = Date.parse(period.end);
+  if (start <= now && end === Date.parse(board.endsAt)) {
+    const boundaries = board.dayBoundaries.map((boundary) => Date.parse(boundary));
+    const nextDay = boundaries.findIndex((boundary) => boundary > now);
+    if (nextDay > 0)
+      return {start: Math.max(start, boundaries[nextDay - 1]), end: boundaries[nextDay]};
+  }
+  return {start, end};
 }
