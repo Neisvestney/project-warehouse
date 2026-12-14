@@ -17,6 +17,8 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
     private const int PrinterPort = 8898;
     private const bool LevelingBeforePrint = false;
 
+    internal bool IsOnline(Guid warehouseId, Guid id) => sessions.Find(warehouseId, id)?.IsOnline == true;
+
     public Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> GetPrinterDetailsAsync(
         Guid warehouseId, Guid id, GatewayPrinterRequest request, CancellationToken ct, bool backgroundProbe = false) =>
         SendPrinterJsonAsync(warehouseId, id, request, "/detail", new { request.SerialNumber, request.CheckCode }, ct,
@@ -48,11 +50,11 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
 
     public Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> UploadAsync(
         Guid warehouseId, Guid id, GatewayPrinterRequest request, IFormFile file, CancellationToken ct) =>
-        UploadAsync(warehouseId, id, request, file.FileName, file.Length, file.OpenReadStream, ct);
+        UploadAsync(warehouseId, id, request, file.FileName, file.Length, file.OpenReadStream, ct, extendedTimeout: false);
 
     public async Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> UploadAsync(
         Guid warehouseId, Guid id, GatewayPrinterRequest request, string fileName, long fileLength,
-        Func<Stream> openStream, CancellationToken ct)
+        Func<Stream> openStream, CancellationToken ct, bool extendedTimeout = true)
     {
         if (fileLength is <= 0 or > MaxFileSize)
             return (null, AppProblems.UnprocessableEntity("file", ErrorCode.ValidationError,
@@ -77,7 +79,7 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
             ["printNow"] = "false",
             ["levelingBeforePrint"] = "false",
         };
-        var command = new GatewayHttpCommand(Guid.NewGuid(), 180000, request.Ip, PrinterPort, "POST", "/uploadGcode",
+        var command = new GatewayHttpCommand(Guid.NewGuid(), extendedTimeout ? 900000 : 180000, request.Ip, PrinterPort, "POST", "/uploadGcode",
             headers, prefix.Length + fileLength + suffix.Length);
 
         logger.LogInformation("Gateway upload {GatewayRequestId} for serial {PrinterSerialNumber}: {FileName}, {FileBytes} bytes",
@@ -130,6 +132,10 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
         Guid warehouseId, Guid id, GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody,
         string? checkCode, CancellationToken ct, bool backgroundProbe = false)
     {
+        var session = sessions.Find(warehouseId, id);
+        if (session?.ExtendedUpload != true && command is GatewayHttpCommand { TimeoutMs: > 180000 } upload)
+            command = upload with { TimeoutMs = 180000 };
+
         using var activity = AppTelemetry.Source.StartActivity("warehouse_gateway.command", ActivityKind.Client);
         activity?.SetTag("gateway.id", id);
         activity?.SetTag("gateway.request_id", command.RequestId);
@@ -143,7 +149,7 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
         AppProblemDetails? error;
         try
         {
-            (reply, error) = sessions.Find(warehouseId, id) is { } session
+            (reply, error) = session is not null
                 ? await session.ExecuteAsync(command, sendBody, ct, backgroundProbe)
                 : (null, GatewaySession.Offline());
         }

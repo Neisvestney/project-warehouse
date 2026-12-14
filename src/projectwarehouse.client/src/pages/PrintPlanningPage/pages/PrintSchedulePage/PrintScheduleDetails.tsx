@@ -2,6 +2,7 @@ import {Alert, Box, Button, Chip, Divider, Stack, Typography} from "@mui/materia
 import {Link} from "react-router";
 import type {PrintScheduleBoard, PrintSchedulePreview, PrintScheduleRun} from "@/api/types.gen";
 import {formatDateOnly} from "@/utils/dateOnly";
+import {resolveErrorMessage} from "@/utils/errorUtils";
 import {issueLabels, reasonLabels, scheduleDateTime} from "./scheduleTime";
 
 type Props = {
@@ -33,12 +34,17 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
             {" · "}
             {selected.run.durationMinutes} мин
           </Typography>
+          {selected.run.remoteStartError && (
+            <Alert severity="error">{resolveErrorMessage(selected.run.remoteStartError)}</Alert>
+          )}
           {unconfirmed && (
             <Alert severity={selected.run.remotePrinterError ? "error" : "warning"}>
               {selected.run.remotePrinterError && "Принтер сообщил об ошибке. "}
               {selected.run.remoteNeedsReview
                 ? "Требуется сверка. Выпуск учитывается как неподтверждённое покрытие."
-                : "Ожидается подтверждение запуска. Покрытие неподтверждено."}
+                : selected.run.remoteStartPending
+                  ? "Идёт подготовка к запуску. Стол зарезервирован."
+                  : "Ожидается подтверждение запуска. Покрытие неподтверждено."}
             </Alert>
           )}
           {slot && !unconfirmed && (

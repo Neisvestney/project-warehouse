@@ -250,7 +250,8 @@ static int connect_wms(tunnel_t *tunnel)
                       "GET " TUNNEL_PATH " HTTP/1.1\r\nHost: %s\r\n"
                       "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                       "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\n"
-                      "Sec-WebSocket-Protocol: " SUBPROTOCOL "\r\nAuthorization: Bearer %s\r\n\r\n",
+                      "Sec-WebSocket-Protocol: " SUBPROTOCOL "\r\n"
+                      "X-Warehouse-Gateway-Upload-Timeout: 900000\r\nAuthorization: Bearer %s\r\n\r\n",
                       server, (char *)key, tunnel->commands.settings->token);
     int64_t deadline = gateway_now_ms() + READ_TIMEOUT;
     bool sent = length > 0 && length < sizeof(tunnel->tx) && write_bytes(tunnel, request, length, deadline);
@@ -352,9 +353,14 @@ static bool read_frame(tunnel_t *tunnel)
         return true;
     }
     size_t length = tunnel->message_size + 1;
+    int queue_wait = tunnel->opcode == 2 ? UPLOAD_PRINTER_WRITE_IDLE_MS + 1000 : 3500;
     tunnel->opcode = 0;
     tunnel->message_size = 0;
-    return xMessageBufferSend(tunnel->commands.incoming, tunnel->message, length, pdMS_TO_TICKS(3500)) == length;
+    if (xMessageBufferSend(tunnel->commands.incoming, tunnel->message, length, pdMS_TO_TICKS(queue_wait)) != length) {
+        ESP_LOGW("gateway", "Printer command buffer stayed full");
+        return false;
+    }
+    return true;
 }
 
 static void exchange(tunnel_t *tunnel)

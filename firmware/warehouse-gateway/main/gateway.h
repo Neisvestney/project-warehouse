@@ -13,6 +13,7 @@
 #define CHUNK_LIMIT 4096
 #define REPLY_LIMIT (64 * 1024)
 #define BODY_LIMIT (32 * 1024)
+#define UPLOAD_PRINTER_WRITE_IDLE_MS 15000
 
 typedef struct {
     const gateway_settings_t *settings;

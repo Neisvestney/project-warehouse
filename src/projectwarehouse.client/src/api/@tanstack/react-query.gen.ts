@@ -3407,12 +3407,12 @@ export const printRunsStartMutation = (
 };
 
 /**
- * Start a print run on a connected FlashForge printer.
+ * Queue a print run on a connected FlashForge printer.
  *
- * Returns 409 `printRunAssignmentChanged` if the printer or plate version differs,
- * `printPrinterBedOccupied` for a busy printer or occupied bed,
- * or `printRunInvalidState` when remote start is unavailable. An uncertain dispatch keeps
- * the bed reserved while WMS reconciles the physical printer state.
+ * 202 reserves the printer bed and schedules preparation. The run reports preparation errors
+ * and whether the printer confirmed the start. Returns 409 `printRunAssignmentChanged` if the printer
+ * or plate version differs, `printPrinterBedOccupied` for an occupied bed, or `printRunInvalidState`
+ * when remote start is unavailable. An uncertain dispatch keeps the bed reserved for reconciliation.
  */
 export const printRunsStartRemoteMutation = (
   options?: Partial<Options<PrintRunsStartRemoteData>>,

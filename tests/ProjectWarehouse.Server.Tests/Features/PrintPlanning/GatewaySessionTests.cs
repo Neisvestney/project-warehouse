@@ -31,7 +31,7 @@ public sealed class GatewaySessionTests
         using var serverSocket = WebSocket.CreateFromStream(server.GetStream(), true, GatewayProtocol.Subprotocol,
             Timeout.InfiniteTimeSpan);
 
-        var session = new GatewaySession(Guid.NewGuid(), NullLogger.Instance);
+        var session = new GatewaySession(Guid.NewGuid(), extendedUpload: false, NullLogger.Instance);
         var receive = session.RunAsync(serverSocket, ct);
         try
         {
@@ -45,6 +45,8 @@ public sealed class GatewaySessionTests
             Assert.Equal(command.RequestId, json.RootElement.GetProperty("requestId").GetGuid());
 
             var next = command with { RequestId = Guid.NewGuid() };
+            var probe = await session.ExecuteAsync(next, null, ct, backgroundProbe: true);
+            Assert.Equal(ErrorCode.WarehouseGatewayBusy, Assert.Single(probe.Error!.Errors["root"]).Code);
             var queued = session.ExecuteAsync(next, null, ct);
             Assert.False(queued.IsCompleted);
 

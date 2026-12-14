@@ -36,6 +36,7 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
             run.PlannedStartAt = null;
             run.IsSchedulePinned = false;
             run.ScheduleUpdatedAt = null;
+            run.RemoteStartError = null;
         }
         run.PrinterId = printerId;
         run.PlateVersionId = versionId;
@@ -60,6 +61,7 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
             return AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied, "The printer bed is still occupied.");
 
         run.StartedAt = DateTime.UtcNow;
+        run.RemoteStartError = null;
         return null;
     }
 
@@ -69,16 +71,24 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
             return AppProblems.UnprocessableEntity("outcome", ErrorCode.InvalidFormat, "Unknown print run outcome.");
         if (run.Outcome == outcome)
             return null;
-        if (run.Outcome is not null || (run.StartedAt is null && outcome != PrintRunOutcome.Canceled))
+        if (run.Outcome is not null ||
+            ((run.StartedAt is null || run.RemoteStartPending) && outcome != PrintRunOutcome.Canceled))
             return InvalidState("This outcome is not available in the current state.");
 
         if (run.StartedAt is not null)
             await locks.LockAsync<Printer>(run.PrinterId, ct);
+        if (run.RemoteStartPending)
+        {
+            run.RemoteStartPending = false;
+            run.StartedAt = null;
+            run.RemoteFileName = null;
+        }
         run.Outcome = outcome;
         run.EndedAt = DateTime.UtcNow;
         run.RemoteStartUnconfirmed = false;
         run.RemoteNeedsReview = false;
         run.RemotePrinterError = false;
+        run.RemoteStartError = null;
         return null;
     }
 

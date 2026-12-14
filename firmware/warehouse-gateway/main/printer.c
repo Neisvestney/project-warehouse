@@ -22,6 +22,7 @@ typedef struct {
     unsigned char message[COMMAND_LIMIT + 2];
     gateway_reply_t reply;
     int64_t deadline;
+    int write_idle_ms;
     const char *id;
 } command_t;
 
@@ -215,13 +216,13 @@ static bool connect_printer(const command_t *command, int fd, const struct socka
 static bool write_printer(const command_t *command, int fd, const void *input, size_t size)
 {
     const char *data = input;
-    int64_t idle = gateway_now_ms() + 2500;
+    int64_t idle = gateway_now_ms() + command->write_idle_ms;
     while (size && wait_socket(command, fd, true, idle < command->deadline ? idle : command->deadline) > 0) {
         int count = send(fd, data, size, 0);
         if (count > 0) {
             data += count;
             size -= count;
-            idle = gateway_now_ms() + 2500;
+            idle = gateway_now_ms() + command->write_idle_ms;
         } else if (count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
             return false;
         }
@@ -588,11 +589,14 @@ void gateway_printer_task(void *arg)
         command->id = string_field(json, "requestId");
         const char *type = string_field(json, "type");
         int timeout;
-        if (!uuid(command->id) || !type || !number_field(json, "timeoutMs", 1, 180000, &timeout)) {
+        const char *path = string_field(json, "path");
+        bool upload = type && strcmp(type, "http.request") == 0 && path && strcmp(path, "/uploadGcode") == 0;
+        if (!uuid(command->id) || !type || !number_field(json, "timeoutMs", 1, upload ? 900000 : 180000, &timeout)) {
             cJSON_Delete(json);
             break;
         }
         command->deadline = started + timeout;
+        command->write_idle_ms = upload ? UPLOAD_PRINTER_WRITE_IDLE_MS : 2500;
         command->reply = (gateway_reply_t){ .data = malloc(REPLY_LIMIT + 1) };
         if (!command->reply.data) {
             cJSON_Delete(json);

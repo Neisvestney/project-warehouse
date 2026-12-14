@@ -26,107 +26,181 @@ internal sealed class FlashForgeRunService(
 {
     private static readonly TimeSpan DispatchGrace = TimeSpan.FromSeconds(30);
 
-    public async Task<(PrintRunDto? Run, AppProblemDetails? Error)> StartAsync(
-        Guid id, StartPrintRunRequest request, CancellationToken ct)
+    public async Task<(PrintRunDto? Run, AppProblemDetails? Error)> QueueStartAsync(
+        PrintRun run, StartPrintRunRequest request, CancellationToken ct)
     {
-        var target = await LoadAsync(id, ct);
-        if (target is null)
-            return (null, AppProblems.NotFound(ErrorCode.PrintRunNotFound, "Print run not found."));
-        if (PrintRunService.CheckExpectedAssignment(request, target.PrinterId, target.PlateVersionId) is { } changed)
+        if (PrintRunService.CheckExpectedAssignment(request, run.PrinterId, run.PlateVersionId) is { } changed)
             return (null, changed);
-        if (target.Outcome is not null)
+        if (run.Outcome is not null)
             return (null, InvalidState("The print run already has an outcome."));
-        if (target.StartedAt is not null)
-            return target.RemoteFileName is null
+        if (run.StartedAt is not null)
+            return run.RemoteFileName is null
                 ? (null, InvalidState("The print run has already been started manually."))
-                : (await SnapshotAsync(id, ct), null);
-        if (!target.Printer.IsActive || target.Printer.WarehouseId != target.WarehouseId)
-            return (null, InvalidState("The printer needs to be active in the warehouse of the print run."));
-        if (GetCredentials(target.Printer) is not { } credentials)
+                : (await SnapshotAsync(run.Id, ct), null);
+
+        await locks.LockAsync<Printer>(run.PrinterId, ct);
+        var target = (await LoadAsync(run.Id, ct))!;
+        if (GetCredentials(target.Printer) is null)
             return (null, InvalidState("The printer needs a valid connection before remote start."));
-        if (await db.PrintRuns.AnyAsync(run => run.PrinterId == target.PrinterId &&
-                run.StartedAt != null && run.BedReleasedAt == null, ct))
-            return (null, AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied, "The printer bed is still occupied."));
+        if (!gateway.IsOnline(run.WarehouseId, target.Printer.GatewayId!.Value))
+            return (null, GatewaySession.Offline());
+        if (CheckFileSize(target) is { } fileError)
+            return (null, fileError);
 
-        using var scope = logger.BeginScope(new Dictionary<string, object>
-        {
-            ["PrintRunId"] = id, ["PrinterId"] = target.PrinterId,
-        });
-
-        var fileName = $"pw-{target.Sha256}.gcode";
-        if (await CheckReadyAsync(target, credentials, ct) is { } problem)
+        var before = await SnapshotAsync(run.Id, ct);
+        if (await runs.StartAsync(run, request, ct) is { } problem)
             return (null, problem);
+
+        run.RemoteFileName = $"pw-{target.Sha256}.gcode";
+        run.RemoteStartPending = true;
+        run.RemoteStartUnconfirmed = true;
+        return (await SaveAsync(run, before, "flashforge.start_requested", ct), null);
+    }
+
+    public async Task ProcessStartAsync(Guid id, DateTime queuedAt, bool interrupted, CancellationToken ct)
+    {
+        using var scope = logger.BeginScope(new Dictionary<string, object> { ["PrintRunId"] = id });
+        if (interrupted)
+        {
+            await FailPreparationAsync(id, Interrupted(), ct, queuedAt);
+            return;
+        }
+
+        try
+        {
+            var target = await LoadAsync(id, ct);
+            if (target is not { RemoteStartPending: true, RemoteFileName: { } fileName } || target.StartedAt != queuedAt)
+                return;
+
+            var error = await PrepareAndDispatchAsync(id, target, fileName, ct);
+            if (error is not null)
+                await FailPreparationAsync(id, error, ct, queuedAt);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogError(ex, "FlashForge remote start failed for {PrintRunId}", id);
+            await FailPreparationAsync(id, Interrupted(), ct, queuedAt);
+        }
+    }
+
+    private async Task<AppProblemDetails?> PrepareAndDispatchAsync(Guid id, Target target, string fileName, CancellationToken ct)
+    {
+        if (GetCredentials(target.Printer) is not { } credentials)
+            return InvalidState("The printer needs a valid connection before remote start.");
+        if (await CheckReadyAsync(target, credentials, ct) is { } problem)
+            return problem;
 
         var hadFile = await db.PrintRuns.AnyAsync(run => run.PrinterId == target.PrinterId &&
             run.RemoteFileName == fileName && !run.RemoteStartUnconfirmed, ct);
-        if (!hadFile)
-        {
-            if (await UploadAsync(target, credentials, fileName, ct) is { } uploadError)
-                return (null, uploadError);
-            if (await CheckReadyAsync(target, credentials, ct) is { } readyError)
-                return (null, readyError);
-        }
+        if (hadFile && !await DispatchAsync(id, target, fileName, retryMissingFile: true, ct))
+            return null;
+        if (!await db.PrintRuns.AnyAsync(run => run.Id == id && run.RemoteStartPending &&
+                run.StartedAt == target.StartedAt, ct))
+            return null;
 
-        var (reservationAt, reserveError) = await db.Database.ExecuteInTransactionAsync<(DateTime?, AppProblemDetails?)>("print.forge.reserve", async () =>
+        var uploadError = await UploadAsync(target, credentials, fileName, ct);
+        if (uploadError is not null)
+            return uploadError;
+        if (await CheckReadyAsync(target, credentials, ct) is { } readyError)
+            return readyError;
+
+        await DispatchAsync(id, target, fileName, retryMissingFile: false, ct);
+        return null;
+    }
+
+    private async Task<bool> DispatchAsync(Guid id, Target target, string fileName, bool retryMissingFile, CancellationToken ct)
+    {
+        var dispatchAt = await db.Database.ExecuteInTransactionAsync<DateTime?>("print.forge.prepare_dispatch", async () =>
         {
             await locks.LockAsync<PrintRun>(id, ct);
-            await locks.LockAsync<Printer>(target.PrinterId, ct);
-            var run = await db.PrintRuns.FindAsync([id], ct);
-            if (run is null)
-                return (null, AppProblems.NotFound(ErrorCode.PrintRunNotFound, "Print run not found."));
-            if (PrintRunService.CheckExpectedAssignment(request, run.PrinterId, run.PlateVersionId) is { } assignmentError)
-                return (null, assignmentError);
-            if (run.StartedAt is not null)
-                return (null, run.RemoteFileName is null ? InvalidState("The print run was started manually.") : null);
-            if (!await db.PrintPrinters.AnyAsync(printer => printer.Id == target.PrinterId &&
-                    printer.GatewayId == target.Printer.GatewayId && printer.Ip == target.Printer.Ip &&
-                    printer.SerialNumber == target.Printer.SerialNumber &&
-                    printer.ProtectedCheckCode == target.Printer.ProtectedCheckCode, ct))
-                return (null, InvalidState("The printer connection changed during preparation."));
+            var run = (await db.PrintRuns.FindAsync([id], ct))!;
+            await db.Entry(run).ReloadAsync(ct);
+            if (!run.RemoteStartPending || run.StartedAt != target.StartedAt)
+                return null;
 
             var before = await SnapshotAsync(id, ct);
-            if (await runs.StartAsync(run, request, ct) is { } error)
-                return (null, error);
-
-            run.RemoteFileName = fileName;
-            run.RemoteStartUnconfirmed = true;
-            var reserved = await SaveAsync(run, before, "flashforge.start_requested", ct);
-            return (reserved?.StartedAt, null);
+            var now = DateTime.UtcNow;
+            run.RemoteStartPending = false;
+            run.StartedAt = now.AddTicks(-(now.Ticks % 10));
+            await SaveAsync(run, before, "flashforge.dispatching", ct);
+            return run.StartedAt;
         }, ct);
-
-        if (reserveError is not null)
-            return (null, reserveError);
-        if (reservationAt is null)
-            return (await SnapshotAsync(id, ct), null);
+        if (dispatchAt is null)
+            return false;
 
         return await db.Database.ExecuteInTransactionAsync("print.forge.dispatch", async () =>
         {
             await locks.LockAsync<PrintRun>(id, ct);
             var run = (await db.PrintRuns.FindAsync([id], ct))!;
             await db.Entry(run).ReloadAsync(ct);
-            if (run.Outcome is not null || run.StartedAt != reservationAt || !run.RemoteStartUnconfirmed ||
-                run.RemoteNeedsReview)
-                return (await SnapshotAsync(id, ct), (AppProblemDetails?)null);
+            if (run.Outcome is not null || !run.RemoteStartUnconfirmed || run.RemoteNeedsReview ||
+                run.StartedAt != dispatchAt)
+                return false;
 
             await locks.LockAsync<Printer>(target.PrinterId, ct);
             var before = await SnapshotAsync(id, ct);
-            var currentPrinter = await db.PrintPrinters.AsNoTracking().SingleAsync(printer => printer.Id == target.PrinterId, ct);
-            var (ack, error) = GetCredentials(currentPrinter) is { } currentCredentials
-                ? await DispatchAsync(target with { Printer = currentPrinter }, currentCredentials, fileName, hadFile, ct)
-                : ((bool?)false, InvalidState("The printer needs a valid connection before remote start."));
-            if (ack is null && error is null)
-                return (before, null);
+            var printer = await db.PrintPrinters.AsNoTracking().SingleAsync(printer => printer.Id == target.PrinterId, ct);
+            var (response, gatewayError) = printer.IsActive && printer.WarehouseId == target.WarehouseId &&
+                printer.GatewayId == target.Printer.GatewayId && printer.SerialNumber == target.Printer.SerialNumber &&
+                GetCredentials(printer) is { } credentials
+                ? await gateway.StartPrintAsync(target.WarehouseId, printer.GatewayId!.Value, credentials, fileName, ct)
+                : ((GatewayHttpResult?)null, InvalidState("The printer connection changed during preparation."));
+            var code = FlashForgeResponse.Read(response)?.Code;
+            if (code == 3 && retryMissingFile)
+            {
+                run.RemoteStartPending = true;
+                run.StartedAt = target.StartedAt;
+                await SaveAsync(run, before, "flashforge.file_missing", ct);
+                return true;
+            }
+
+            var error = gatewayError?.Status is StatusCodes.Status409Conflict or StatusCodes.Status503ServiceUnavailable
+                ? gatewayError
+                : code switch
+                {
+                    null or 0 => null,
+                    2 => AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied, "The printer reports that it is busy."),
+                    _ => PrinterError("The printer rejected the start command.", code),
+                };
+            if (code is null && error is null)
+                return false;
 
             run.RemoteStartUnconfirmed = false;
             if (error is not null)
-            {
-                run.StartedAt = null;
-                run.RemoteFileName = null;
-            }
-            var saved = await SaveAsync(run, before, error is null ? "flashforge.start_confirmed" : "flashforge.start_rejected", ct);
-            return (error is null ? saved : null, error);
+                RejectStart(run, error);
+            await SaveAsync(run, before, error is null ? "flashforge.start_confirmed" : "flashforge.start_rejected", ct);
+            return false;
         }, ct);
     }
+
+    private Task FailPreparationAsync(Guid id, AppProblemDetails error, CancellationToken ct, DateTime queuedAt) =>
+        db.Database.ExecuteInTransactionAsync("print.forge.start_failed", async () =>
+        {
+            await locks.LockAsync<PrintRun>(id, ct);
+            var run = await db.PrintRuns.FindAsync([id], ct);
+            if (run is null)
+                return;
+            await db.Entry(run).ReloadAsync(ct);
+            if (!run.RemoteStartPending || run.StartedAt != queuedAt)
+                return;
+
+            await locks.LockAsync<Printer>(run.PrinterId, ct);
+            var before = await SnapshotAsync(id, ct);
+            RejectStart(run, error);
+            await SaveAsync(run, before, "flashforge.start_rejected", ct);
+        }, ct);
+
+    private static void RejectStart(PrintRun run, AppProblemDetails error)
+    {
+        run.StartedAt = null;
+        run.RemoteFileName = null;
+        run.RemoteStartPending = false;
+        run.RemoteStartUnconfirmed = false;
+        run.RemoteStartError = error.Errors.Values.SelectMany(errors => errors).First();
+    }
+
+    private static AppProblemDetails Interrupted() => AppProblems.Conflict(ErrorCode.PrintRemoteStartInterrupted,
+        "Remote print preparation was interrupted.");
 
     public async Task<AppProblemDetails?> ConfirmNotStartedAsync(PrintRun run, DateTime expectedStartedAt,
         CancellationToken ct)
@@ -160,7 +234,7 @@ internal sealed class FlashForgeRunService(
     {
         await locks.LockAsync<PrintRun>(id, ct);
         var target = await LoadAsync(id, ct);
-        if (target is not { StartedAt: { } started, RemoteFileName: { } fileName, Outcome: null })
+        if (target is not { StartedAt: { } started, RemoteFileName: { } fileName, RemoteStartPending: false, Outcome: null })
             return;
 
         using var scope = logger.BeginScope(new Dictionary<string, object>
@@ -170,8 +244,10 @@ internal sealed class FlashForgeRunService(
         FlashForgeDetail? detail = null;
         if (GetCredentials(target.Printer) is { } credentials)
         {
-            var (response, _) = await gateway.GetPrinterDetailsAsync(target.WarehouseId, target.Printer.GatewayId!.Value,
-                credentials, ct);
+            var (response, error) = await gateway.GetPrinterDetailsAsync(target.WarehouseId, target.Printer.GatewayId!.Value,
+                credentials, ct, backgroundProbe: true);
+            if (error?.Status == StatusCodes.Status409Conflict)
+                return;
             if (FlashForgeResponse.Read(response) is { Code: 0 } result)
                 detail = result.Detail;
         }
@@ -223,35 +299,6 @@ internal sealed class FlashForgeRunService(
             id, detail?.Status, run.RemoteNeedsReview);
     }
 
-    private async Task<(bool? Acknowledged, AppProblemDetails? Error)> DispatchAsync(
-        Target target, GatewayPrinterRequest credentials, string fileName, bool hadFile, CancellationToken ct)
-    {
-        var id = target.Printer.GatewayId!.Value;
-        var (result, gatewayError) = await gateway.StartPrintAsync(target.WarehouseId, id, credentials, fileName, ct);
-        var code = FlashForgeResponse.Read(result)?.Code;
-        if (code == 3 && hadFile)
-        {
-            if (await UploadAsync(target, credentials, fileName, ct) is { } uploadError)
-                return (false, uploadError);
-            if (await CheckReadyAsync(target, credentials, ct) is { } readyError)
-                return (false, readyError);
-
-            (result, gatewayError) = await gateway.StartPrintAsync(target.WarehouseId, id, credentials, fileName, ct);
-            code = FlashForgeResponse.Read(result)?.Code;
-        }
-
-        if (gatewayError?.Status is StatusCodes.Status409Conflict or StatusCodes.Status503ServiceUnavailable)
-            return (false, gatewayError);
-
-        return code switch
-        {
-            null => (null, null),
-            0 => (true, null),
-            2 => (false, AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied, "The printer reports that it is busy.")),
-            _ => (false, PrinterError("The printer rejected the start command.", code)),
-        };
-    }
-
     private async Task<AppProblemDetails?> CheckReadyAsync(Target target, GatewayPrinterRequest credentials, CancellationToken ct)
     {
         var (result, error) = await gateway.GetPrinterDetailsAsync(target.WarehouseId, target.Printer.GatewayId!.Value,
@@ -272,9 +319,6 @@ internal sealed class FlashForgeRunService(
     private async Task<AppProblemDetails?> UploadAsync(
         Target target, GatewayPrinterRequest credentials, string fileName, CancellationToken ct)
     {
-        if (target.FileBytes is <= 0 or > WarehouseGatewayCommands.MaxFileSize)
-            return AppProblems.UnprocessableEntity("file", ErrorCode.DataFileTooLarge,
-                "The printer accepts G-code up to 32 MiB.");
         await using var stream = await files.OpenReadAsync(target.StorageKey, ct);
         if (stream is null)
             return AppProblems.NotFound(ErrorCode.DataFileNotFound, "The G-code file could not be read.");
@@ -284,6 +328,11 @@ internal sealed class FlashForgeRunService(
         var code = FlashForgeResponse.Read(result)?.Code;
         return error ?? (code == 0 ? null : PrinterError("The printer rejected the G-code upload.", code));
     }
+
+    private static AppProblemDetails? CheckFileSize(Target target) =>
+        target.FileBytes is <= 0 or > WarehouseGatewayCommands.MaxFileSize
+            ? AppProblems.UnprocessableEntity("file", ErrorCode.DataFileTooLarge, "The printer accepts G-code up to 32 MiB.")
+            : null;
 
     private async Task<PrintRunDto?> SaveAsync(PrintRun run, PrintRunDto? before, string action, CancellationToken ct)
     {
@@ -299,7 +348,7 @@ internal sealed class FlashForgeRunService(
 
     private Task<Target?> LoadAsync(Guid id, CancellationToken ct) => db.PrintRuns.AsNoTracking().Where(run => run.Id == id)
         .Select(run => new Target(run.WarehouseId, run.PrinterId, run.PlateVersionId, run.Printer, run.StartedAt,
-            run.Outcome, run.RemoteFileName, run.PlateVersion.Sha256, run.PlateVersion.File.StorageKey,
+            run.Outcome, run.RemoteFileName, run.RemoteStartPending, run.PlateVersion.Sha256, run.PlateVersion.File.StorageKey,
             run.PlateVersion.File.SizeBytes)).SingleOrDefaultAsync(ct);
 
     private GatewayPrinterRequest? GetCredentials(Printer printer) =>
@@ -312,5 +361,5 @@ internal sealed class FlashForgeRunService(
         code is { } value ? new Dictionary<string, object> { ["printerCode"] = value } : null);
 
     private sealed record Target(Guid WarehouseId, Guid PrinterId, Guid PlateVersionId, Printer Printer,
-        DateTime? StartedAt, PrintRunOutcome? Outcome, string? RemoteFileName, string Sha256, string StorageKey, long FileBytes);
+        DateTime? StartedAt, PrintRunOutcome? Outcome, string? RemoteFileName, bool RemoteStartPending, string Sha256, string StorageKey, long FileBytes);
 }

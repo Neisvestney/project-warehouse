@@ -6,7 +6,7 @@ using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 
-internal sealed class GatewaySession(Guid warehouseId, ILogger logger)
+internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILogger logger)
 {
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _commandSlot = new(1);
@@ -15,6 +15,7 @@ internal sealed class GatewaySession(Guid warehouseId, ILogger logger)
     private bool _stopped;
 
     public Guid WarehouseId { get; } = warehouseId;
+    public bool ExtendedUpload { get; } = extendedUpload;
 
     public bool IsOnline
     {
@@ -59,9 +60,9 @@ internal sealed class GatewaySession(Guid warehouseId, ILogger logger)
         {
             logger.LogWarning("Gateway sent an invalid JSON reply");
         }
-        catch (WebSocketException)
+        catch (WebSocketException ex)
         {
-            logger.LogDebug("Gateway WebSocket receive failed");
+            logger.LogWarning(ex, "Gateway WebSocket receive failed");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested || socket.State == WebSocketState.Aborted)
         {

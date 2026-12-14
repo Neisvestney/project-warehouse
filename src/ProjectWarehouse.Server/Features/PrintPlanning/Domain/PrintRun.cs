@@ -1,5 +1,6 @@
 using EntityFrameworkCore.Projectables;
 using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 
@@ -18,6 +19,8 @@ public sealed class PrintRun
     public DateTime? ScheduleUpdatedAt { get; set; }
     public DateTime? StartedAt { get; set; }
     public string? RemoteFileName { get; set; }
+    public bool RemoteStartPending { get; set; }
+    public AppFieldError? RemoteStartError { get; set; }
     public bool RemoteStartUnconfirmed { get; set; }
     public bool RemoteNeedsReview { get; set; }
     public bool RemotePrinterError { get; set; }

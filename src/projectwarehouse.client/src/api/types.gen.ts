@@ -1780,7 +1780,8 @@ export type ErrorCode =
   | "printRunAssignmentChanged"
   | "printPlateVersionActive"
   | "printPlateVersionInUse"
-  | "printPlateAlreadyHasActiveVersion";
+  | "printPlateAlreadyHasActiveVersion"
+  | "printRemoteStartInterrupted";
 
 export type EventDto = {
   appEntity: AppEntity;
@@ -3724,6 +3725,8 @@ export type PrintRunDto = {
   actualOutputs: Array<PrintRunOutputDto>;
   canStartRemotely: boolean;
   tracksPrinterTelemetry: boolean;
+  remoteStartPending: boolean;
+  remoteStartError?: null | AppFieldError;
   remoteStartUnconfirmed: boolean;
   remoteNeedsReview: boolean;
   remotePrinterError: boolean;
@@ -7981,17 +7984,9 @@ export type PrintRunsStartRemoteErrors = {
    */
   422: AppProblemDetails;
   /**
-   * Bad Gateway
-   */
-  502: AppProblemDetails;
-  /**
    * Service Unavailable
    */
   503: AppProblemDetails;
-  /**
-   * Gateway Timeout
-   */
-  504: AppProblemDetails;
 };
 
 export type PrintRunsStartRemoteError =
@@ -7999,9 +7994,9 @@ export type PrintRunsStartRemoteError =
 
 export type PrintRunsStartRemoteResponses = {
   /**
-   * OK
+   * Accepted
    */
-  200: PrintRunDto;
+  202: PrintRunDto;
 };
 
 export type PrintRunsStartRemoteResponse =

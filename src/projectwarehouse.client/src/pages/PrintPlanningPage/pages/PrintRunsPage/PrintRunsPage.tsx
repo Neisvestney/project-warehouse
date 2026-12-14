@@ -151,6 +151,7 @@ export default function PrintRunsPage() {
   const runs = useQuery({
     ...printRunsGetAllOptions({query: pagination.fetchParams}),
     refetchInterval: (query) =>
+      status === "assigned" ||
       query.state.data?.items.some((run) => run.tracksPrinterTelemetry && !run.outcome)
         ? 10000
         : false,
@@ -271,7 +272,10 @@ export default function PrintRunsPage() {
   });
   const startRemote = useMutation({
     ...printRunsStartRemoteMutation(),
-    onSuccess: actionSaved,
+    onSuccess: (run) => {
+      actionSaved(run);
+      if (run.remoteStartPending) enqueueSnackbar("Запуск поставлен в очередь", {variant: "info"});
+    },
     onError: () => void invalidateRuns(),
   });
   const release = useMutation({...printRunsReleaseBedMutation(), onSuccess: actionSaved});
@@ -596,6 +600,8 @@ function RunActionMessage({run, action}: ActionTarget) {
     );
   if (action === "releaseBed")
     return <>Подтвердите, что стол принтера «{run.printerName}» физически свободен.</>;
+  if (run.remoteStartPending)
+    return <>Прогон будет отменён, если WMS ещё не отправила команду запуска.</>;
   if (run.startedAt)
     return <>Сверьте исход на принтере. Стол останется занят до подтверждения освобождения.</>;
   return <>Запланированный прогон будет отменён.</>;
@@ -625,15 +631,17 @@ function RunRow({
   const isPending = !run.startedAt && !run.outcome;
   const isPrinting = !!run.startedAt && !run.outcome;
   const awaitsRelease = !!run.startedAt && !!run.outcome && !run.bedReleasedAt;
-  const actions: RunAction[] = isPending
-    ? run.canStartRemotely
-      ? ["startRemote", "start", "canceled"]
-      : ["start", "canceled"]
-    : isPrinting
-      ? ["completed", "failed", "canceled"]
-      : awaitsRelease
-        ? ["releaseBed"]
-        : [];
+  const actions: RunAction[] = run.remoteStartPending
+    ? ["canceled"]
+    : isPending
+      ? run.canStartRemotely
+        ? ["startRemote", "start", "canceled"]
+        : ["start", "canceled"]
+      : isPrinting
+        ? ["completed", "failed", "canceled"]
+        : awaitsRelease
+          ? ["releaseBed"]
+          : [];
 
   return (
     <Stack
@@ -655,7 +663,9 @@ function RunRow({
                 : run.remoteNeedsReview
                   ? "Требуется сверка"
                   : run.remoteStartUnconfirmed
-                    ? "Проверяем запуск"
+                    ? run.remoteStartPending
+                      ? "Подготовка к запуску"
+                      : "Проверяем запуск"
                     : isPrinting && run.tracksPrinterTelemetry && !run.observedPrintingAt
                       ? "Подготовка"
                       : statusLabels[run.status]
@@ -676,6 +686,11 @@ function RunRow({
             </Typography>
           )}
         </Stack>
+        {run.remoteStartError && (
+          <Typography variant="body2" color="error">
+            {resolveErrorMessage(run.remoteStartError)}
+          </Typography>
+        )}
         <Typography variant="body2" color="text.secondary">
           {run.printerName} · {printerTypeLabels[run.printerType]} · {run.warehouseName} ·{" "}
           {run.durationMinutes} мин

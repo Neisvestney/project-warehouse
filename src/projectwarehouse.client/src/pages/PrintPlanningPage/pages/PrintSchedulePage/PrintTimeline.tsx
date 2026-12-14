@@ -235,7 +235,9 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
             : run.remoteNeedsReview
               ? "Требуется сверка"
               : run.remoteStartUnconfirmed
-                ? "Запуск не подтверждён"
+                ? run.remoteStartPending
+                  ? "Подготовка к запуску"
+                  : "Запуск не подтверждён"
                 : null;
           const progress =
             active &&

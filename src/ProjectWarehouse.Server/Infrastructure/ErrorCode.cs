@@ -274,4 +274,5 @@ public enum ErrorCode
     PrintPlateVersionActive = 235,
     PrintPlateVersionInUse = 236,
     PrintPlateAlreadyHasActiveVersion = 237,
+    PrintRemoteStartInterrupted = 238,
 }

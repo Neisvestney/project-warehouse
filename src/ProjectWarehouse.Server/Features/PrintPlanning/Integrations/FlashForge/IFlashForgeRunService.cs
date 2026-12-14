@@ -6,8 +6,9 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge
 
 public interface IFlashForgeRunService
 {
-    Task<(PrintRunDto? Run, AppProblemDetails? Error)> StartAsync(
-        Guid id, StartPrintRunRequest request, CancellationToken ct);
+    Task<(PrintRunDto? Run, AppProblemDetails? Error)> QueueStartAsync(
+        PrintRun run, StartPrintRunRequest request, CancellationToken ct);
+    Task ProcessStartAsync(Guid id, DateTime queuedAt, bool interrupted, CancellationToken ct);
     Task<AppProblemDetails?> ConfirmNotStartedAsync(PrintRun run, DateTime expectedStartedAt, CancellationToken ct);
     Task PollAsync(Guid id, CancellationToken ct);
 }

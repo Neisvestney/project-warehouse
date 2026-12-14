@@ -2950,6 +2950,12 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<bool>("RemotePrinterError")
                         .HasColumnType("boolean");
 
+                    b.Property<AppFieldError>("RemoteStartError")
+                        .HasColumnType("jsonb");
+
+                    b.Property<bool>("RemoteStartPending")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("RemoteStartUnconfirmed")
                         .HasColumnType("boolean");
 

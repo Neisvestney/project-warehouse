@@ -197,31 +197,30 @@ public sealed class PrintRunsController(
     public Task<IActionResult> Start(Guid id, StartPrintRunRequest request, CancellationToken ct) =>
         MutateAsync(id, run => service.StartAsync(run, request, ct), ct);
 
-    /// <summary>Start a print run on a connected FlashForge printer.</summary>
-    /// <remarks>Returns 409 <c>printRunAssignmentChanged</c> if the printer or plate version differs,
-    /// <c>printPrinterBedOccupied</c> for a busy printer or occupied bed,
-    /// or <c>printRunInvalidState</c> when remote start is unavailable. An uncertain dispatch keeps
-    /// the bed reserved while WMS reconciles the physical printer state.</remarks>
+    /// <summary>Queue a print run on a connected FlashForge printer.</summary>
+    /// <remarks>202 reserves the printer bed and schedules preparation. The run reports preparation errors
+    /// and whether the printer confirmed the start. Returns 409 <c>printRunAssignmentChanged</c> if the printer
+    /// or plate version differs, <c>printPrinterBedOccupied</c> for an occupied bed, or <c>printRunInvalidState</c>
+    /// when remote start is unavailable. An uncertain dispatch keeps the bed reserved for reconciliation.</remarks>
     [HttpPost("{id:guid}/start-remote")]
-    [ProducesResponseType<PrintRunDto>(StatusCodes.Status200OK)]
+    [LocksEntity<PrintRun>]
+    [ProducesResponseType<PrintRunDto>(StatusCodes.Status202Accepted)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
-    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status502BadGateway)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
-    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status504GatewayTimeout)]
     public async Task<IActionResult> StartRemote(Guid id, StartPrintRunRequest request, CancellationToken ct)
     {
         if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.Edit, ct)) is { } denied)
             return denied;
-        var run = await db.PrintRuns.AsNoTracking().SingleOrDefaultAsync(run => run.Id == id, ct);
+        var run = await db.PrintRuns.FindAsync([id], ct);
         if (run is null)
             return NotFound(ErrorCode.PrintRunNotFound, "Print run not found.");
         if (AccessError(await Rule.CheckAsync(User, AccessLevel.Edit, run, ct)) is { } error)
             return error;
 
-        var (result, problem) = await flashForge.StartAsync(id, request, ct);
-        return problem is null ? Ok(result) : Problem(problem);
+        var (result, problem) = await flashForge.QueueStartAsync(run, request, ct);
+        return problem is null ? Accepted(result) : Problem(problem);
     }
 
     /// <summary>Return a remote run to the queue after the operator verifies that printing did not begin.</summary>

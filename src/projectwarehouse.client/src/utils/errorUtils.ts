@@ -51,6 +51,7 @@ export const errorCodeMessages: Record<ErrorCode, string> = {
   warehouseGatewayBusy: "Шлюз занят",
   warehouseGatewayTimeout: "Шлюз не ответил вовремя",
   warehouseGatewayDisconnected: "Связь со шлюзом оборвалась во время команды",
+  printRemoteStartInterrupted: "Подготовка печати прервана. Запустите прогон снова.",
   warehouseGatewayTransportError: "Шлюз не смог выполнить команду",
   printPartNotFound: "Деталь печати не найдена",
   printPartInUse: "Деталь используется в библиотеке, складском учёте или истории печати",

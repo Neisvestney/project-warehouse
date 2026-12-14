@@ -200,7 +200,11 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
   const startRemote = useMutation({
     ...printRunsStartRemoteMutation(),
     meta: {suppressGlobalError: true},
-    onSuccess: onMutationSuccess,
+    onSuccess: (run) => {
+      onMutationSuccess();
+      setSelectedId(run.id);
+      if (run.remoteStartPending) enqueueSnackbar("Запуск поставлен в очередь", {variant: "info"});
+    },
     onError: invalidateSchedules,
   });
   const outcome = useMutation({

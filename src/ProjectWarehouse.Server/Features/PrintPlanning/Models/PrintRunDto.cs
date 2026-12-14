@@ -3,6 +3,7 @@ using System.Linq.Expressions;
 using System.Text.Json.Serialization;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 using ProjectWarehouse.Server.Infrastructure;
+using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Models;
 
@@ -33,6 +34,8 @@ public sealed record PrintRunDto(
 {
     public bool CanStartRemotely { get; init; }
     public bool TracksPrinterTelemetry { get; init; }
+    public bool RemoteStartPending { get; init; }
+    public AppFieldError? RemoteStartError { get; init; }
     public bool RemoteStartUnconfirmed { get; init; }
     public bool RemoteNeedsReview { get; init; }
     public bool RemotePrinterError { get; init; }
@@ -54,6 +57,8 @@ public sealed record PrintRunDto(
             CanStartRemotely = run.Printer.Type == PrinterType.FlashForgeAdventurer5M && run.Printer.GatewayId != null &&
                 run.Printer.WarehouseId == run.WarehouseId,
             TracksPrinterTelemetry = run.RemoteFileName != null,
+            RemoteStartPending = run.RemoteStartPending,
+            RemoteStartError = run.RemoteStartError,
             RemoteStartUnconfirmed = run.RemoteStartUnconfirmed,
             RemoteNeedsReview = run.RemoteNeedsReview,
             RemotePrinterError = run.RemotePrinterError,

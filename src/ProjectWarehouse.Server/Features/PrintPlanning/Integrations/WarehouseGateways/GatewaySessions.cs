@@ -36,7 +36,8 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
             return AppProblems.Root(StatusCodes.Status400BadRequest, ErrorCode.ValidationError,
                 "A WebSocket upgrade with the warehouse-gateway.v1 subprotocol is required.");
 
-        var session = new GatewaySession(gateway.WarehouseId, logger);
+        var extendedUpload = context.Request.Headers["X-Warehouse-Gateway-Upload-Timeout"] == "900000";
+        var session = new GatewaySession(gateway.WarehouseId, extendedUpload, logger);
         if (!_sessions.TryAdd(gateway.Id, session))
             return AppProblems.Conflict(ErrorCode.WarehouseGatewayBusy, "The gateway already has a connection.");
 
@@ -46,7 +47,12 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
             if (await FindByTokenAsync(tokenHash, ct) is null)
                 return InvalidToken();
 
-            using var socket = await context.WebSockets.AcceptWebSocketAsync(GatewayProtocol.Subprotocol);
+            using var socket = await context.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext
+            {
+                SubProtocol = GatewayProtocol.Subprotocol,
+                KeepAliveInterval = TimeSpan.FromSeconds(20),
+                KeepAliveTimeout = Timeout.InfiniteTimeSpan,
+            });
             logger.LogInformation("Gateway {GatewayId} connected for warehouse {WarehouseId}", gateway.Id, gateway.WarehouseId);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
             await session.RunAsync(socket, stop.Token);
