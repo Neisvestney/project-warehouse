@@ -1,6 +1,11 @@
-import {Alert, Box, Button, Chip, Divider, Stack, Typography} from "@mui/material";
+import {Alert, Button, Chip, Divider, Stack, Typography} from "@mui/material";
 import {Link} from "react-router";
-import type {PrintScheduleBoard, PrintSchedulePreview, PrintScheduleRun} from "@/api/types.gen";
+import type {
+  PrintScheduleBoard,
+  PrintSchedulePreview,
+  PrintSchedulePrinter,
+  PrintScheduleRun,
+} from "@/api/types.gen";
 import PrintRunTimeline from "@/features/printPlanning/PrintRunTimeline";
 import {printRunLabel} from "@/features/printPlanning/runLabel";
 import {formatDateOnly} from "@/utils/dateOnly";
@@ -11,10 +16,17 @@ type Props = {
   board: PrintScheduleBoard;
   warehouseId: string;
   selected: PrintScheduleRun | undefined;
+  selectedPrinter: PrintSchedulePrinter | undefined;
   onMove: (() => void) | null;
 };
 
-export default function PrintScheduleDetails({board, warehouseId, selected, onMove}: Props) {
+export default function PrintScheduleDetails({
+  board,
+  warehouseId,
+  selected,
+  selectedPrinter,
+  onMove,
+}: Props) {
   const format = scheduleDateTime(board.timeZoneId);
   const at = (value: string | null | undefined) => (value ? format.format(new Date(value)) : "—");
   const slot = selected?.slot;
@@ -23,6 +35,9 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
     <Stack spacing={2} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
       {selected && (
         <Stack id={`print-schedule-details-${selected.run.id}`} spacing={1}>
+          <Typography variant="subtitle2" color="text.secondary">
+            Выбрано:
+          </Typography>
           <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
             <Typography variant="h6">{printRunLabel(selected.run)}</Typography>
             {selected.isPinned && <Chip size="small" label="Закреплён" />}
@@ -69,20 +84,41 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
               {link.isLate ? " · опаздывает" : ""}
             </Typography>
           ))}
-          {onMove && (
-            <Box>
+          <Stack direction="row" sx={{gap: 1, flexWrap: "wrap"}}>
+            <Button
+              component={Link}
+              to={`/print-planning/runs?runId=${selected.run.id}`}
+              variant="outlined"
+            >
+              К прогону в списке
+            </Button>
+            {onMove && (
               <Button variant="outlined" onClick={onMove}>
                 {selected.isPinned ? "Изменить закрепление" : "Закрепить"}
               </Button>
-            </Box>
-          )}
+            )}
+          </Stack>
           <Divider />
         </Stack>
       )}
-      {!selected && (
-        <Typography color="text.secondary">
-          Выберите прогон на шкале или в списке без слота
-        </Typography>
+      {selectedPrinter && (
+        <Stack spacing={1} sx={{alignItems: "flex-start"}}>
+          <Typography variant="subtitle2" color="text.secondary">
+            Выбрано:
+          </Typography>
+          <Typography variant="h6">{selectedPrinter.name}</Typography>
+          <Button
+            component={Link}
+            to={`/print-planning/printers?printerId=${selectedPrinter.id}`}
+            variant="outlined"
+          >
+            К принтеру в списке
+          </Button>
+          <Divider flexItem />
+        </Stack>
+      )}
+      {!selected && !selectedPrinter && (
+        <Typography color="text.secondary">Выберите принтер или прогон</Typography>
       )}
       <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
         <Typography variant="subtitle1" sx={{fontWeight: 650}}>

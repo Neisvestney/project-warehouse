@@ -68,6 +68,11 @@ export default function PrintSchedulePage() {
     (value) => value,
     (value) => value,
   );
+  const [selectedPrinterId, setSelectedPrinterId] = useSyncedWithQueryState(
+    "printerId",
+    (value) => value,
+    (value) => value,
+  );
   const {key, state} = useLocation();
   const navigationType = useNavigationType();
   const scrollKey = navigationType === "PUSH" && state?.scrollToRun === true ? key : null;
@@ -129,6 +134,7 @@ export default function PrintSchedulePage() {
           onChange={(_, option) => {
             setWarehouseId(option?.id ?? null);
             setSelectedId(null);
+            setSelectedPrinterId(null);
           }}
           noOptionsText="Нет доступных складов"
           loadingText="Загрузка…"
@@ -151,7 +157,15 @@ export default function PrintSchedulePage() {
           key={selected.id}
           warehouseId={selected.id}
           selectedId={selectedId}
-          setSelectedId={setSelectedId}
+          setSelectedId={(id) => {
+            setSelectedId(id);
+            setSelectedPrinterId(null);
+          }}
+          selectedPrinterId={selectedId ? null : selectedPrinterId}
+          setSelectedPrinterId={(id) => {
+            setSelectedPrinterId(id);
+            setSelectedId(null);
+          }}
           scrollKey={scrollKey}
         />
       )}
@@ -163,11 +177,15 @@ function WarehouseSchedule({
   warehouseId,
   selectedId,
   setSelectedId,
+  selectedPrinterId,
+  setSelectedPrinterId,
   scrollKey,
 }: {
   warehouseId: string;
   selectedId: string | null;
   setSelectedId: (id: string) => void;
+  selectedPrinterId: string | null;
+  setSelectedPrinterId: (id: string) => void;
   scrollKey: string | null;
 }) {
   const client = useQueryClient();
@@ -288,6 +306,7 @@ function WarehouseSchedule({
   const actual = schedule.data;
   const board = proposal && showProposal ? proposal.value.schedule : actual;
   const selected = board.runs.find((row) => row.run.id === selectedId);
+  const selectedPrinter = board.printers.find((printer) => printer.id === selectedPrinterId);
   const actionError =
     start.error ?? startRemote.error ?? outcome.error ?? release.error ?? notStarted.error;
   const actionPending =
@@ -299,7 +318,13 @@ function WarehouseSchedule({
 
   const timeline = (
     <Box key="timeline" sx={{gridColumn: "1 / -1"}}>
-      <PrintTimeline board={board} selected={selectedId} onSelect={setSelectedId} />
+      <PrintTimeline
+        board={board}
+        selected={selectedId}
+        selectedPrinterId={selectedPrinterId}
+        onSelect={setSelectedId}
+        onSelectPrinter={setSelectedPrinterId}
+      />
     </Box>
   );
   const details = (
@@ -308,6 +333,7 @@ function WarehouseSchedule({
       board={board}
       warehouseId={warehouseId}
       selected={selected}
+      selectedPrinter={selectedPrinter}
       onMove={
         canEdit &&
         !proposal &&

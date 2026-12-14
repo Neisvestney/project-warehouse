@@ -215,6 +215,7 @@ function GatewayList({
     onSuccess: async (_, variables) => {
       if (discover.variables?.path.id === variables.path.id) discover.reset();
       void queryClient.invalidateQueries({queryKey: byOperation("printersGetAll")});
+      void queryClient.invalidateQueries({queryKey: byOperation("printersGetById")});
       await refreshList();
       setRevoking(null);
     },

@@ -1790,6 +1790,8 @@ export const printPlatesDownloadGCode = <ThrowOnError extends boolean = false>(
 
 /**
  * List the shared product compositions.
+ *
+ * Matches catalog search text and, when provided, any of the selected catalog item IDs.
  */
 export const printProductRecipesGetAll = <ThrowOnError extends boolean = false>(
   options?: Options<PrintProductRecipesGetAllData, ThrowOnError>,

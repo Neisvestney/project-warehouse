@@ -1,20 +1,37 @@
 import {Box, Button, ButtonGroup, Chip, Stack, Tooltip, Typography} from "@mui/material";
 import {alpha} from "@mui/material/styles";
+import WavesIcon from "@mui/icons-material/Waves";
 import {useState} from "react";
 import type {PrintScheduleBoard, PrintScheduleRun} from "@/api/types.gen";
 import {printerTypeLabels} from "@/features/printPlanning/printerTypes";
 import {printRunLabel} from "@/features/printPlanning/runLabel";
-import {issueLabels, reasonLabels, scheduleDateTime} from "./scheduleTime";
+import {issueLabels, reasonLabels, scheduleAxis, scheduleDateTime} from "./scheduleTime";
 
 const HOUR = 3600000;
+
+const selectionOutline = {
+  outline: "3px solid",
+  outlineOffset: 1,
+};
+
+const selectedRunColor = "success.main";
+const selectedRunOutline = {...selectionOutline, outlineColor: selectedRunColor};
 
 type Props = {
   board: PrintScheduleBoard;
   selected: string | null;
+  selectedPrinterId: string | null;
   onSelect: (id: string) => void;
+  onSelectPrinter: (id: string) => void;
 };
 
-export default function PrintTimeline({board, selected, onSelect}: Props) {
+export default function PrintTimeline({
+  board,
+  selected,
+  selectedPrinterId,
+  onSelect,
+  onSelectPrinter,
+}: Props) {
   const [offset, setOffset] = useState(() => {
     const slot = board.runs.find(({run}) => run.id === selected)?.slot;
     if (!slot) return 0;
@@ -23,24 +40,52 @@ export default function PrintTimeline({board, selected, onSelect}: Props) {
     return Math.max(0, day);
   });
   const [days, setDays] = useState(1);
+  const [compress, setCompress] = useState(false);
   const maxDay = board.dayBoundaries.length - 1;
   const endDay = Math.min(offset + days, maxDay);
   const start = Date.parse(board.dayBoundaries[offset]);
   const end = Date.parse(board.dayBoundaries[endDay]);
   const isWeek = days === 7;
   const tickInterval = (days === 1 ? 2 : 6) * HOUR;
-  const ticks = isWeek
+  const axis = scheduleAxis(
+    start,
+    end,
+    compress && board.isWorkScheduleConfigured ? board.workPeriods : null,
+  );
+  const {percentage, breaks} = axis;
+  const regularTicks = isWeek
     ? board.dayBoundaries.slice(offset, endDay).map((boundary) => Date.parse(boundary))
     : Array.from(
         {length: Math.ceil((end - start) / tickInterval)},
         (_, index) => start + index * tickInterval,
       );
+  const ticks =
+    isWeek || !breaks.length
+      ? regularTicks
+      : Array.from(
+          new Set([
+            ...regularTicks.filter(
+              (tick) => !breaks.some((gap) => gap.start <= tick && tick < gap.end),
+            ),
+            ...breaks.flatMap((gap) => [gap.start, gap.end]).filter((at) => at > start && at < end),
+          ]),
+        ).sort((left, right) => left - right);
+  const breakPositions = breaks.map((gap) => ({
+    ...gap,
+    position: (percentage(gap.start) + percentage(gap.end)) / 2,
+  }));
+  const tickLabels: number[] = [];
+  for (const tick of ticks) {
+    const previous = tickLabels.at(-1);
+    if (!breaks.length || previous === undefined || percentage(tick) - percentage(previous) >= 7) {
+      tickLabels.push(tick);
+    }
+  }
   const format = scheduleDateTime(board.timeZoneId);
   const tickFormat = isWeek
     ? new Intl.DateTimeFormat("ru-RU", {timeZone: board.timeZoneId, day: "numeric", month: "short"})
     : format;
   const now = Date.parse(board.asOf);
-  const percentage = (at: number) => ((at - start) / (end - start)) * 100;
   const unscheduled = board.runs.filter((row) => row.slot === null);
 
   return (
@@ -69,6 +114,16 @@ export default function PrintTimeline({board, selected, onSelect}: Props) {
             </Button>
           ))}
         </ButtonGroup>
+        <Button
+          size="small"
+          variant={compress ? "contained" : "outlined"}
+          startIcon={<WavesIcon />}
+          aria-pressed={compress && board.isWorkScheduleConfigured}
+          disabled={!board.isWorkScheduleConfigured}
+          onClick={() => setCompress(!compress)}
+        >
+          Сжать нерабочее время
+        </Button>
         <Typography color="text.secondary" variant="body2">
           {format.format(start)} — {format.format(end)} · {board.timeZoneId}
         </Typography>
@@ -78,8 +133,8 @@ export default function PrintTimeline({board, selected, onSelect}: Props) {
           <Box sx={printerCell}>
             <Typography variant="subtitle2">Принтер</Typography>
           </Box>
-          <Box sx={{position: "relative", minHeight: 34}}>
-            {ticks.map((tick) => (
+          <Box sx={{position: "relative", minHeight: breaks.length ? 45 : 34}}>
+            {tickLabels.map((tick) => (
               <Typography
                 key={tick}
                 variant="caption"
@@ -95,6 +150,24 @@ export default function PrintTimeline({board, selected, onSelect}: Props) {
                 {tickFormat.format(tick)}
               </Typography>
             ))}
+            {breakPositions.map(({start, end, position}) => (
+              <Tooltip
+                key={start}
+                title={`Нерабочее время · ${format.format(start)} — ${format.format(end)}`}
+              >
+                <WavesIcon
+                  aria-label="Сжатый нерабочий интервал"
+                  sx={{
+                    position: "absolute",
+                    left: `${position}%`,
+                    bottom: 0,
+                    transform: "translateX(-50%)",
+                    fontSize: 16,
+                    color: "text.secondary",
+                  }}
+                />
+              </Tooltip>
+            ))}
           </Box>
           {board.printers.map((printer) => (
             <Row
@@ -102,12 +175,16 @@ export default function PrintTimeline({board, selected, onSelect}: Props) {
               printer={printer}
               runs={board.runs.filter((row) => row.slot?.printerId === printer.id)}
               selected={selected}
+              selectedPrinterId={selectedPrinterId}
               onSelect={onSelect}
+              onSelectPrinter={onSelectPrinter}
               board={board}
               start={start}
               end={end}
               now={now}
               ticks={ticks}
+              percentage={percentage}
+              breakPositions={breakPositions}
             />
           ))}
         </Box>
@@ -137,6 +214,7 @@ export default function PrintTimeline({board, selected, onSelect}: Props) {
                 onClick={() => onSelect(row.run.id)}
                 variant={selected === row.run.id ? "filled" : "outlined"}
                 color={selected === row.run.id ? "primary" : "default"}
+                sx={selected === row.run.id ? selectedRunOutline : undefined}
               />
             ))}
           </Stack>
@@ -165,23 +243,51 @@ type RowProps = Props & {
   end: number;
   now: number;
   ticks: number[];
+  percentage: (at: number) => number;
+  breakPositions: {start: number; position: number}[];
 };
 
-function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}: RowProps) {
-  const width = (time: number) => ((time - start) / (end - start)) * 100;
+function Row({
+  printer,
+  runs,
+  selected,
+  selectedPrinterId,
+  onSelect,
+  onSelectPrinter,
+  board,
+  start,
+  end,
+  now,
+  ticks,
+  percentage,
+  breakPositions,
+}: RowProps) {
   const bounds = (from: number, to: number) => ({
-    left: `${width(Math.max(start, from))}%`,
-    width: `${Math.max(0, width(Math.min(end, to)) - width(Math.max(start, from)))}%`,
+    left: `${percentage(Math.max(start, from))}%`,
+    width: `${Math.max(0, percentage(Math.min(end, to)) - percentage(Math.max(start, from)))}%`,
   });
   const formatter = scheduleDateTime(board.timeZoneId);
+  const hasSelectedRun = runs.some(({run}) => run.id === selected);
 
   return (
     <>
       <Box sx={printerCell}>
-        <Typography variant="body2" sx={{fontWeight: 650}}>
+        <Button
+          size="small"
+          variant={selectedPrinterId === printer.id ? "contained" : "text"}
+          aria-pressed={selectedPrinterId === printer.id}
+          onClick={() => onSelectPrinter(printer.id)}
+          sx={{
+            p: 0.25,
+            minWidth: 0,
+            textAlign: "left",
+            overflowWrap: "anywhere",
+            ...(hasSelectedRun && {...selectionOutline, outlineColor: "primary.main"}),
+          }}
+        >
           {printer.name}
-        </Typography>
-        <Typography variant="caption" color="text.secondary">
+        </Button>
+        <Typography component="div" variant="caption" color="text.secondary">
           {printer.isActive ? printerTypeLabels[printer.type] : "Недоступен для назначения"}
         </Typography>
       </Box>
@@ -194,26 +300,40 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
           overflow: "hidden",
         }}
       >
-        {board.workPeriods.map((period) => (
-          <Box
-            key={period.start}
-            sx={(theme) => ({
-              ...bounds(Date.parse(period.start), Date.parse(period.end)),
-              position: "absolute",
-              insetBlock: 0,
-              bgcolor: alpha(theme.palette.primary.main, 0.075),
-            })}
-          />
-        ))}
+        {board.workPeriods
+          .filter((period) => Date.parse(period.start) < end && Date.parse(period.end) > start)
+          .map((period) => (
+            <Box
+              key={period.start}
+              sx={(theme) => ({
+                ...bounds(Date.parse(period.start), Date.parse(period.end)),
+                position: "absolute",
+                insetBlock: 0,
+                bgcolor: alpha(theme.palette.primary.main, 0.075),
+              })}
+            />
+          ))}
         {ticks.map((tick) => (
           <Box
             key={tick}
             sx={{
               position: "absolute",
               insetBlock: 0,
-              left: `${width(tick)}%`,
+              left: `${percentage(tick)}%`,
               borderLeft: 1,
               borderColor: "divider",
+            }}
+          />
+        ))}
+        {breakPositions.map(({start, position}) => (
+          <Box
+            key={start}
+            sx={{
+              position: "absolute",
+              insetBlock: 0,
+              left: `${position}%`,
+              borderLeft: "1px dashed",
+              borderColor: "text.disabled",
             }}
           />
         ))}
@@ -222,7 +342,7 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
             sx={{
               position: "absolute",
               insetBlock: 0,
-              left: `${width(now)}%`,
+              left: `${percentage(now)}%`,
               borderLeft: 2,
               borderColor: "error.main",
               zIndex: 1,
@@ -247,12 +367,29 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
                   ? "Подготовка к запуску"
                   : "Запуск не подтверждён"
                 : null;
-          const progress =
+          const progressAt =
             active &&
             printEnd > printStart &&
             (!run.tracksPrinterTelemetry || run.observedPrintingAt)
-              ? Math.min(1, Math.max(0, (now - printStart) / (printEnd - printStart)))
+              ? Math.min(printEnd, Math.max(printStart, now))
+              : printStart;
+          const visibleStart = Math.max(start, begin);
+          const visibleEnd = Math.min(end, release);
+          const runWidth = percentage(visibleEnd) - percentage(visibleStart);
+          const runPosition = (at: number) =>
+            runWidth > 0
+              ? ((percentage(Math.max(visibleStart, Math.min(visibleEnd, at))) -
+                  percentage(visibleStart)) /
+                  runWidth) *
+                100
               : 0;
+          const isSelected = selected === run.id;
+          const statusBorderColor =
+            run.remotePrinterError || issues.length
+              ? "error.main"
+              : unconfirmed
+                ? "warning.main"
+                : undefined;
           return (
             <Tooltip
               key={run.id}
@@ -263,7 +400,7 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
                 id={`print-timeline-run-${run.id}`}
                 type="button"
                 onClick={() => onSelect(run.id)}
-                aria-pressed={selected === run.id}
+                aria-pressed={isSelected}
                 sx={(theme) => ({
                   ...bounds(begin, release),
                   position: "absolute",
@@ -273,20 +410,16 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
                   px: 0.75,
                   textAlign: "left",
                   borderRadius: 1,
-                  border: 1,
+                  border: isSelected ? 3 : 1,
                   overflow: "hidden",
-                  borderColor:
-                    run.remotePrinterError || issues.length
-                      ? "error.main"
-                      : unconfirmed
-                        ? "warning.main"
-                        : "primary.main",
-                  bgcolor: alpha(theme.palette.primary.main, 0.18),
+                  borderColor: isSelected
+                    ? selectedRunColor
+                    : (statusBorderColor ?? "primary.main"),
+                  borderTopColor: statusBorderColor,
+                  bgcolor: alpha(theme.palette.primary.main, isSelected ? 0.32 : 0.18),
                   color: "text.primary",
                   cursor: "pointer",
-                  outline:
-                    selected === run.id ? `2px solid ${theme.palette.primary.main}` : undefined,
-                  zIndex: selected === run.id ? 2 : undefined,
+                  zIndex: isSelected ? 2 : undefined,
                 })}
               >
                 {!unconfirmed && (
@@ -296,23 +429,25 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
                       top: 0,
                       bottom: 0,
                       left: 0,
-                      width: `${Math.max(0, (Math.min(end, printEnd) - Math.max(start, begin)) / (Math.min(end, release) - Math.max(start, begin))) * 100}%`,
+                      width: `${runPosition(printEnd)}%`,
                       bgcolor: alpha(theme.palette.primary.main, 0.14),
                       borderRight: "1px dashed",
                       borderColor: "primary.main",
                       pointerEvents: "none",
                     })}
-                  >
-                    {active && (
-                      <Box
-                        sx={{
-                          width: `${progress * 100}%`,
-                          height: "100%",
-                          bgcolor: "action.selected",
-                        }}
-                      />
-                    )}
-                  </Box>
+                  />
+                )}
+                {progressAt > printStart && (
+                  <Box
+                    sx={{
+                      position: "absolute",
+                      insetBlock: 0,
+                      left: `${runPosition(printStart)}%`,
+                      width: `${runPosition(progressAt) - runPosition(printStart)}%`,
+                      bgcolor: "action.selected",
+                      pointerEvents: "none",
+                    }}
+                  />
                 )}
                 <Typography
                   component="span"

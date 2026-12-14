@@ -38,6 +38,7 @@ export default function PrinterDiscoveryDialog({target, onClose}: Props) {
   const queryClient = useQueryClient();
   const saved = () => {
     void queryClient.invalidateQueries({queryKey: byOperation("printersGetAll")});
+    void queryClient.invalidateQueries({queryKey: byOperation("printersGetById")});
     void queryClient.invalidateQueries({queryKey: byOperation("printersGetStatuses")});
     void queryClient.invalidateQueries({queryKey: byOperation("printSchedulesGet")});
     void queryClient.invalidateQueries({queryKey: byOperation("printRunsGetAll")});

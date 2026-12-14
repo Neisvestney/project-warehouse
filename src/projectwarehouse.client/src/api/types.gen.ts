@@ -7733,6 +7733,8 @@ export type PrintProductRecipesGetAllData = {
   body?: never;
   path?: never;
   query?: {
+    searchString?: string;
+    catalogItemIds?: Array<string>;
     page?: number;
     pageSize?: number;
   };

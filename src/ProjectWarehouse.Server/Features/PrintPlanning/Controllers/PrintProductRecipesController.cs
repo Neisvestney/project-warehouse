@@ -27,9 +27,12 @@ public sealed class PrintProductRecipesController(
     private EntityAccessRule<PrintProductRecipe> Rule => access.For<PrintProductRecipe>();
 
     /// <summary>List the shared product compositions.</summary>
+    /// <remarks>Matches catalog search text and, when provided, any of the selected catalog item IDs.</remarks>
     [HttpGet]
     [ProducesResponseType<Paginated<PrintProductRecipeDto>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAll(
+        [FromQuery][MaxLength(200)] string? searchString = null,
+        [FromQuery] Guid[]? catalogItemIds = null,
         [FromQuery][Range(1, int.MaxValue)] int page = 1,
         [FromQuery][Range(1, 200)] int pageSize = 20,
         CancellationToken ct = default)
@@ -37,7 +40,11 @@ public sealed class PrintProductRecipesController(
         if (AccessError(await Rule.PrecheckAsync(User, AccessLevel.View, ct)) is { } denied)
             return denied;
 
-        var recipes = await Rule.QueryAsync(User, AccessLevel.View, ct);
+        var recipes = (await Rule.QueryAsync(User, AccessLevel.View, ct))
+            .WhereMatchesSearch(recipe => recipe.CatalogItem.SearchString, searchString, fuzzy: true);
+        if (catalogItemIds is { Length: > 0 })
+            recipes = recipes.Where(recipe => catalogItemIds.Contains(recipe.Id));
+
         return Ok(await recipes.OrderBy(recipe => recipe.CatalogItem.FullName).ThenBy(recipe => recipe.Id)
             .Select(PrintProductRecipeDto.Projection).ToPaginatedAsync(page, pageSize, ct));
     }

@@ -12,6 +12,8 @@ import {
 import type {PrintPartQuantityDto, PrintProductRecipeDto} from "@/api/types.gen";
 import CatalogItemsSelect from "@/components/CatalogItemsSelect";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import FiltersBar from "@/components/FiltersBar";
+import SearchWithItemsInput from "@/components/catalog/SearchWithItemsInput";
 import {PHYSICAL_CATALOG_ITEMS} from "@/features/catalog";
 import PrintFormDialog from "@/features/printPlanning/PrintFormDialog";
 import PrintList from "@/features/printPlanning/PrintList";
@@ -23,6 +25,7 @@ import {
 import {usePaginatedParams} from "@/hooks/usePaginatedParams";
 import {useHasPermission} from "@/hooks/usePermission";
 import {useRhfApiErrors} from "@/hooks/useRhfApiErrors";
+import {useSyncedWithQueryState} from "@/hooks/useSyncedWithQueryState";
 import {extractErrorMessage, isNotFoundError} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
 
@@ -32,10 +35,27 @@ export default function PrintRecipesTab({canEdit}: {canEdit: boolean}) {
   const canChooseCatalogItem = useHasPermission("catalog.view");
   const [target, setTarget] = useState<RecipeTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PrintProductRecipeDto | null>(null);
-  const pagination = usePaginatedParams({}, [], undefined, undefined, {
-    pageParam: "recipesPage",
-    pageSizeParam: "recipesPageSize",
-  });
+  const [resetCount, setResetCount] = useState(0);
+  const [search, setSearch] = useSyncedWithQueryState(
+    "recipesSearch",
+    (value) => value ?? "",
+    (value) => value || null,
+  );
+  const [itemIds, setItemIds] = useSyncedWithQueryState(
+    "recipesItem",
+    (value) => value?.split(",").filter(Boolean) ?? [],
+    (value) => value.join(",") || null,
+  );
+  const activeItemIds = canChooseCatalogItem && itemIds.length > 0 ? itemIds : undefined;
+  const searchString = search.trim().slice(0, 200);
+  const hasFilters = !!searchString || !!activeItemIds;
+  const pagination = usePaginatedParams(
+    {},
+    [],
+    {searchString: searchString || undefined, catalogItemIds: activeItemIds},
+    [searchString, activeItemIds],
+    {pageParam: "recipesPage", pageSizeParam: "recipesPageSize"},
+  );
   const query = useQuery({
     ...printProductRecipesGetAllOptions({query: pagination.fetchParams}),
     meta: {suppressGlobalError: true},
@@ -70,16 +90,43 @@ export default function PrintRecipesTab({canEdit}: {canEdit: boolean}) {
 
   return (
     <>
-      {canEdit && canChooseCatalogItem && (
-        <Button
-          startIcon={<AddIcon />}
-          sx={{alignSelf: "flex-end"}}
-          onClick={() => setTarget({recipe: null})}
-        >
-          Задать состав товара
-        </Button>
-      )}
-      <PrintList query={query} {...pagination} empty="Составы товаров пока не заданы">
+      <FiltersBar
+        activeCount={Number(hasFilters)}
+        onReset={() => {
+          setSearch("");
+          setItemIds([]);
+          setResetCount((count) => count + 1);
+        }}
+        actions={
+          canEdit &&
+          canChooseCatalogItem && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<AddIcon />}
+              onClick={() => setTarget({recipe: null})}
+            >
+              Задать состав товара
+            </Button>
+          )
+        }
+      >
+        <SearchWithItemsInput
+          key={resetCount}
+          label="Товар"
+          text={search}
+          onTextChange={setSearch}
+          itemIds={itemIds}
+          onItemIdsChange={setItemIds}
+          suggestItems={canChooseCatalogItem}
+          sx={{minWidth: 200, flexGrow: 1}}
+        />
+      </FiltersBar>
+      <PrintList
+        query={query}
+        {...pagination}
+        empty={hasFilters ? "Составы товаров не найдены" : "Составы товаров пока не заданы"}
+      >
         {(recipe) => (
           <Stack
             direction={{xs: "column", sm: "row"}}

@@ -35,6 +35,7 @@ interface SearchWithItemsInputProps {
   onTextChange: (value: string) => void;
   itemIds: string[];
   onItemIdsChange: (ids: string[]) => void;
+  suggestItems?: boolean;
   label?: string;
   sx?: SxProps<Theme>;
 }
@@ -48,6 +49,7 @@ function SearchWithItemsInput({
   onTextChange,
   itemIds,
   onItemIdsChange,
+  suggestItems = true,
   label = "Поиск",
   sx,
 }: SearchWithItemsInputProps) {
@@ -57,15 +59,18 @@ function SearchWithItemsInput({
 
   const searchQuery = useQuery({
     ...catalogGetForSelectOptions({query: {searchString: debouncedText}}),
-    enabled: debouncedText.length > 0,
+    enabled: suggestItems && debouncedText.length > 0,
   });
 
   // a picked option is shown right away instead of waiting for the by-ids lookup to catch up
   const [picked, setPicked] = useState<Map<string, CatalogItemSelectDto>>(() => new Map());
-  const known = useCatalogItemsByIds(itemIds);
-  const selected = itemIds.flatMap((id) => known.items.get(id) ?? picked.get(id) ?? []);
+  const visibleIds = suggestItems ? itemIds : [];
+  const known = useCatalogItemsByIds(visibleIds);
+  const selected = visibleIds.flatMap((id) => known.items.get(id) ?? picked.get(id) ?? []);
 
-  const options: Option[] = inputText.trim() ? [TEXT_OPTION, ...(searchQuery.data ?? [])] : [];
+  const options: Option[] = inputText.trim()
+    ? [TEXT_OPTION, ...(suggestItems ? (searchQuery.data ?? []) : [])]
+    : [];
 
   return (
     <Autocomplete<Option, true, false, true>

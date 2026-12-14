@@ -3068,6 +3068,8 @@ export const printProductRecipesGetAllQueryKey = (
 
 /**
  * List the shared product compositions.
+ *
+ * Matches catalog search text and, when provided, any of the selected catalog item IDs.
  */
 export const printProductRecipesGetAllOptions = (
   options?: Options<PrintProductRecipesGetAllData>,
@@ -3097,6 +3099,8 @@ export const printProductRecipesGetAllInfiniteQueryKey = (
 
 /**
  * List the shared product compositions.
+ *
+ * Matches catalog search text and, when provided, any of the selected catalog item IDs.
  */
 export const printProductRecipesGetAllInfiniteOptions = (
   options?: Options<PrintProductRecipesGetAllData>,

@@ -1,4 +1,38 @@
-import type {PrintScheduleIssue, PrintSlotReason} from "@/api/types.gen";
+import type {PrintScheduleIssue, PrintSchedulePeriod, PrintSlotReason} from "@/api/types.gen";
+
+const COMPRESSED_GAP = 30 * 60_000;
+
+export function scheduleAxis(
+  start: number,
+  end: number,
+  workPeriods: PrintSchedulePeriod[] | null,
+) {
+  const breaks: {start: number; end: number}[] = [];
+  if (workPeriods) {
+    let cursor = start;
+    for (const period of workPeriods) {
+      const from = Math.max(start, Date.parse(period.start));
+      const to = Math.min(end, Date.parse(period.end));
+      if (from >= to) continue;
+      if (from - cursor > COMPRESSED_GAP) breaks.push({start: cursor, end: from});
+      cursor = Math.max(cursor, to);
+    }
+    if (cursor > start && end - cursor > COMPRESSED_GAP) breaks.push({start: cursor, end});
+  }
+
+  function displayTime(at: number) {
+    let elapsed = at - start;
+    for (const gap of breaks) {
+      const duration = gap.end - gap.start;
+      const elapsedInGap = Math.max(0, Math.min(at - gap.start, duration));
+      elapsed -= elapsedInGap * (1 - COMPRESSED_GAP / duration);
+    }
+    return elapsed;
+  }
+
+  const duration = displayTime(end);
+  return {breaks, percentage: (at: number) => (displayTime(at) / duration) * 100};
+}
 
 export const issueLabels: Record<PrintScheduleIssue, string> = {
   noSlot: "Нет подходящего слота",

@@ -31,12 +31,14 @@ import {
   printerConnectionsRefreshMutation,
   printersDeleteMutation,
   printersGetAllOptions,
+  printersGetByIdOptions,
   printersGetStatusesOptions,
   printersGetWarehousesOptions,
 } from "@/api/@tanstack/react-query.gen";
 import type {PrinterConnectionStatus, PrinterDto, PrinterStatusDto} from "@/api/types.gen";
 import AppBreadcrumbs from "@/components/AppBreadcrumbs";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import FiltersBar from "@/components/FiltersBar";
 import PageGenericHeader from "@/components/PageGenericHeader";
 import DataTableContainer from "@/components/DataTableContainer";
 import TableRowEmpty from "@/components/TableRowEmpty";
@@ -96,6 +98,12 @@ const activityLabels: ReadonlyMap<string, string> = new Map([
 
 const activeJobStates = new Set(["preparing", "printing", "pausing", "pause", "canceling"]);
 
+function parseId(value: string | null) {
+  return value && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value)
+    ? value.toLowerCase()
+    : null;
+}
+
 function PrintersPage() {
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<PrinterFormTarget | null>(null);
@@ -104,18 +112,29 @@ function PrintersPage() {
   const [deleting, setDeleting] = useState<PrinterDto | null>(null);
   const [warehouseId, setWarehouseId] = useSyncedWithQueryState(
     "warehouseId",
-    (value) =>
-      value && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value) ? value.toLowerCase() : null,
+    parseId,
     (value) => value,
   );
+  const [printerId, setPrinterId] = useSyncedWithQueryState("printerId", parseId, (value) => value);
   const {fetchParams, page, setPage, pageSize, setPageSize} = usePaginatedParams(
     {},
     [],
     {warehouseId: warehouseId ?? undefined},
     [warehouseId],
   );
-  const printers = useQuery(printersGetAllOptions({query: fetchParams}));
-  const printerIds = printers.data?.items.map((printer) => printer.id).sort() ?? [];
+  const printers = useQuery({...printersGetAllOptions({query: fetchParams}), enabled: !printerId});
+  const focusedPrinter = useQuery({
+    ...printersGetByIdOptions({path: {id: printerId ?? ""}}),
+    enabled: !!printerId,
+    meta: {suppressGlobalError: true, suppressGlobalNotFound: true},
+  });
+  const listQuery = printerId ? focusedPrinter : printers;
+  const rows = printerId
+    ? focusedPrinter.data
+      ? [focusedPrinter.data]
+      : []
+    : (printers.data?.items ?? []);
+  const printerIds = rows.map((printer) => printer.id).sort();
   const {isWatching} = useRealtimeStatusRefresh(
     "printer",
     printerIds,
@@ -154,6 +173,7 @@ function PrintersPage() {
       setDeleting(null);
       await Promise.all([
         queryClient.invalidateQueries({queryKey: byOperation("printersGetAll")}),
+        queryClient.invalidateQueries({queryKey: byOperation("printersGetById")}),
         queryClient.invalidateQueries({queryKey: byOperation("printSchedulesGet")}),
         queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")}),
         queryClient.invalidateQueries({queryKey: byOperation("printDemandsGetEligible")}),
@@ -167,6 +187,7 @@ function PrintersPage() {
       void queryClient.invalidateQueries({queryKey: byOperation("printersGetStatuses")});
       await Promise.all([
         queryClient.invalidateQueries({queryKey: byOperation("printersGetAll")}),
+        queryClient.invalidateQueries({queryKey: byOperation("printersGetById")}),
         queryClient.invalidateQueries({queryKey: byOperation("printSchedulesGet")}),
         queryClient.invalidateQueries({queryKey: byOperation("printRunsGetAll")}),
       ]);
@@ -182,7 +203,7 @@ function PrintersPage() {
           <IconButton
             aria-label="Обновить список"
             onClick={() => {
-              void printers.refetch();
+              void listQuery.refetch();
               if (printerIds.length) void statuses.refetch();
             }}
           >
@@ -231,21 +252,43 @@ function PrintersPage() {
             </>
           )
         }
+      />
+      <FiltersBar
+        activeCount={Number(!!warehouseId) + Number(!!printerId)}
+        onReset={() => {
+          setWarehouseId(null);
+          setPrinterId(null);
+        }}
+        actions={
+          printerId && (
+            <Chip
+              label={focusedPrinter.data?.name ?? "Выбранный принтер"}
+              size="small"
+              color="primary"
+              variant="outlined"
+              onDelete={() => setPrinterId(null)}
+            />
+          )
+        }
       >
         <Autocomplete
+          sx={{minWidth: 200}}
           options={unavailableWarehouse ? [unavailableWarehouse, ...warehouses] : warehouses}
           value={knownWarehouse ?? unavailableWarehouse}
           loading={warehouseQuery.isPending}
           getOptionLabel={(warehouse) => warehouse.name}
           getOptionKey={(warehouse) => warehouse.id}
-          onChange={(_, warehouse) => setWarehouseId(warehouse?.id ?? null)}
+          onChange={(_, warehouse) => {
+            setWarehouseId(warehouse?.id ?? null);
+            setPrinterId(null);
+          }}
           renderInput={(params) => (
             <TextField {...params} size="small" label="Склад" placeholder="Все склады" />
           )}
           noOptionsText="Нет доступных складов"
           loadingText="Загрузка складов…"
         />
-      </PageGenericHeader>
+      </FiltersBar>
       {refresh.variables?.path.warehouseId === warehouseId && refresh.error && (
         <Alert severity="error" onClose={() => refresh.reset()}>
           {extractErrorMessage(refresh.error)}
@@ -269,13 +312,17 @@ function PrintersPage() {
           )}
         </Alert>
       )}
-      {printers.isError ? (
-        <Alert severity="error">Не удалось загрузить список принтеров</Alert>
+      {listQuery.isError ? (
+        <Alert severity="error">
+          {printerId
+            ? extractErrorMessage(focusedPrinter.error)
+            : "Не удалось загрузить список принтеров"}
+        </Alert>
       ) : (
         <DataTableContainer
-          isFetching={printers.isFetching}
-          count={printers.data?.total ?? 0}
-          page={page}
+          isFetching={listQuery.isFetching}
+          count={printerId ? rows.length : (printers.data?.total ?? 0)}
+          page={printerId ? 1 : page}
           onPageChange={setPage}
           rowsPerPage={pageSize}
           onRowsPerPageChange={setPageSize}
@@ -291,10 +338,10 @@ function PrintersPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {printers.isPending ? (
+              {listQuery.isPending ? (
                 <TableRowLoader colSpan={COLUMN_COUNT} />
-              ) : printers.data?.items.length ? (
-                printers.data.items.map((printer) => (
+              ) : rows.length ? (
+                rows.map((printer) => (
                   <PrinterRow
                     key={printer.id}
                     printer={printer}

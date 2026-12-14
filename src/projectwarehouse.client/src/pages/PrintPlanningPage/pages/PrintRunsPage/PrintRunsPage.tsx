@@ -1,4 +1,5 @@
-import {useState} from "react";
+import {useId, useState} from "react";
+import {mdiPrinter3d} from "@mdi/js";
 import {
   Alert,
   Autocomplete,
@@ -6,8 +7,10 @@ import {
   Button,
   Chip,
   IconButton,
+  Menu,
   MenuItem,
   Stack,
+  SvgIcon,
   Table,
   TableBody,
   TableCell,
@@ -19,6 +22,7 @@ import {
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import BlockIcon from "@mui/icons-material/Block";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ViewTimelineOutlinedIcon from "@mui/icons-material/ViewTimelineOutlined";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {useSnackbar} from "notistack";
@@ -49,7 +53,6 @@ import SelectionTableCell from "@/components/SelectionTableCell";
 import TableRowEmpty from "@/components/TableRowEmpty";
 import TableRowLoader from "@/components/TableRowLoader";
 import PrintFormDialog from "@/features/printPlanning/PrintFormDialog";
-import PrintGCodeButton from "@/features/printPlanning/PrintGCodeButton";
 import PrintRunTimeline from "@/features/printPlanning/PrintRunTimeline";
 import {
   printPlanningConfirm,
@@ -59,6 +62,7 @@ import {
 } from "@/features/printPlanning/permissions";
 import {printerTypeLabels} from "@/features/printPlanning/printerTypes";
 import {printRunLabel} from "@/features/printPlanning/runLabel";
+import {usePrintGCodeDownload} from "@/features/printPlanning/usePrintGCodeDownload";
 import {useAuth} from "@/hooks/useAuth";
 import {useDebouncedLocalState} from "@/hooks/useDebouncedLocalState";
 import {useHasPermission, useHasWarehousePermission} from "@/hooks/usePermission";
@@ -686,6 +690,13 @@ function RunRow({
   onAction: (action: RunAction) => void;
   onInspect: () => void;
 }) {
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
+  const menuId = useId();
+  const {download, canDownload} = usePrintGCodeDownload({
+    versionId: run.plateVersionId,
+    runId: run.gCodeFileId ? run.id : undefined,
+    fileName: run.fileName,
+  });
   const scheduleLink = {
     to: `/print-planning/schedule?warehouseId=${run.warehouseId}&runId=${run.id}`,
     state: {scrollToRun: true},
@@ -715,6 +726,11 @@ function RunRow({
           ? ["releaseBed"]
           : [];
   if (canCancelPending) actions.push("canceled");
+
+  const canInspect = canConfirm && run.bedReleasedAt && !run.inspectedAt;
+  const canEditAssignment = canEdit && isPending && !run.autoPlanShiftStartAt;
+  const hasMenuActions =
+    canDownload || canInspect || canEditAssignment || (canEdit && actions.length > 0);
 
   return (
     <Stack
@@ -799,43 +815,94 @@ function RunRow({
           </Box>
         </Box>
       </Stack>
-      <Stack direction="row" sx={{flexWrap: "wrap"}} useFlexGap spacing={0.5}>
-        <PrintGCodeButton
-          versionId={run.plateVersionId}
-          runId={run.gCodeFileId ? run.id : undefined}
-          fileName={run.fileName}
-        />
-        <Tooltip title="Показать прогон в расписании">
-          <IconButton
-            component={Link}
-            {...scheduleLink}
+      <Stack direction="row" sx={{flexWrap: "wrap", alignItems: "center"}} useFlexGap spacing={0.5}>
+        {hasMenuActions && (
+          <Button
             size="small"
-            aria-label="Показать прогон в расписании"
+            variant="outlined"
+            endIcon={<ExpandMoreIcon />}
+            id={`${menuId}-button`}
+            aria-haspopup="menu"
+            aria-expanded={!!menuAnchor}
+            aria-controls={menuAnchor ? menuId : undefined}
+            onClick={(event) => setMenuAnchor(event.currentTarget)}
           >
+            Действия
+          </Button>
+        )}
+        <Tooltip title="К принтеру">
+          <IconButton
+            size="small"
+            color="primary"
+            component={Link}
+            to={`/print-planning/printers?printerId=${run.printerId}`}
+          >
+            <SvgIcon fontSize="small">
+              <path d={mdiPrinter3d} />
+            </SvgIcon>
+          </IconButton>
+        </Tooltip>
+        <Tooltip
+          title={
+            canEdit && run.remotePrinterError
+              ? "К сверке в расписании"
+              : "Показать прогон в расписании"
+          }
+        >
+          <IconButton size="small" color="primary" component={Link} {...scheduleLink}>
             <ViewTimelineOutlinedIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        {canEdit && run.remotePrinterError && (
-          <Button size="small" component={Link} {...scheduleLink}>
-            К сверке в расписании
-          </Button>
-        )}
-        {canConfirm && run.bedReleasedAt && !run.inspectedAt && (
-          <Button size="small" onClick={onInspect}>
-            Проверить детали
-          </Button>
-        )}
-        {canEdit && isPending && !run.autoPlanShiftStartAt && (
-          <Button size="small" onClick={onEdit}>
-            Редактировать прогон
-          </Button>
-        )}
-        {canEdit &&
-          actions.map((action) => (
-            <Button key={action} size="small" onClick={() => onAction(action)}>
-              {actionLabels[action]}
-            </Button>
-          ))}
+        <Menu
+          anchorEl={menuAnchor}
+          open={hasMenuActions && !!menuAnchor}
+          onClose={() => setMenuAnchor(null)}
+          slotProps={{list: {id: menuId, "aria-labelledby": `${menuId}-button`}}}
+        >
+          {canDownload && (
+            <MenuItem
+              disabled={download.isPending}
+              onClick={() => {
+                setMenuAnchor(null);
+                download.mutate();
+              }}
+            >
+              Скачать G-code
+            </MenuItem>
+          )}
+          {canInspect && (
+            <MenuItem
+              onClick={() => {
+                setMenuAnchor(null);
+                onInspect();
+              }}
+            >
+              Проверить детали
+            </MenuItem>
+          )}
+          {canEditAssignment && (
+            <MenuItem
+              onClick={() => {
+                setMenuAnchor(null);
+                onEdit();
+              }}
+            >
+              Редактировать прогон
+            </MenuItem>
+          )}
+          {canEdit &&
+            actions.map((action) => (
+              <MenuItem
+                key={action}
+                onClick={() => {
+                  setMenuAnchor(null);
+                  onAction(action);
+                }}
+              >
+                {actionLabels[action]}
+              </MenuItem>
+            ))}
+        </Menu>
       </Stack>
     </Stack>
   );
