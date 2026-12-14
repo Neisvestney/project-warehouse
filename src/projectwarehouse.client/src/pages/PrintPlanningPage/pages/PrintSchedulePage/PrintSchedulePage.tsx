@@ -377,9 +377,12 @@ function WarehouseSchedule({
       {!actual.isWorkScheduleConfigured && (
         <Alert severity="info">Задайте рабочий график склада для подбора слотов</Alert>
       )}
-      {actual.isWorkScheduleConfigured && !actual.workPeriods.length && (
-        <Alert severity="info">На ближайшие дни нет рабочих окон для обслуживания принтеров</Alert>
-      )}
+      {actual.isWorkScheduleConfigured &&
+        !actual.workPeriods.some(({end}) => Date.parse(end) > Date.parse(actual.asOf)) && (
+          <Alert severity="info">
+            На ближайшие дни нет рабочих окон для обслуживания принтеров
+          </Alert>
+        )}
       {actual.printers.length === 0 && (
         <Alert severity="info">На складе нет принтеров для расписания</Alert>
       )}

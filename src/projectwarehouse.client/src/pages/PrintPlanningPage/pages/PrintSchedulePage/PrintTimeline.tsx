@@ -32,19 +32,28 @@ export default function PrintTimeline({
   onSelect,
   onSelectPrinter,
 }: Props) {
-  const [offset, setOffset] = useState(() => {
+  const now = Date.parse(board.asOf);
+  const boundaries = board.dayBoundaries.map((boundary) => Date.parse(boundary));
+  const maxDay = boundaries.length - 1;
+  const today = boundaries.findLastIndex((boundary) => boundary <= now);
+  const [viewDay, setViewDay] = useState(() => {
     const slot = board.runs.find(({run}) => run.id === selected)?.slot;
-    if (!slot) return 0;
+    if (!slot) return today;
     const start = Date.parse(slot.startAt);
-    const day = board.dayBoundaries.findIndex((boundary) => Date.parse(boundary) > start) - 1;
-    return Math.max(0, day);
+    const release = slot.releaseAt ? Date.parse(slot.releaseAt) : boundaries[maxDay];
+    if (start >= boundaries[maxDay] || release <= boundaries[0]) return today;
+    return Math.max(
+      0,
+      boundaries.findLastIndex((boundary) => boundary <= start),
+    );
   });
   const [days, setDays] = useState(1);
   const [compress, setCompress] = useState(false);
-  const maxDay = board.dayBoundaries.length - 1;
+  const lastViewDay = Math.max(0, maxDay - days);
+  const offset = Math.min(viewDay, lastViewDay);
   const endDay = Math.min(offset + days, maxDay);
-  const start = Date.parse(board.dayBoundaries[offset]);
-  const end = Date.parse(board.dayBoundaries[endDay]);
+  const start = boundaries[offset];
+  const end = boundaries[endDay];
   const isWeek = days === 7;
   const tickInterval = (days === 1 ? 2 : 6) * HOUR;
   const axis = scheduleAxis(
@@ -54,7 +63,7 @@ export default function PrintTimeline({
   );
   const {percentage, breaks} = axis;
   const regularTicks = isWeek
-    ? board.dayBoundaries.slice(offset, endDay).map((boundary) => Date.parse(boundary))
+    ? boundaries.slice(offset, endDay)
     : Array.from(
         {length: Math.ceil((end - start) / tickInterval)},
         (_, index) => start + index * tickInterval,
@@ -85,32 +94,32 @@ export default function PrintTimeline({
   const tickFormat = isWeek
     ? new Intl.DateTimeFormat("ru-RU", {timeZone: board.timeZoneId, day: "numeric", month: "short"})
     : format;
-  const now = Date.parse(board.asOf);
   const unscheduled = board.runs.filter((row) => row.slot === null);
 
   return (
     <Stack spacing={1.5}>
       <Stack direction="row" sx={{gap: 1, flexWrap: "wrap", alignItems: "center"}}>
         <ButtonGroup size="small" aria-label="Навигация по расписанию">
-          <Button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - days))}>
+          <Button disabled={offset === 0} onClick={() => setViewDay(Math.max(0, offset - days))}>
             Назад
           </Button>
-          <Button onClick={() => setOffset(0)}>Сегодня</Button>
+          <Button onClick={() => setViewDay(today)}>Сегодня</Button>
           <Button
-            disabled={offset + days >= maxDay}
-            onClick={() => setOffset(Math.min(offset + days, maxDay - 1))}
+            disabled={offset >= lastViewDay}
+            onClick={() => setViewDay(Math.min(offset + days, lastViewDay))}
           >
             Вперёд
           </Button>
         </ButtonGroup>
         <ButtonGroup size="small" aria-label="Масштаб расписания">
-          {[1, 3, 7].map((value) => (
+          {[1, 2, 3, 7].map((value) => (
             <Button
               key={value}
               variant={days === value ? "contained" : "outlined"}
+              aria-pressed={days === value}
               onClick={() => setDays(value)}
             >
-              {value} {value === 1 ? "день" : value === 3 ? "дня" : "дней"}
+              {value} {value === 1 ? "день" : value < 5 ? "дня" : "дней"}
             </Button>
           ))}
         </ButtonGroup>
@@ -133,7 +142,7 @@ export default function PrintTimeline({
           <Box sx={printerCell}>
             <Typography variant="subtitle2">Принтер</Typography>
           </Box>
-          <Box sx={{position: "relative", minHeight: breaks.length ? 45 : 34}}>
+          <Box sx={{position: "relative", minHeight: 38, overflow: "clip"}}>
             {tickLabels.map((tick) => (
               <Typography
                 key={tick}
@@ -141,7 +150,7 @@ export default function PrintTimeline({
                 sx={{
                   position: "absolute",
                   left: `${percentage(tick)}%`,
-                  top: 8,
+                  top: breaks.length ? 1 : 8,
                   pl: 0.75,
                   whiteSpace: "nowrap",
                   color: "text.secondary",
@@ -159,7 +168,7 @@ export default function PrintTimeline({
                   aria-label="Сжатый нерабочий интервал"
                   sx={{
                     position: "absolute",
-                    left: `${position}%`,
+                    left: `clamp(8px, ${position}%, calc(100% - 8px))`,
                     bottom: 0,
                     transform: "translateX(-50%)",
                     fontSize: 16,

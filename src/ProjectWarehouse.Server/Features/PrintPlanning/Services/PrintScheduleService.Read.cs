@@ -10,6 +10,8 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
 internal sealed partial class PrintScheduleService
 {
+    private const int HistoryDays = 7;
+
     private async Task<ScheduleSource?> LoadAsync(Guid warehouseId, DateTime asOf, CancellationToken ct,
         IReadOnlyCollection<Guid>? lockedPrinters = null, bool forForecast = false, bool includeMix = false)
     {
@@ -99,10 +101,10 @@ internal sealed partial class PrintScheduleService
     }
 
     private async Task<(bool Configured, IReadOnlyList<PrintSchedulePeriod> Periods)> LoadPeriodsAsync(
-        Guid warehouseId, DateOnly today, int count, DateTime endsAt, WarehousePrintSettings settings,
+        Guid warehouseId, DateOnly startDate, int count, DateTime endsAt, WarehousePrintSettings settings,
         CancellationToken ct)
     {
-        var firstDate = today.AddDays(-1);
+        var firstDate = startDate.AddDays(-1);
         var days = await warehouseSchedule.GetDaysAsync(warehouseId, firstDate, count + 2, ct);
         if (days is null || !days[0].IsConfigured)
             return (false, []);
@@ -135,18 +137,29 @@ internal sealed partial class PrintScheduleService
     private async Task<PrintScheduleBoard> BoardAsync(
         ScheduleSource source, SchedulePlan plan, ClaimsPrincipal user, CancellationToken ct)
     {
-        var rows = source.LocalPrinters.Concat(source.Inputs.Select(input => input.Run)
+        var firstDate = PrintSchedulePlanner.LocalDate(source.AsOf, source.Zone).AddDays(-HistoryDays);
+        var days = Enumerable.Range(0, HistoryDays + HorizonDays + 1)
+            .Select(index => PrintSchedulePlanner.ToUtc(firstDate.AddDays(index), TimeSpan.Zero, source.Zone)).ToList();
+        var (configured, periods) = await LoadPeriodsAsync(source.WarehouseId, firstDate, HistoryDays + HorizonDays,
+            source.EndsAt, source.Settings, ct);
+        var history = await db.PrintRuns.Where(run => run.WarehouseId == source.WarehouseId &&
+                run.StartedAt != null && run.InspectedAt != null &&
+                run.BedReleasedAt > days[0] && run.BedReleasedAt < source.StartsAt)
+            .AsSplitQuery().Select(PrintRunDto.Projection).ToListAsync(ct);
+        var historyInputs = history.Select(run => new PrintScheduleRunInput(run, [], PrintDemandPriority.Normal,
+            null, null, run.ObservedPrintingAt)).ToList();
+        var runs = plan.Runs.Concat(source.Planner().Build(historyInputs, [], propose: false)
+                .Select(row => new PrintScheduleRun(row.Input.Run, row.Slot, row.IsPinned, [], row.Issues, [])))
+            .DistinctBy(row => row.Run.Id).OrderBy(row => row.Slot?.StartAt ?? DateTime.MaxValue)
+            .ThenBy(row => row.Run.Id).ToList();
+        var rows = source.LocalPrinters.Concat(runs.Select(row => row.Run)
                 .Where(run => source.LocalPrinters.All(printer => printer.Id != run.PrinterId))
                 .DistinctBy(run => run.PrinterId)
                 .Select(run => new PrintSchedulePrinter(run.PrinterId, run.PrinterName, run.PrinterType, false)))
             .ToList();
         var tasks = await TasksAsync(source, plan, user, ct);
-        var zoneId = source.Zone.IanaId();
-        var today = PrintSchedulePlanner.LocalDate(source.AsOf, source.Zone);
-        var days = Enumerable.Range(0, HorizonDays + 1)
-            .Select(index => PrintSchedulePlanner.ToUtc(today.AddDays(index), TimeSpan.Zero, source.Zone)).ToList();
-        return new PrintScheduleBoard(zoneId, source.StartsAt, source.EndsAt, source.AsOf, source.Configured,
-            source.Settings.AllowUnattendedPrinting, days, source.Periods, rows, plan.Runs, plan.Demands, tasks,
+        return new PrintScheduleBoard(source.Zone.IanaId(), days[0], source.EndsAt, source.AsOf, configured,
+            source.Settings.AllowUnattendedPrinting, days, periods, rows, runs, plan.Demands, tasks,
             source.Settings)
         {
             AutoPlan = autoPlanState.Get(source.WarehouseId, source.MixRevision),
