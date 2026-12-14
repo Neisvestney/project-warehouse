@@ -3550,12 +3550,7 @@ export type PrinterBedRunDto = {
 };
 
 export type PrinterConnectionStatus =
-  | "unmanaged"
-  | "notConfigured"
-  | "gatewayOffline"
-  | "gatewayBusy"
-  | "printerUnavailable"
-  | "online";
+  "unmanaged" | "notConfigured" | "gatewayOffline" | "printerUnavailable" | "online";
 
 export type PrinterDto = {
   id: string;
@@ -3579,7 +3574,9 @@ export type PrinterRefreshResult = {
 
 export type PrinterStatusDto = {
   id: string;
-  connection: PrinterConnectionStatus;
+  connection: null | PrinterConnectionStatus;
+  observedAt: null | string;
+  previouslyObserved: boolean;
   activity: null | string;
   fileName: null | string;
   matchesWmsRun: boolean;
@@ -5696,9 +5693,15 @@ export type WarehouseGatewayDto = {
   name: string;
 };
 
+export type WarehouseGatewayOperation =
+  "discoverPrinters" | "readPrinterStatus" | "uploadFile" | "startPrint" | "executeCommand";
+
 export type WarehouseGatewayStatus = {
   gateway: WarehouseGatewayDto;
   isOnline: boolean;
+  connectedAt: null | string;
+  disconnectedAt: null | string;
+  operation: null | WarehouseGatewayOperation;
 };
 
 export type WarehouseLayoutElementDto = {

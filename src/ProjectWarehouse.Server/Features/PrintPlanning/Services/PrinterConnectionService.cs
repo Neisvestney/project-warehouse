@@ -7,6 +7,7 @@ using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.ChangeLog;
 using ProjectWarehouse.Server.Infrastructure.Observability;
+using ProjectWarehouse.Server.Infrastructure.Realtime;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Services;
 
@@ -15,7 +16,8 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 internal sealed class PrinterConnectionService(
     ApplicationDbContext db, IEntityLockService locks, WarehouseGatewayCommands gateway,
     FlashForgeCredentials credentials, IChangeLogService<PrinterDto> changeLog,
-    IHostApplicationLifetime lifetime, ILogger<PrinterConnectionService> logger) : IPrinterConnectionService
+    GatewaySessions sessions, IRealtimeNotifier notifier, IHttpContextAccessor httpContextAccessor,
+    ILogger<PrinterConnectionService> logger) : IPrinterConnectionService
 {
     public async Task<IReadOnlyList<PrinterStatusDto>> GetStatusesAsync(
         IReadOnlyList<Printer> printers, CancellationToken ct)
@@ -35,60 +37,36 @@ internal sealed class PrinterConnectionService(
                 run.RemoteFileName,
             }).ToDictionaryAsync(run => run.PrinterId, ct);
 
-        var groups = await Task.WhenAll(printers.GroupBy(printer => printer.GatewayId).Select(async group =>
+        return printers.Select(printer =>
         {
-            var statuses = new List<PrinterStatusDto>();
-            foreach (var printer in group)
+            var bed = beds.GetValueOrDefault(printer.Id);
+            var connectedAt = printer.GatewayId is { } gatewayId
+                ? sessions.Find(printer.WarehouseId, gatewayId)?.ReadStatus().ConnectedAt
+                : null;
+            var connection = printer switch
             {
-                ct.ThrowIfCancellationRequested();
-                var (connection, detail, visibleFileName) = await ProbeAsync(printer);
-                var bed = beds.GetValueOrDefault(printer.Id);
-                var activity = detail switch
-                {
-                    { Status: "printing", PrintLayer: 0, PrintDuration: 0 } => "preparing",
-                    _ => detail?.Status,
-                };
-                var fileName = activity is "preparing" or "printing" or "pausing" or "pause" or "canceling" or
-                    "completed" or "cancel" or "error" ? detail?.PrintFileName : null;
-                var canSeeRun = bed?.WarehouseId == printer.WarehouseId;
-                var matches = canSeeRun && !string.IsNullOrEmpty(fileName) &&
-                    (bed?.Run.Status == PrintRunStatus.Printing || activity is "completed" or "cancel" or "error") &&
-                    string.Equals(fileName, bed?.RemoteFileName, StringComparison.Ordinal);
-                statuses.Add(new(printer.Id, connection, activity, fileName is null ? null : visibleFileName,
-                    matches, bed is not null, canSeeRun ? bed?.Run : null));
-            }
-            return statuses;
-        }));
-        return groups.SelectMany(group => group).ToArray();
-    }
-
-    private async Task<(PrinterConnectionStatus Connection, FlashForgeDetail? Detail, string? VisibleFileName)> ProbeAsync(
-        Printer printer)
-    {
-        if (printer.Type != PrinterType.FlashForgeAdventurer5M)
-            return (PrinterConnectionStatus.Unmanaged, null, null);
-        if (printer.GatewayId is not { } gatewayId)
-            return (PrinterConnectionStatus.NotConfigured, null, null);
-        if (credentials.Read(printer) is not { } request)
-            return (PrinterConnectionStatus.PrinterUnavailable, null, null);
-
-        using var scope = logger.BeginScope(new Dictionary<string, object> { ["PrinterId"] = printer.Id });
-        // Canceling an in-flight command closes the shared gateway session.
-        var (result, error) = await gateway.GetPrinterDetailsAsync(printer.WarehouseId, gatewayId, request,
-            lifetime.ApplicationStopping, backgroundProbe: true);
-        if (ReadDetail(result) is { } detail)
-            return (PrinterConnectionStatus.Online, detail,
-                string.IsNullOrEmpty(request.CheckCode)
-                    ? null
-                    : detail.PrintFileName?.Replace(request.CheckCode, "[redacted]", StringComparison.OrdinalIgnoreCase));
-
-        return (error?.Errors.GetValueOrDefault("root")?.FirstOrDefault()?.Code switch
-        {
-            ErrorCode.WarehouseGatewayOffline or ErrorCode.WarehouseGatewayDisconnected
-                => PrinterConnectionStatus.GatewayOffline,
-            ErrorCode.WarehouseGatewayBusy => PrinterConnectionStatus.GatewayBusy,
-            _ => PrinterConnectionStatus.PrinterUnavailable,
-        }, null, null);
+                { Type: not PrinterType.FlashForgeAdventurer5M } => PrinterConnectionStatus.Unmanaged,
+                { GatewayId: null } => PrinterConnectionStatus.NotConfigured,
+                _ when connectedAt == null => PrinterConnectionStatus.GatewayOffline,
+                _ => printer.ObservedConnection,
+            };
+            var online = connection == PrinterConnectionStatus.Online;
+            var activity = online ? printer.ObservedActivity : null;
+            var canSeeRun = bed?.WarehouseId == printer.WarehouseId;
+            var matches = canSeeRun && online && printer.ObservedFileHash is { } observedHash &&
+                (bed?.Run.Status == PrintRunStatus.Printing || activity is "completed" or "cancel" or "error") &&
+                FlashForgePrinterTelemetry.FileHash(printer, bed?.RemoteFileName) is { } expectedHash &&
+                observedHash.AsSpan().SequenceEqual(expectedHash);
+            var previouslyObserved = printer.StatusObservedAt < connectedAt;
+            var observedAt = connection switch
+            {
+                PrinterConnectionStatus.GatewayOffline => printer.Gateway?.DisconnectedAt,
+                PrinterConnectionStatus.Online or PrinterConnectionStatus.PrinterUnavailable => printer.StatusObservedAt,
+                _ => null,
+            };
+            return new PrinterStatusDto(printer.Id, connection, observedAt, previouslyObserved, activity,
+                online ? printer.ObservedFileName : null, matches, bed is not null, canSeeRun ? bed?.Run : null);
+        }).ToArray();
     }
 
     public async Task<(IReadOnlyList<DiscoveredPrinter>? Value, AppProblemDetails? Error)> DiscoverAsync(
@@ -151,7 +129,26 @@ internal sealed class PrinterConnectionService(
         if (error is not null)
             return (null, error);
 
-        return await db.Database.ExecuteInTransactionAsync<(PrinterDto?, AppProblemDetails?)>("printer.connect", async () =>
+        var http = httpContextAccessor.HttpContext;
+        var outbox = http is not null ? RealtimeOutbox.Open(http) : null;
+        try
+        {
+            var result = await SaveConnectionAsync(warehouseId, request, query, name!, addressVerified, ct);
+            if (http is not null && outbox is not null)
+                await outbox.FlushAsync(http, notifier, ct);
+            return result;
+        }
+        catch
+        {
+            if (http is not null)
+                outbox?.Discard(http);
+            throw;
+        }
+    }
+
+    private Task<(PrinterDto?, AppProblemDetails?)> SaveConnectionAsync(Guid warehouseId, ConnectPrinterRequest request,
+        GatewayPrinterRequest query, string name, bool addressVerified, CancellationToken ct) =>
+        db.Database.ExecuteInTransactionAsync<(PrinterDto?, AppProblemDetails?)>("printer.connect", async () =>
         {
             var serialKey = query.SerialNumber.ToUpperInvariant();
             await locks.LockKeyAsync("printer.serial", serialKey, ct);
@@ -192,17 +189,17 @@ internal sealed class PrinterConnectionService(
 
             printer.Type = PrinterType.FlashForgeAdventurer5M;
             printer.Model = Printer.Adventurer5MModel;
-            printer.Name = name!;
+            printer.Name = name;
             printer.GatewayId = request.GatewayId;
             printer.Ip = query.Ip;
             printer.SerialNumber = query.SerialNumber;
             printer.ProtectedCheckCode = credentials.Protect(query.CheckCode);
+            ClearObservation(db, printer);
             await db.SaveChangesAsync(ct);
             var after = PrinterDto.From(printer);
             await changeLog.CompareAndSaveToChangelog(before, after, "connect");
             return (after, null);
         }, ct);
-    }
 
     public async Task<AppProblemDetails?> DisconnectAsync(Guid warehouseId, Guid printerId, CancellationToken ct)
     {
@@ -215,7 +212,7 @@ internal sealed class PrinterConnectionService(
             return ConnectionInUse();
 
         var before = PrinterDto.From(printer);
-        ClearConnection(printer);
+        ClearConnection(db, printer);
         await db.SaveChangesAsync(ct);
         await changeLog.CompareAndSaveToChangelog(before, PrinterDto.From(printer), "disconnect");
         return null;
@@ -282,12 +279,32 @@ internal sealed class PrinterConnectionService(
             }, ct);
     }
 
-    internal static void ClearConnection(Printer printer)
+    internal static void ClearConnection(ApplicationDbContext db, Printer printer)
     {
         printer.GatewayId = null;
         printer.Ip = null;
         printer.SerialNumber = null;
         printer.ProtectedCheckCode = null;
+        ClearObservation(db, printer);
+    }
+
+    private static void ClearObservation(ApplicationDbContext db, Printer printer)
+    {
+        printer.StatusObservedAt = null;
+        printer.ObservedConnection = null;
+        printer.ObservedActivity = null;
+        printer.ObservedFileName = null;
+        printer.ObservedFileHash = null;
+
+        var entry = db.Entry(printer);
+        if (entry.State != EntityState.Added)
+        {
+            entry.Property(item => item.StatusObservedAt).IsModified = true;
+            entry.Property(item => item.ObservedConnection).IsModified = true;
+            entry.Property(item => item.ObservedActivity).IsModified = true;
+            entry.Property(item => item.ObservedFileName).IsModified = true;
+            entry.Property(item => item.ObservedFileHash).IsModified = true;
+        }
     }
 
     internal static Task<bool> IsRemoteBedOccupiedAsync(ApplicationDbContext db, Guid id, CancellationToken ct) =>
@@ -303,7 +320,7 @@ internal sealed class PrinterConnectionService(
         if (error is not null)
             return (null, error);
 
-        if (ReadDetail(result) is not { } detail)
+        if (FlashForgePrinterTelemetry.ReadDetail(result) is not { } detail)
             return (null, AppProblems.UnprocessableEntity("checkCode", ErrorCode.PrinterConnectionRejected,
                 "The Adventurer 5M did not accept these connection details."));
 
@@ -313,10 +330,6 @@ internal sealed class PrinterConnectionService(
             : (null, AppProblems.UnprocessableEntity("root", ErrorCode.PrinterDeviceNameUnavailable,
                 "The printer did not return a valid name."));
     }
-
-    private static FlashForgeDetail? ReadDetail(GatewayHttpResult? result) =>
-        FlashForgeResponse.Read(result) is { Code: 0, Detail: { } detail } &&
-        detail.Pid is null or FlashForgeDiscovery.Adventurer5MProductId ? detail : null;
 
     private Task<bool> HasGatewayAsync(Guid warehouseId, Guid gatewayId, CancellationToken ct) =>
         db.WarehouseGateways.AnyAsync(row => row.Id == gatewayId && row.WarehouseId == warehouseId, ct);

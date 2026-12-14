@@ -1,9 +1,10 @@
-import {useState} from "react";
+import {useEffect, useState} from "react";
 import {
   Alert,
   Autocomplete,
   Box,
   Button,
+  Chip,
   IconButton,
   Link,
   Stack,
@@ -13,6 +14,7 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
@@ -51,6 +53,8 @@ import {errorCodeMessages, extractErrorMessage} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
 import PrinterDialog, {type PrinterFormTarget} from "./PrinterDialog";
 import PrinterDiscoveryDialog, {type PrinterDiscoveryTarget} from "./PrinterDiscoveryDialog";
+import {formatStatusTime} from "./statusTime";
+import {useRealtimeStatusRefresh} from "./useRealtimeStatusRefresh";
 import WarehouseGatewaysDrawer from "./WarehouseGatewaysDrawer";
 
 const COLUMN_COUNT = 5;
@@ -59,19 +63,17 @@ const connectionLabels: Record<PrinterConnectionStatus, string> = {
   unmanaged: "Без телеметрии",
   notConfigured: "Не подключён",
   gatewayOffline: "Шлюз недоступен",
-  gatewayBusy: "Шлюз занят",
   printerUnavailable: "Принтер недоступен",
   online: "На связи",
 };
 
-const connectionColors: Record<PrinterConnectionStatus, string> = {
-  unmanaged: "text.disabled",
-  notConfigured: "text.disabled",
-  gatewayOffline: "warning.main",
-  gatewayBusy: "warning.main",
-  printerUnavailable: "warning.main",
-  online: "success.main",
-};
+const connectionColors = {
+  unmanaged: "default",
+  notConfigured: "default",
+  gatewayOffline: "warning",
+  printerUnavailable: "warning",
+  online: "success",
+} as const satisfies Record<PrinterConnectionStatus, "default" | "warning" | "success">;
 
 const activityLabels: ReadonlyMap<string, string> = new Map([
   ["ready", "Готов к печати"],
@@ -95,6 +97,7 @@ const activityLabels: ReadonlyMap<string, string> = new Map([
 const activeJobStates = new Set(["preparing", "printing", "pausing", "pause", "canceling"]);
 
 function PrintersPage() {
+  const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<PrinterFormTarget | null>(null);
   const [gatewayTarget, setGatewayTarget] = useState<{warehouseId: string | null} | null>(null);
   const [discovery, setDiscovery] = useState<PrinterDiscoveryTarget | null>(null);
@@ -113,17 +116,24 @@ function PrintersPage() {
   );
   const printers = useQuery(printersGetAllOptions({query: fetchParams}));
   const printerIds = printers.data?.items.map((printer) => printer.id).sort() ?? [];
+  const {isWatching} = useRealtimeStatusRefresh(
+    "printer",
+    printerIds,
+    byOperation("printersGetStatuses"),
+  );
   const statuses = useQuery({
     ...printersGetStatusesOptions({query: {id: printerIds}}),
     enabled: printerIds.length > 0,
-    refetchInterval: (query) =>
-      query.state.data?.some((status) => status.connection === "gatewayBusy") ? 7000 : 10000,
+    refetchInterval: (query) => (isWatching && query.state.status !== "error" ? false : 30_000),
     retry: false,
     meta: {suppressGlobalError: true, suppressGlobalNotFound: true},
   });
-  const statusesByPrinter = new Map(
-    statuses.isError ? [] : statuses.data?.map((status) => [status.id, status] as const),
-  );
+  const statusesByPrinter = new Map(statuses.data?.map((status) => [status.id, status] as const));
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 5_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const warehouseQuery = useQuery(printersGetWarehousesOptions());
   const warehouses = warehouseQuery.data ?? [];
   const knownWarehouse = warehouses.find((warehouse) => warehouse.id === warehouseId);
@@ -137,7 +147,6 @@ function PrintersPage() {
     printPlanningManageAssigned,
     knownWarehouse?.id,
   );
-  const queryClient = useQueryClient();
   const remove = useMutation({
     ...printersDeleteMutation(),
     meta: {suppressGlobalError: true},
@@ -291,6 +300,7 @@ function PrintersPage() {
                     printer={printer}
                     status={statusesByPrinter.get(printer.id)}
                     statusPending={statuses.isPending}
+                    now={now}
                     onConnect={() => setDiscovery({warehouseId: printer.warehouseId, printer})}
                     onEdit={() => setDialog({printer, warehouseId: printer.warehouseId})}
                     onDelete={() => {
@@ -339,6 +349,7 @@ function PrinterRow({
   printer,
   status,
   statusPending,
+  now,
   onEdit,
   onDelete,
   onConnect,
@@ -346,6 +357,7 @@ function PrinterRow({
   printer: PrinterDto;
   status: PrinterStatusDto | undefined;
   statusPending: boolean;
+  now: number;
   onEdit: () => void;
   onDelete: () => void;
   onConnect: () => void;
@@ -383,7 +395,7 @@ function PrinterRow({
       </TableCell>
       <TableCell sx={{display: {xs: "none", sm: "table-cell"}}}>{printer.warehouseName}</TableCell>
       <TableCell>
-        <PrinterStatus printer={printer} status={status} pending={statusPending} />
+        <PrinterStatus printer={printer} status={status} pending={statusPending} now={now} />
       </TableCell>
       <TableCell align="right" padding="none">
         {canEdit && (
@@ -418,18 +430,36 @@ function PrinterStatus({
   printer,
   status,
   pending,
+  now,
 }: {
   printer: PrinterDto;
   status: PrinterStatusDto | undefined;
   pending: boolean;
+  now: number;
 }) {
-  const connection =
-    printer.type === "unmanaged"
+  const connection = status
+    ? status.connection
+    : printer.type === "unmanaged"
       ? "unmanaged"
       : !printer.gatewayId
         ? "notConfigured"
-        : status?.connection;
+        : null;
   const run = status?.wmsRun;
+  const observedAt = status?.observedAt;
+  const staleAfter = run?.tracksPrinterTelemetry && run.status === "printing" ? 30_000 : 90_000;
+  const stale =
+    (connection === "online" || connection === "printerUnavailable") &&
+    (status?.previouslyObserved || (observedAt && now - Date.parse(observedAt) > staleAfter));
+  const connectionLabel = connection
+    ? connectionLabels[connection]
+    : pending
+      ? "Загрузка статуса…"
+      : "Нет данных";
+  const statusTime = observedAt
+    ? `Статус получен ${formatStatusTime(observedAt)}`
+    : connection === "unmanaged" || connection === "notConfigured"
+      ? "Статус по настройкам принтера"
+      : "Время получения статуса неизвестно";
   const activity = status?.activity;
   const activityLabel =
     connection === "online"
@@ -503,22 +533,14 @@ function PrinterStatus({
             {taskSubtitle}
           </Typography>
         )}
-        <Typography variant="caption" color="text.secondary">
-          <Box
-            component="span"
-            aria-hidden
-            sx={{
-              display: "inline-block",
-              width: 6,
-              height: 6,
-              borderRadius: "50%",
-              bgcolor: connection ? connectionColors[connection] : "text.disabled",
-              verticalAlign: "0.12em",
-              mr: 0.625,
-            }}
+        <Tooltip title={statusTime} describeChild>
+          <Chip
+            size="small"
+            color={stale ? "warning" : connection ? connectionColors[connection] : "default"}
+            label={stale ? `${connectionLabel} · устарело` : connectionLabel}
+            tabIndex={0}
           />
-          {connection ? connectionLabels[connection] : pending ? "Проверяем связь…" : "Нет данных"}
-        </Typography>
+        </Tooltip>
       </Stack>
       {bedOccupied && fileTask}
     </Stack>

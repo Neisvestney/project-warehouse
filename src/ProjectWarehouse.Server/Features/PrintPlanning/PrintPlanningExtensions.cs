@@ -24,6 +24,7 @@ public static class PrintPlanningExtensions
         services.AddSingleton<GatewaySessions>();
         services.AddScoped<WarehouseGatewayCommands>();
         services.AddScoped<FlashForgeCredentials>();
+        services.AddScoped<FlashForgePrinterTelemetry>();
         services.AddScoped<IPrinterConnectionService, PrinterConnectionService>();
         services.AddScoped<IFlashForgeRunService, FlashForgeRunService>();
         if (configuration.GetValue<bool>(PrintPlanningOptions.SectionName + ":Enabled"))

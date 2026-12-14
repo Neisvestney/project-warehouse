@@ -8,4 +8,5 @@ public sealed class WarehouseGateway
     public Guid WarehouseId { get; init; }
     public string Name { get; init; } = null!;
     public string TokenHash { get; init; } = null!;
+    public DateTime? DisconnectedAt { get; set; }
 }

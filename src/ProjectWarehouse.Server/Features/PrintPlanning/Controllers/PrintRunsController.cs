@@ -13,6 +13,7 @@ using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Access;
 using ProjectWarehouse.Server.Infrastructure.ChangeLog;
 using ProjectWarehouse.Server.Infrastructure.Concurrency;
+using ProjectWarehouse.Server.Infrastructure.Realtime;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Services;
 
@@ -27,6 +28,7 @@ public sealed class PrintRunsController(
     IFlashForgeRunService flashForge,
     IPrintOutputService output,
     IEntityLockService locks,
+    IRealtimeNotifier notifier,
     IChangeLogService<PrintRunDto> changeLog) : AppControllerBase
 {
     private EntityAccessRule<PrintRun> Rule => access.For<PrintRun>();
@@ -364,6 +366,10 @@ public sealed class PrintRunsController(
 
         var dto = await FindSnapshotAsync(id, ct);
         await changeLog.CompareAndSaveToChangelog(before, dto);
+        foreach (var printerId in new[] { before, dto }
+                     .Where(snapshot => snapshot is { StartedAt: not null, BedReleasedAt: null })
+                     .Select(snapshot => snapshot!.PrinterId).Distinct())
+            await notifier.PublishEntityChangedAsync(AppEntityType.Printer, printerId, HttpContext, ct);
         return Ok(dto);
     }
 

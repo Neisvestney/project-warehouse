@@ -1,12 +1,14 @@
 using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text.Json;
+using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 
-internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILogger logger)
+internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILogger logger,
+    Func<ValueTask>? onOperationChanged = null)
 {
     private readonly Lock _gate = new();
     private readonly SemaphoreSlim _commandSlot = new(1);
@@ -16,6 +18,8 @@ internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILog
 
     public Guid WarehouseId { get; } = warehouseId;
     public bool ExtendedUpload { get; } = extendedUpload;
+    public DateTime? ConnectedAt { get; private set; }
+    public DateTime? DisconnectedAt { get; private set; }
 
     public bool IsOnline
     {
@@ -23,6 +27,24 @@ internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILog
         {
             lock (_gate)
                 return _socket is { State: WebSocketState.Open };
+        }
+    }
+
+    public (DateTime? ConnectedAt, WarehouseGatewayOperation? Operation) ReadStatus()
+    {
+        lock (_gate)
+        {
+            if (_socket is not { State: WebSocketState.Open })
+                return (null, null);
+            return (ConnectedAt, _pending?.Command switch
+            {
+                GatewayDiscoveryCommand => WarehouseGatewayOperation.DiscoverPrinters,
+                GatewayHttpCommand { Path: "/detail" } => WarehouseGatewayOperation.ReadPrinterStatus,
+                GatewayHttpCommand { Path: "/uploadGcode" } => WarehouseGatewayOperation.UploadFile,
+                GatewayHttpCommand { Path: "/printGcode" } => WarehouseGatewayOperation.StartPrint,
+                not null => WarehouseGatewayOperation.ExecuteCommand,
+                null => null,
+            });
         }
     }
 
@@ -37,6 +59,7 @@ internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILog
             }
 
             _socket = socket;
+            ConnectedAt = DateTime.UtcNow;
         }
 
         try
@@ -78,8 +101,12 @@ internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILog
         lock (_gate)
         {
             _stopped = true;
-            _socket?.Abort();
-            _socket = null;
+            if (_socket is { } socket)
+            {
+                DisconnectedAt = DateTime.UtcNow;
+                socket.Abort();
+                _socket = null;
+            }
             _pending?.Reply.TrySetResult(null);
         }
     }
@@ -131,6 +158,8 @@ internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILog
         var started = Stopwatch.GetTimestamp();
         try
         {
+            if (onOperationChanged is not null)
+                await onOperationChanged();
             var json = JsonSerializer.SerializeToUtf8Bytes(command, command.GetType(), GatewayProtocol.Json);
             await socket.SendAsync(json.AsMemory(), WebSocketMessageType.Text, true, timeout.Token);
             stage = "send body";
@@ -174,6 +203,8 @@ internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILog
         {
             lock (_gate)
                 _pending = null;
+            if (IsOnline && onOperationChanged is not null)
+                await onOperationChanged();
             logger.LogDebug("Gateway request {GatewayRequestId} ended at {GatewayStage} after {ExecutionMs} ms",
                 command.RequestId, stage, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }

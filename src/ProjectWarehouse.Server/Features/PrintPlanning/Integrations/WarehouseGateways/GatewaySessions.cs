@@ -3,12 +3,14 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using ProjectWarehouse.Server.Data;
+using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Infrastructure;
+using ProjectWarehouse.Server.Infrastructure.Realtime;
 using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 
-public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicationLifetime lifetime,
+public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicationLifetime lifetime, IRealtimeNotifier notifier,
     ILogger<GatewaySessions> logger)
 {
     private readonly ConcurrentDictionary<Guid, GatewaySession> _sessions = new();
@@ -37,7 +39,8 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
                 "A WebSocket upgrade with the warehouse-gateway.v1 subprotocol is required.");
 
         var extendedUpload = context.Request.Headers["X-Warehouse-Gateway-Upload-Timeout"] == "900000";
-        var session = new GatewaySession(gateway.WarehouseId, extendedUpload, logger);
+        var session = new GatewaySession(gateway.WarehouseId, extendedUpload, logger,
+            () => NotifyGatewayChangedAsync(gateway.Id));
         if (!_sessions.TryAdd(gateway.Id, session))
             return AppProblems.Conflict(ErrorCode.WarehouseGatewayBusy, "The gateway already has a connection.");
 
@@ -55,14 +58,50 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
             });
             logger.LogInformation("Gateway {GatewayId} connected for warehouse {WarehouseId}", gateway.Id, gateway.WarehouseId);
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
-            await session.RunAsync(socket, stop.Token);
+            var receiving = session.RunAsync(socket, stop.Token);
+            if (session.IsOnline)
+                await NotifyConnectionChangedAsync(gateway.Id, null);
+            await receiving;
             return null;
         }
         finally
         {
             _sessions.TryRemove(gateway.Id, out _);
             logger.LogInformation("Gateway {GatewayId} session closed for warehouse {WarehouseId}", gateway.Id, gateway.WarehouseId);
+            if (session.DisconnectedAt is { } disconnectedAt)
+                await NotifyConnectionChangedAsync(gateway.Id, disconnectedAt);
         }
+    }
+
+    private ValueTask NotifyGatewayChangedAsync(Guid id) =>
+        notifier.PublishEntityChangedAsync(AppEntityType.WarehouseGateway, id, httpContext: null);
+
+    private async Task NotifyConnectionChangedAsync(Guid id, DateTime? disconnectedAt)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            if (disconnectedAt is { } time)
+            {
+                await db.WarehouseGateways.Where(gateway => gateway.Id == id &&
+                        (gateway.DisconnectedAt == null || gateway.DisconnectedAt < time))
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(gateway => gateway.DisconnectedAt, time),
+                        timeout.Token);
+            }
+
+            var printerIds = await db.PrintPrinters.Where(printer => printer.GatewayId == id)
+                .Select(printer => printer.Id).ToListAsync(timeout.Token);
+            foreach (var printerId in printerIds)
+                await notifier.PublishEntityChangedAsync(AppEntityType.Printer, printerId, httpContext: null);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not publish connection state for gateway {GatewayId}", id);
+        }
+
+        await NotifyGatewayChangedAsync(id);
     }
 
     public static string GenerateToken() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));

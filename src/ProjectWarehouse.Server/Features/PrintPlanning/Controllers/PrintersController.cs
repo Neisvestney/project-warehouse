@@ -73,7 +73,8 @@ public sealed class PrintersController(
             return error;
 
         var printers = await Rule.QueryAsync(User, AccessLevel.View, ct);
-        var visible = await printers.AsNoTracking().Where(printer => id.Contains(printer.Id)).ToListAsync(ct);
+        var visible = await printers.AsNoTracking().Include(printer => printer.Gateway)
+            .Where(printer => id.Contains(printer.Id)).ToListAsync(ct);
         return Ok(await connections.GetStatusesAsync(visible, ct));
     }
 
@@ -216,7 +217,7 @@ public sealed class PrintersController(
         {
             if (await PrinterConnectionService.IsRemoteBedOccupiedAsync(db, id, ct))
                 return Problem(PrinterConnectionService.ConnectionInUse());
-            PrinterConnectionService.ClearConnection(printer);
+            PrinterConnectionService.ClearConnection(db, printer);
         }
 
         Apply(printer, request, warehouse!);

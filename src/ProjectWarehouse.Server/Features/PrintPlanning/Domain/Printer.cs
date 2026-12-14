@@ -1,4 +1,5 @@
 using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Infrastructure;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Domain;
@@ -22,4 +23,9 @@ public sealed class Printer : IHasIdentity
     public string? Ip { get; set; }
     public string? SerialNumber { get; set; }
     public string? ProtectedCheckCode { get; set; }
+    public DateTime? StatusObservedAt { get; set; }
+    public PrinterConnectionStatus? ObservedConnection { get; set; }
+    public string? ObservedActivity { get; set; }
+    public string? ObservedFileName { get; set; }
+    public byte[]? ObservedFileHash { get; set; }
 }

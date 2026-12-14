@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
+using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Infrastructure;
 using Xunit;
 
@@ -33,6 +34,9 @@ public sealed class GatewaySessionTests
 
         var session = new GatewaySession(Guid.NewGuid(), extendedUpload: false, NullLogger.Instance);
         var receive = session.RunAsync(serverSocket, ct);
+        var (connectedAt, initialOperation) = session.ReadStatus();
+        Assert.NotNull(connectedAt);
+        Assert.Null(initialOperation);
         try
         {
             var command = new GatewayDiscoveryCommand(Guid.NewGuid(), 5000, 48899, [0], 1500);
@@ -43,6 +47,8 @@ public sealed class GatewaySessionTests
             using var json = JsonDocument.Parse(commandBytes.AsMemory(0, sent.Count));
             Assert.Equal("udp.discover", json.RootElement.GetProperty("type").GetString());
             Assert.Equal(command.RequestId, json.RootElement.GetProperty("requestId").GetGuid());
+            Assert.Equal((connectedAt, (WarehouseGatewayOperation?)WarehouseGatewayOperation.DiscoverPrinters),
+                session.ReadStatus());
 
             var next = command with { RequestId = Guid.NewGuid() };
             var probe = await session.ExecuteAsync(next, null, ct, backgroundProbe: true);
@@ -68,6 +74,7 @@ public sealed class GatewaySessionTests
                 var nextReply = $"{{\"type\":\"udp.result\",\"requestId\":\"{next.RequestId}\",\"datagrams\":[]}}";
                 await deviceSocket.SendAsync(Encoding.UTF8.GetBytes(nextReply).AsMemory(), WebSocketMessageType.Text, true, ct);
                 Assert.Null((await queued).Error);
+                Assert.Equal((connectedAt, (WarehouseGatewayOperation?)null), session.ReadStatus());
             }
             else
             {
@@ -81,5 +88,7 @@ public sealed class GatewaySessionTests
             session.Stop();
             await receive;
         }
+        Assert.Equal((null, null), session.ReadStatus());
+        Assert.True(session.DisconnectedAt >= connectedAt);
     }
 }

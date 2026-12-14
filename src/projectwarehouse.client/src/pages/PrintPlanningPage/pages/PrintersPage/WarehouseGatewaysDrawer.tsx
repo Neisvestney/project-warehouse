@@ -25,7 +25,11 @@ import {
   warehouseGatewaysRevokeMutation,
 } from "@/api/@tanstack/react-query.gen";
 import {warehouseGatewaysRegister} from "@/api/sdk.gen";
-import type {RegisteredWarehouseGateway, WarehouseGatewayDto} from "@/api/types.gen";
+import type {
+  RegisteredWarehouseGateway,
+  WarehouseGatewayDto,
+  WarehouseGatewayOperation,
+} from "@/api/types.gen";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import CopyableText from "@/components/CopyableText";
 import {FormTextField} from "@/components/form/FormTextField";
@@ -35,6 +39,8 @@ import {useRhfApiErrors} from "@/hooks/useRhfApiErrors";
 import {copyToClipboard} from "@/utils/clipboardUtils";
 import {extractErrorMessage} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
+import {formatStatusTime} from "./statusTime";
+import {useRealtimeStatusRefresh} from "./useRealtimeStatusRefresh";
 
 interface DrawerProps {
   target: {warehouseId: string | null} | null;
@@ -42,6 +48,14 @@ interface DrawerProps {
 }
 
 const inlineError = {suppressGlobalError: true, suppressGlobalNotFound: true};
+
+const operationLabels: Record<WarehouseGatewayOperation, string> = {
+  discoverPrinters: "Ищет принтеры",
+  readPrinterStatus: "Проверяет статус принтера",
+  uploadFile: "Загружает файл на принтер",
+  startPrint: "Запускает печать",
+  executeCommand: "Выполняет команду",
+};
 
 export default function WarehouseGatewaysDrawer({target, onClose}: DrawerProps) {
   const [shown, release] = useRetainedValue(target);
@@ -168,11 +182,17 @@ function GatewayList({
   const list = useQuery({
     ...warehouseGatewaysGetAllOptions({path}),
     enabled: open,
-    refetchInterval: 5000,
+    refetchInterval: 30_000,
     meta: inlineError,
   });
   const refreshList = () =>
     queryClient.invalidateQueries({queryKey: byOperation("warehouseGatewaysGetAll", {path})});
+  const gatewayIds = open ? (list.data?.map(({gateway}) => gateway.id) ?? []) : [];
+  useRealtimeStatusRefresh(
+    "warehouseGateway",
+    gatewayIds,
+    byOperation("warehouseGatewaysGetAll", {path}),
+  );
   const form = useForm({defaultValues: {name: ""}});
   const {setApiError} = useRhfApiErrors(form);
   const register = useMutation({
@@ -194,6 +214,7 @@ function GatewayList({
     meta: inlineError,
     onSuccess: async (_, variables) => {
       if (discover.variables?.path.id === variables.path.id) discover.reset();
+      void queryClient.invalidateQueries({queryKey: byOperation("printersGetAll")});
       await refreshList();
       setRevoking(null);
     },
@@ -217,9 +238,10 @@ function GatewayList({
       {list.isSuccess && !list.data.length && (
         <Typography color="text.secondary">На этом складе пока нет шлюзов</Typography>
       )}
-      {list.data?.map(({gateway, isOnline}) => {
+      {list.data?.map(({gateway, isOnline, connectedAt, disconnectedAt, operation}) => {
         const searched = discover.variables?.path.id === gateway.id;
         const addresses = searched ? [...new Set(discover.data?.map(({ip}) => ip))] : [];
+        const since = isOnline ? connectedAt : disconnectedAt;
         return (
           <Paper key={gateway.id} variant="outlined" sx={{p: 1.5}}>
             <Stack spacing={1}>
@@ -235,6 +257,18 @@ function GatewayList({
                   label={isOnline ? "В сети" : "Не в сети"}
                 />
               </Stack>
+              {(since || operation) && (
+                <Stack spacing={0.25}>
+                  {since && (
+                    <Typography variant="caption" color="text.secondary">
+                      {isOnline ? "Подключён" : "Связь прервана"} {formatStatusTime(since)}
+                    </Typography>
+                  )}
+                  {operation && (
+                    <Typography variant="body2">{operationLabels[operation]}</Typography>
+                  )}
+                </Stack>
+              )}
               <Stack direction="row" spacing={1} useFlexGap sx={{flexWrap: "wrap"}}>
                 <Button
                   size="small"

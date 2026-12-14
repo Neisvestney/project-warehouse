@@ -28,6 +28,7 @@ public sealed class WarehouseGatewaysController(
     EntityAccessRegistry access,
     GatewaySessions sessions,
     WarehouseGatewayCommands commands,
+    IEntityLockService locks,
     IChangeLogService<WarehouseGatewayDto> changeLog,
     IRealtimeNotifier notifier) : AppControllerBase
 {
@@ -47,10 +48,17 @@ public sealed class WarehouseGatewaysController(
 
         var gateways = await db.WarehouseGateways.Where(gateway => gateway.WarehouseId == warehouseId)
             .OrderBy(gateway => gateway.Name).ThenBy(gateway => gateway.Id)
-            .Select(gateway => new WarehouseGatewayDto(gateway.Id, gateway.WarehouseId, gateway.Name))
+            .Select(gateway => new
+            {
+                Gateway = new WarehouseGatewayDto(gateway.Id, gateway.WarehouseId, gateway.Name),
+                gateway.DisconnectedAt,
+            })
             .ToListAsync(ct);
-        return Ok(gateways.Select(gateway =>
-            new WarehouseGatewayStatus(gateway, sessions.Find(warehouseId, gateway.Id)?.IsOnline == true)).ToArray());
+        return Ok(gateways.Select(row =>
+        {
+            var (connectedAt, operation) = sessions.Find(warehouseId, row.Gateway.Id)?.ReadStatus() ?? default;
+            return new WarehouseGatewayStatus(row.Gateway, connectedAt != null, connectedAt, row.DisconnectedAt, operation);
+        }).ToArray());
     }
 
     /// <summary>Register a device and issue a token displayed only in this response.</summary>
@@ -106,9 +114,14 @@ public sealed class WarehouseGatewaysController(
         {
             deleted = await db.Database.ExecuteInTransactionAsync("warehouse_gateway.revoke", async () =>
             {
+                await locks.LockAsync<WarehouseGateway>(id, CancellationToken.None);
+                var printerIds = await db.PrintPrinters.Where(printer => printer.GatewayId == id)
+                    .Select(printer => printer.Id).ToListAsync();
                 if (await query.ExecuteDeleteAsync() == 0)
                     return false;
                 await changeLog.CompareAndSaveToChangelog(before, null);
+                foreach (var printerId in printerIds)
+                    await notifier.PublishEntityChangedAsync(AppEntityType.Printer, printerId, httpContext: null);
                 return true;
             }, CancellationToken.None);
         }

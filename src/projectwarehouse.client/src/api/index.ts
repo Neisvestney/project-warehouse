@@ -2184,6 +2184,7 @@ export type {
   WarehouseCountDto,
   WarehouseDto,
   WarehouseGatewayDto,
+  WarehouseGatewayOperation,
   WarehouseGatewaysDetailData,
   WarehouseGatewaysDetailError,
   WarehouseGatewaysDetailErrors,

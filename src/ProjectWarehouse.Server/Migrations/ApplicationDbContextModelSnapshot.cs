@@ -3036,6 +3036,18 @@ namespace ProjectWarehouse.Server.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("ObservedActivity")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("ObservedConnection")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("ObservedFileHash")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("ObservedFileName")
+                        .HasColumnType("text");
+
                     b.Property<int?>("PreparationMinutes")
                         .HasColumnType("integer");
 
@@ -3045,6 +3057,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<string>("SerialNumber")
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime?>("StatusObservedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("Type")
                         .HasColumnType("integer");
@@ -3069,6 +3084,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("DisconnectedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Name")
                         .IsRequired()

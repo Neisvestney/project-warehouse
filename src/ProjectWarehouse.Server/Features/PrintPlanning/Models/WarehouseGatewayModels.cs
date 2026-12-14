@@ -15,7 +15,17 @@ public sealed record WarehouseGatewayDto(Guid Id, Guid WarehouseId, string Name)
 
 public sealed record RegisteredWarehouseGateway(WarehouseGatewayDto Gateway, string Token);
 
-public sealed record WarehouseGatewayStatus(WarehouseGatewayDto Gateway, bool IsOnline);
+public sealed record WarehouseGatewayStatus(WarehouseGatewayDto Gateway, bool IsOnline,
+    DateTime? ConnectedAt, DateTime? DisconnectedAt, WarehouseGatewayOperation? Operation);
+
+public enum WarehouseGatewayOperation
+{
+    DiscoverPrinters = 0,
+    ReadPrinterStatus = 1,
+    UploadFile = 2,
+    StartPrint = 3,
+    ExecuteCommand = 4,
+}
 
 public sealed record GatewayPrinterRequest
 {
