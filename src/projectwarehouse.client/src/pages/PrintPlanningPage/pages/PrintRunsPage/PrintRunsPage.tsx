@@ -4,6 +4,7 @@ import {
   Autocomplete,
   Button,
   Chip,
+  IconButton,
   MenuItem,
   Stack,
   Table,
@@ -12,10 +13,12 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import BlockIcon from "@mui/icons-material/Block";
+import ViewTimelineOutlinedIcon from "@mui/icons-material/ViewTimelineOutlined";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {useSnackbar} from "notistack";
 import {Link} from "react-router";
@@ -124,6 +127,7 @@ export default function PrintRunsPage() {
     count: number;
     failures: {id: string; label: string; message: string}[];
   } | null>(null);
+  const [runId, setRunId] = useSyncedWithQueryState("runId", parseId, (value) => value);
   const [warehouseId, setWarehouseId] = useSyncedWithQueryState(
     "warehouseId",
     parseId,
@@ -141,15 +145,17 @@ export default function PrintRunsPage() {
     {},
     [],
     {
+      runId: runId ?? undefined,
       warehouseId: warehouseId ?? undefined,
       printerId: printerId ?? undefined,
       status: status ?? undefined,
       search: searchTerm || undefined,
     },
-    [warehouseId, printerId, status, searchTerm],
+    [runId, warehouseId, printerId, status, searchTerm],
   );
+  const page = runId ? 1 : pagination.page;
   const runs = useQuery({
-    ...printRunsGetAllOptions({query: pagination.fetchParams}),
+    ...printRunsGetAllOptions({query: {...pagination.fetchParams, page}}),
     refetchInterval: (query) =>
       status === "assigned" ||
       query.state.data?.items.some((run) => run.tracksPrinterTelemetry && !run.outcome)
@@ -159,7 +165,8 @@ export default function PrintRunsPage() {
   });
   const selection = useSelectedItems(getRunId, runs.data?.items);
   const settledRuns = useSettledValue(runs.data, runs.isFetching);
-  const filterCount = Number(!!warehouseId) + Number(!!printerId) + Number(!!status);
+  const filterCount =
+    Number(!!runId) + Number(!!warehouseId) + Number(!!printerId) + Number(!!status);
   const listStats = [
     {
       key: "total",
@@ -213,6 +220,7 @@ export default function PrintRunsPage() {
   const searchTokens = toSearchTokens(searchTerm);
   const hiddenCount = selection.selectedItems.filter(
     (run) =>
+      (runId && run.id !== runId) ||
       (warehouseId && run.warehouseId !== warehouseId) ||
       (printerId && run.printerId !== printerId) ||
       (status && run.status !== status) ||
@@ -345,7 +353,19 @@ export default function PrintRunsPage() {
       </PageGenericHeader>
       <FiltersBar
         activeCount={filterCount}
+        actions={
+          runId && (
+            <Chip
+              label="Отображается конкретный прогон"
+              size="small"
+              color="primary"
+              variant="outlined"
+              onDelete={() => setRunId(null)}
+            />
+          )
+        }
         onReset={() => {
+          setRunId(null);
           setWarehouseId(null);
           setPrinterId(null);
           setStatus(null);
@@ -448,7 +468,7 @@ export default function PrintRunsPage() {
         <DataTableContainer
           isFetching={runs.isFetching}
           count={runs.data?.total ?? 0}
-          page={pagination.page}
+          page={page}
           onPageChange={pagination.setPage}
           rowsPerPage={pagination.pageSize}
           onRowsPerPageChange={pagination.setPageSize}
@@ -493,7 +513,13 @@ export default function PrintRunsPage() {
               ) : (
                 <TableRowEmpty
                   colSpan={canManage ? 2 : 1}
-                  message={filterCount || searchTerm ? "Прогоны не найдены" : "Прогонов пока нет"}
+                  message={
+                    runId
+                      ? "Прогон не найден"
+                      : filterCount || searchTerm
+                        ? "Прогоны не найдены"
+                        : "Прогонов пока нет"
+                  }
                 />
               )}
             </TableBody>
@@ -618,6 +644,10 @@ function RunRow({
   onAction: (action: RunAction) => void;
   onInspect: () => void;
 }) {
+  const scheduleLink = {
+    to: `/print-planning/schedule?warehouseId=${run.warehouseId}&runId=${run.id}`,
+    state: {scrollToRun: true},
+  };
   const canEdit = useHasWarehousePermission(
     printPlanningManage,
     printPlanningManageAssigned,
@@ -711,12 +741,18 @@ function RunRow({
       </Stack>
       <Stack direction="row" sx={{flexWrap: "wrap"}} useFlexGap spacing={0.5}>
         <PrintGCodeButton versionId={run.plateVersionId} fileName={run.fileName} />
-        {canEdit && run.remotePrinterError && (
-          <Button
-            size="small"
+        <Tooltip title="Показать прогон в расписании">
+          <IconButton
             component={Link}
-            to={`/print-planning/schedule?warehouseId=${run.warehouseId}&runId=${run.id}`}
+            {...scheduleLink}
+            size="small"
+            aria-label="Показать прогон в расписании"
           >
+            <ViewTimelineOutlinedIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        {canEdit && run.remotePrinterError && (
+          <Button size="small" component={Link} {...scheduleLink}>
             К сверке в расписании
           </Button>
         )}
@@ -728,15 +764,6 @@ function RunRow({
         {canEdit && isPending && !run.plannedStartAt && (
           <Button size="small" onClick={onEdit}>
             Изменить назначение
-          </Button>
-        )}
-        {canEdit && isPending && run.plannedStartAt && (
-          <Button
-            size="small"
-            component={Link}
-            to={`/print-planning/schedule?warehouseId=${run.warehouseId}&runId=${run.id}`}
-          >
-            Открыть расписание
           </Button>
         )}
         {canEdit &&

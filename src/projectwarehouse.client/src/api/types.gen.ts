@@ -7722,6 +7722,7 @@ export type PrintRunsGetAllData = {
   body?: never;
   path?: never;
   query?: {
+    runId?: string;
     warehouseId?: string;
     printerId?: string;
     status?: PrintRunStatus;

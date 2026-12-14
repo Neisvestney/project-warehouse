@@ -14,7 +14,13 @@ type Props = {
 };
 
 export default function PrintTimeline({board, selected, onSelect}: Props) {
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useState(() => {
+    const slot = board.runs.find(({run}) => run.id === selected)?.slot;
+    if (!slot) return 0;
+    const start = Date.parse(slot.startAt);
+    const day = board.dayBoundaries.findIndex((boundary) => Date.parse(boundary) > start) - 1;
+    return Math.max(0, day);
+  });
   const [days, setDays] = useState(1);
   const maxDay = board.dayBoundaries.length - 1;
   const endDay = Math.min(offset + days, maxDay);
@@ -125,6 +131,7 @@ export default function PrintTimeline({board, selected, onSelect}: Props) {
             {unscheduled.map((row) => (
               <Chip
                 key={row.run.id}
+                id={`print-timeline-run-${row.run.id}`}
                 label={`${row.run.plateName} · v${row.run.plateVersionNumber}`}
                 onClick={() => onSelect(row.run.id)}
                 variant={selected === row.run.id ? "filled" : "outlined"}
@@ -252,6 +259,7 @@ function Row({printer, runs, selected, onSelect, board, start, end, now, ticks}:
             >
               <Box
                 component="button"
+                id={`print-timeline-run-${run.id}`}
                 type="button"
                 onClick={() => onSelect(run.id)}
                 aria-pressed={selected === run.id}

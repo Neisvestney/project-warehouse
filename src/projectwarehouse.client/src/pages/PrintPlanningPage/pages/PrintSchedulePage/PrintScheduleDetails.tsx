@@ -20,7 +20,7 @@ export default function PrintScheduleDetails({board, warehouseId, selected, onMo
   return (
     <Stack spacing={2} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
       {selected && (
-        <Stack spacing={1}>
+        <Stack id={`print-schedule-details-${selected.run.id}`} spacing={1}>
           <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
             <Typography variant="h6">
               {selected.run.plateName} · версия {selected.run.plateVersionNumber}

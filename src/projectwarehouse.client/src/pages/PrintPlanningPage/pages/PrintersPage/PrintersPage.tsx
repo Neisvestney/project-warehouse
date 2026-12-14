@@ -474,7 +474,7 @@ function PrinterStatus({
       {run ? (
         <Link
           component={RouterLink}
-          to={`/print-planning/schedule?warehouseId=${printer.warehouseId}&runId=${run.id}`}
+          to={`/print-planning/runs?runId=${run.id}`}
           variant="body2"
           color="text.primary"
           underline="hover"

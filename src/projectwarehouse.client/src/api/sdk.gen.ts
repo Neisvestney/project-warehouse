@@ -1804,7 +1804,7 @@ export const printProductRecipesSave = <ThrowOnError extends boolean = false>(
 /**
  * List manual print runs in the caller's warehouses.
  *
- * Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.
+ * Filter by runId to list a specific run. Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.
  */
 export const printRunsGetAll = <ThrowOnError extends boolean = false>(
   options?: Options<PrintRunsGetAllData, ThrowOnError>,

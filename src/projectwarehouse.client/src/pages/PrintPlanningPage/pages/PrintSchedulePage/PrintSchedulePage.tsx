@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {
   Alert,
   Autocomplete,
@@ -15,6 +15,7 @@ import {
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {useSnackbar} from "notistack";
+import {useLocation, useNavigationType} from "react-router";
 import {
   printRunsConfirmNotStartedMutation,
   printRunsReleaseBedMutation,
@@ -61,6 +62,14 @@ export default function PrintSchedulePage() {
       value && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value) ? value.toLowerCase() : null,
     (value) => value,
   );
+  const [selectedId, setSelectedId] = useSyncedWithQueryState(
+    "runId",
+    (value) => value,
+    (value) => value,
+  );
+  const {key, state} = useLocation();
+  const navigationType = useNavigationType();
+  const scrollKey = navigationType === "PUSH" && state?.scrollToRun === true ? key : null;
   const warehouses = useQuery({
     ...printersGetWarehousesOptions(),
     meta: {suppressGlobalError: true},
@@ -116,7 +125,10 @@ export default function PrintSchedulePage() {
           loading={warehouses.isPending}
           getOptionLabel={(option) => option.name}
           getOptionKey={(option) => option.id}
-          onChange={(_, option) => setWarehouseId(option?.id ?? null)}
+          onChange={(_, option) => {
+            setWarehouseId(option?.id ?? null);
+            setSelectedId(null);
+          }}
           noOptionsText="Нет доступных складов"
           loadingText="Загрузка…"
           renderInput={(params) => <TextField {...params} size="small" label="Склад" />}
@@ -133,12 +145,30 @@ export default function PrintSchedulePage() {
           {options.length ? "Выберите доступный склад" : "Нет доступных складов"}
         </Alert>
       )}
-      {selected && <WarehouseSchedule key={selected.id} warehouseId={selected.id} />}
+      {selected && (
+        <WarehouseSchedule
+          key={selected.id}
+          warehouseId={selected.id}
+          selectedId={selectedId}
+          setSelectedId={setSelectedId}
+          scrollKey={scrollKey}
+        />
+      )}
     </Stack>
   );
 }
 
-function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
+function WarehouseSchedule({
+  warehouseId,
+  selectedId,
+  setSelectedId,
+  scrollKey,
+}: {
+  warehouseId: string;
+  selectedId: string | null;
+  setSelectedId: (id: string) => void;
+  scrollKey: string | null;
+}) {
   const client = useQueryClient();
   const {enqueueSnackbar} = useSnackbar();
   const isPhone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
@@ -153,17 +183,22 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
     refetchInterval: 20000,
     meta: {suppressGlobalError: true},
   });
-  const [selectedId, setSelectedId] = useSyncedWithQueryState(
-    "runId",
-    (value) => value,
-    (value) => value,
-  );
   const [moving, setMoving] = useState<PrintScheduleRun | null>(null);
   const [settings, setSettings] = useState<WarehousePrintSettings | null>(null);
   const [proposal, setProposal] = useState<Proposed | null>(null);
   const [showProposal, setShowProposal] = useState(true);
   const [action, setAction] = useState<CurrentAction | null>(null);
   const [inspecting, setInspecting] = useState<PrintRunDto | null>(null);
+  const scrolledKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selectedId || !scrollKey || scrolledKey.current === scrollKey || !schedule.data) return;
+    const target =
+      document.getElementById(`print-timeline-run-${selectedId}`) ??
+      document.getElementById(`print-schedule-details-${selectedId}`);
+    if (!target) return;
+    scrolledKey.current = scrollKey;
+    target.scrollIntoView({block: "center", inline: "center"});
+  }, [schedule.data, scrollKey, selectedId]);
   const preview = useMutation({
     ...printSchedulesPreviewMutation(),
     meta: {suppressGlobalError: true},
@@ -305,6 +340,7 @@ function WarehouseSchedule({warehouseId}: {warehouseId: string}) {
   return (
     <>
       {schedule.isRefetchError && <Alert severity="warning">Не удалось обновить расписание</Alert>}
+      {selectedId && !selected && <Alert severity="info">Прогон отсутствует в расписании</Alert>}
       {!actual.isWorkScheduleConfigured && (
         <Alert severity="info">Задайте рабочий график склада для подбора слотов</Alert>
       )}

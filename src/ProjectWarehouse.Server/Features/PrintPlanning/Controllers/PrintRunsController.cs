@@ -32,10 +32,11 @@ public sealed class PrintRunsController(
     private EntityAccessRule<PrintRun> Rule => access.For<PrintRun>();
 
     /// <summary>List manual print runs in the caller's warehouses.</summary>
-    /// <remarks>Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.</remarks>
+    /// <remarks>Filter by runId to list a specific run. Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.</remarks>
     [HttpGet]
     [ProducesResponseType<PaginatedWithMeta<PrintRunDto, PrintRunListMeta>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAll(
+        [FromQuery] Guid? runId,
         [FromQuery] Guid? warehouseId,
         [FromQuery] Guid? printerId,
         [FromQuery] PrintRunStatus? status,
@@ -58,6 +59,8 @@ public sealed class PrintRunsController(
             .Select(group => new PrintRunPrinterOption(group.Key.PrinterId, group.Key.Name,
                 group.Select(row => row.WarehouseName).ToArray())).ToArray();
 
+        if (runId is { } id)
+            runs = runs.Where(run => run.Id == id);
         if (printerId is { } printer)
             runs = runs.Where(run => run.PrinterId == printer);
         if (status is { } state)

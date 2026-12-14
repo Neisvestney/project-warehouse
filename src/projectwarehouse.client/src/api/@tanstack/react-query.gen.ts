@@ -3135,7 +3135,7 @@ export const printRunsGetAllQueryKey = (options?: Options<PrintRunsGetAllData>) 
 /**
  * List manual print runs in the caller's warehouses.
  *
- * Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.
+ * Filter by runId to list a specific run. Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.
  */
 export const printRunsGetAllOptions = (options?: Options<PrintRunsGetAllData>) =>
   queryOptions<
@@ -3163,7 +3163,7 @@ export const printRunsGetAllInfiniteQueryKey = (
 /**
  * List manual print runs in the caller's warehouses.
  *
- * Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.
+ * Filter by runId to list a specific run. Summary counts apply to all matching runs. Printer options come from runs in the selected warehouse scope.
  */
 export const printRunsGetAllInfiniteOptions = (options?: Options<PrintRunsGetAllData>) => {
   const opts = infiniteQueryOptions<
