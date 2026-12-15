@@ -40,6 +40,7 @@ import {
   printRunsUpdateWithGCodeMutation,
   printersCreateMutation,
   printersGetWarehousesOptions,
+  printSchedulesGetOptions,
 } from "@/api/@tanstack/react-query.gen";
 import type {PrintRunDto, PrintRunOutcome, PrintRunStatus} from "@/api/types.gen";
 import AppBreadcrumbs from "@/components/AppBreadcrumbs";
@@ -140,6 +141,24 @@ function PrintRunSearch({search, onChange}: {search: string; onChange: (value: s
 export default function PrintRunsPage() {
   const [assignment, setAssignment] = useState<{run: PrintRunDto | null} | null>(null);
   const [actionTarget, setActionTarget] = useState<ActionTarget | null>(null);
+  const startWarehouseId =
+    actionTarget?.action === "start" || actionTarget?.action === "startRemote"
+      ? actionTarget.run.warehouseId
+      : null;
+  const startSchedule = useQuery({
+    ...printSchedulesGetOptions({path: {warehouseId: startWarehouseId ?? ""}}),
+    enabled: Boolean(startWarehouseId),
+    refetchInterval: startWarehouseId ? 3000 : false,
+    meta: {suppressGlobalError: true},
+  });
+  const startBlockedReason = startWarehouseId
+    ? startSchedule.isPending
+      ? "Проверяем расписание."
+      : !startSchedule.isError &&
+          (startSchedule.data?.autoPlan?.isPending || startSchedule.data?.autoPlan?.isRunning)
+        ? "Запуск будет доступен после пересчёта расписания."
+        : undefined
+    : undefined;
   const [inspecting, setInspecting] = useState<PrintRunDto | null>(null);
   const [cancelTargets, setCancelTargets] = useState<PrintRunDto[] | null>(null);
   const [cancelResult, setCancelResult] = useState<{
@@ -351,7 +370,7 @@ export default function PrintRunsPage() {
     start.isPending || startRemote.isPending || release.isPending || setOutcome.isPending;
 
   function confirmAction() {
-    if (!actionTarget) return;
+    if (!actionTarget || startBlockedReason) return;
     const {
       action,
       run: {id, printerId, plateVersionId, gCodeFileId, startedAt},
@@ -638,7 +657,9 @@ export default function PrintRunsPage() {
         onClose={() => setActionTarget(null)}
         onConfirm={confirmAction}
         isPending={savingAction}
+        confirmDisabled={Boolean(startBlockedReason)}
       >
+        {startBlockedReason && <Alert severity="info">{startBlockedReason}</Alert>}
         {actionTarget && <RunActionMessage {...actionTarget} />}
       </ConfirmDialog>
       <PrintInspectionDialog

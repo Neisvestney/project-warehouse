@@ -3569,7 +3569,8 @@ export const printRunsUpdateWithGCodeMutation = (
  *
  * Start the physical printer only after a successful response. Returns 409 `printRunAssignmentChanged`
  * if the printer or plate version differs, `printRunInvalidState` if the run has already started or ended,
- * or `printPrinterBedOccupied` until the previous run's bed has been released.
+ * `printPrinterBedOccupied` until the previous run's bed has been released, or
+ * `printScheduleReplanning` while the schedule is pending or being recalculated.
  */
 export const printRunsStartMutation = (
   options?: Partial<Options<PrintRunsStartData>>,
@@ -3597,7 +3598,8 @@ export const printRunsStartMutation = (
  * 202 reserves the printer bed and schedules preparation. The run reports preparation errors
  * and whether the printer confirmed the start. Returns 409 `printRunAssignmentChanged` if the printer
  * or plate version differs, `printPrinterBedOccupied` for an occupied bed, or `printRunInvalidState`
- * when remote start is unavailable. An uncertain dispatch keeps the bed reserved for reconciliation.
+ * when remote start is unavailable. Returns `printScheduleReplanning` while the schedule is pending or
+ * being recalculated. An uncertain dispatch keeps the bed reserved for reconciliation.
  */
 export const printRunsStartRemoteMutation = (
   options?: Partial<Options<PrintRunsStartRemoteData>>,

@@ -77,6 +77,7 @@ export const errorCodeMessages: Record<ErrorCode, string> = {
   printRunInvalidState: "Действие недоступно в текущем состоянии прогона",
   printRunAssignmentChanged:
     "Принтер или версия нарезки изменились. Откройте диалог запуска заново.",
+  printScheduleReplanning: "Запуск будет доступен после пересчёта расписания.",
   printPrinterBedOccupied: "Стол занят. Подтвердите его освобождение в предыдущем прогоне",
   warehouseHasPrintRuns: "Нельзя удалить склад с историей прогонов",
   printProductRecipeNotFound: "Состав товара не задан",

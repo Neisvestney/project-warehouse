@@ -5,12 +5,24 @@ using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Access;
+using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
 internal sealed partial class PrintScheduleService
 {
     private const int HistoryDays = 7;
+
+    public async Task<AppProblemDetails?> CheckStartDuringReplanAsync(Guid warehouseId, CancellationToken ct)
+    {
+        var status = autoPlanState.Read(warehouseId).Status;
+        if (!status.HasError && !status.IsRunning &&
+            await LoadAsync(warehouseId, Minute(DateTime.UtcNow), ct) is { } source)
+            status = AutoPlanStatus(source);
+        return status is { IsRunning: true } or { IsPending: true }
+            ? AppProblems.Conflict(ErrorCode.PrintScheduleReplanning, "Wait for the print schedule to update.")
+            : null;
+    }
 
     private async Task<ScheduleSource?> LoadAsync(Guid warehouseId, DateTime asOf, CancellationToken ct,
         IReadOnlyCollection<Guid>? lockedPrinters = null, bool forForecast = false, bool includeMix = false)
@@ -72,6 +84,11 @@ internal sealed partial class PrintScheduleService
             .Select(group => new { PrinterId = group.Key, At = group.Max(run => run.BedReleasedAt!.Value) })
             .OrderBy(release => release.PrinterId)
             .ToDictionaryAsync(group => group.PrinterId, group => group.At, ct);
+        var outcomes = await db.PrintRuns.Where(run => run.WarehouseId == warehouseId && run.Outcome != null &&
+                (run.EndedAt >= startsAt || run.BedReleasedAt >= startsAt || run.InspectedAt >= startsAt))
+            .OrderBy(run => run.Id)
+            .Select(run => new PrintScheduleOutcome(run.Id, run.Outcome!.Value, run.EndedAt, run.InspectedAt))
+            .ToListAsync(ct);
         var pauseThreshold = asOf.AddMinutes(-settings.BetweenRunsMinutes);
         var recentReleases = latestReleases.Where(release => release.Value > pauseThreshold).ToDictionary();
         var mix = includeMix ? warehouse.PrintMix ?? [] : [];
@@ -98,7 +115,7 @@ internal sealed partial class PrintScheduleService
         }).ToList();
 
         return new ScheduleSource(warehouseId, zone, startsAt, endsAt, asOf, configured, periods, printers, inputs,
-            external, demand, settings, latestReleases, mix, warehouse.PrintMixRevision, warehouse.PrintMix is not null);
+            external, demand, settings, latestReleases, outcomes, mix, warehouse.PrintMixRevision, warehouse.PrintMix is not null);
     }
 
     private async Task<(bool Configured, IReadOnlyList<PrintSchedulePeriod> Periods)> LoadPeriodsAsync(
@@ -180,12 +197,15 @@ internal sealed partial class PrintScheduleService
         };
     }
 
+    private sealed record PrintScheduleOutcome(Guid Id, PrintRunOutcome Outcome, DateTime? EndedAt, DateTime? InspectedAt);
+
     private sealed record ScheduleSource(
         Guid WarehouseId, TimeZoneInfo Zone, DateTime StartsAt, DateTime EndsAt, DateTime AsOf, bool Configured,
         IReadOnlyList<PrintSchedulePeriod> Periods, IReadOnlyList<PrintSchedulePrinter> LocalPrinters,
         IReadOnlyList<PrintScheduleRunInput> Inputs, IReadOnlyList<PrintScheduleOccupancy> External,
         PrintDemandService.ScheduleSource Demand, WarehousePrintSettings Settings,
-        IReadOnlyDictionary<Guid, DateTime> LatestReleases, WarehousePrintMixItem[] Mix, Guid? MixRevision, bool HasMix)
+        IReadOnlyDictionary<Guid, DateTime> LatestReleases, IReadOnlyList<PrintScheduleOutcome> Outcomes,
+        WarehousePrintMixItem[] Mix, Guid? MixRevision, bool HasMix)
     {
         internal PrintSchedulePlanner Planner() => new(Periods, Zone, AsOf, EndsAt, Settings,
             LocalPrinters.Where(printer => printer.PreparationMinutes.HasValue)

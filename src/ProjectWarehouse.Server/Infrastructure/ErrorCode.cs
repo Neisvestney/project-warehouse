@@ -275,4 +275,5 @@ public enum ErrorCode
     PrintPlateVersionInUse = 236,
     PrintPlateAlreadyHasActiveVersion = 237,
     PrintRemoteStartInterrupted = 238,
+    PrintScheduleReplanning = 239,
 }

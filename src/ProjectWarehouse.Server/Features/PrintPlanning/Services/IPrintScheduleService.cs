@@ -8,6 +8,7 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 public interface IPrintScheduleService
 {
     Task<PrintScheduleBoard?> GetAsync(Guid warehouseId, ClaimsPrincipal user, CancellationToken ct);
+    Task<AppProblemDetails?> CheckStartDuringReplanAsync(Guid warehouseId, CancellationToken ct);
     Task<(WarehousePrintSettings? Value, AppProblemDetails? Error)> UpdateSettingsAsync(
         Guid warehouseId, WarehousePrintSettings request, CancellationToken ct);
     Task<(PrintSchedulePreview? Value, AppProblemDetails? Error)> PreviewAsync(Guid warehouseId,

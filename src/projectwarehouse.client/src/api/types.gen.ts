@@ -1784,7 +1784,8 @@ export type ErrorCode =
   | "printPlateVersionActive"
   | "printPlateVersionInUse"
   | "printPlateAlreadyHasActiveVersion"
-  | "printRemoteStartInterrupted";
+  | "printRemoteStartInterrupted"
+  | "printScheduleReplanning";
 
 export type EventDto = {
   appEntity: AppEntity;

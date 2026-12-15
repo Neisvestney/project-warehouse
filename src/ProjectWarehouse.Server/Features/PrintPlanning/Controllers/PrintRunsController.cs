@@ -27,6 +27,7 @@ public sealed class PrintRunsController(
     ApplicationDbContext db,
     EntityAccessRegistry access,
     IPrintRunService service,
+    IPrintScheduleService schedule,
     IFlashForgeRunService flashForge,
     IPrintOutputService output,
     IPrintGCodeService gCode,
@@ -292,7 +293,8 @@ public sealed class PrintRunsController(
     /// <remarks>
     /// Start the physical printer only after a successful response. Returns 409 <c>printRunAssignmentChanged</c>
     /// if the printer or plate version differs, <c>printRunInvalidState</c> if the run has already started or ended,
-    /// or <c>printPrinterBedOccupied</c> until the previous run's bed has been released.
+    /// <c>printPrinterBedOccupied</c> until the previous run's bed has been released, or
+    /// <c>printScheduleReplanning</c> while the schedule is pending or being recalculated.
     /// </remarks>
     [HttpPost("{id:guid}/start")]
     [LocksEntity<PrintRun>]
@@ -301,13 +303,15 @@ public sealed class PrintRunsController(
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public Task<IActionResult> Start(Guid id, StartPrintRunRequest request, CancellationToken ct) =>
-        MutateAsync(id, run => service.StartAsync(run, request, ct), ct);
+        MutateAsync(id, async run =>
+            await CheckStartDuringReplanAsync(run, ct) ?? await service.StartAsync(run, request, ct), ct);
 
     /// <summary>Queue a print run on a connected FlashForge printer.</summary>
     /// <remarks>202 reserves the printer bed and schedules preparation. The run reports preparation errors
     /// and whether the printer confirmed the start. Returns 409 <c>printRunAssignmentChanged</c> if the printer
     /// or plate version differs, <c>printPrinterBedOccupied</c> for an occupied bed, or <c>printRunInvalidState</c>
-    /// when remote start is unavailable. An uncertain dispatch keeps the bed reserved for reconciliation.</remarks>
+    /// when remote start is unavailable. Returns <c>printScheduleReplanning</c> while the schedule is pending or
+    /// being recalculated. An uncertain dispatch keeps the bed reserved for reconciliation.</remarks>
     [HttpPost("{id:guid}/start-remote")]
     [LocksEntity<PrintRun>]
     [ProducesResponseType<PrintRunDto>(StatusCodes.Status202Accepted)]
@@ -324,6 +328,9 @@ public sealed class PrintRunsController(
             return NotFound(ErrorCode.PrintRunNotFound, "Print run not found.");
         if (AccessError(await Rule.CheckAsync(User, AccessLevel.Edit, run, ct)) is { } error)
             return error;
+
+        if (await CheckStartDuringReplanAsync(run, ct) is { } blocked)
+            return Problem(blocked);
 
         var (result, problem) = await flashForge.QueueStartAsync(run, request, ct);
         return problem is null ? Accepted(result) : Problem(problem);
@@ -439,6 +446,16 @@ public sealed class PrintRunsController(
     public Task<IActionResult> Inspect(Guid id, InspectPrintRunRequest request, CancellationToken ct) =>
         MutateAsync(id, run => output.InspectAsync(run, request, ct), ct, confirmsOutput: true);
 
+    private async Task<AppProblemDetails?> CheckStartDuringReplanAsync(PrintRun run, CancellationToken ct)
+    {
+        if (run.StartedAt is not null || run.Outcome is not null)
+            return null;
+
+        await locks.LockAsync<Printer>(run.PrinterId, ct);
+        await locks.LockAsync<Warehouse>(run.WarehouseId, ct);
+        return await schedule.CheckStartDuringReplanAsync(run.WarehouseId, ct);
+    }
+
     private async Task<IActionResult> MutateAsync(
         Guid id, Func<PrintRun, Task<AppProblemDetails?>> mutate, CancellationToken ct, bool confirmsOutput = false)
     {
@@ -467,6 +484,10 @@ public sealed class PrintRunsController(
 
         var dto = await FindSnapshotAsync(id, ct);
         await changeLog.CompareAndSaveToChangelog(before, dto);
+        if (before is not null && dto is not null &&
+            (before.Outcome != dto.Outcome || before.BedReleasedAt != dto.BedReleasedAt ||
+                before.InspectedAt != dto.InspectedAt))
+            await notifier.PublishEntityChangedAsync(AppEntityType.Warehouse, run.WarehouseId, HttpContext, ct);
         foreach (var printerId in new[] { before, dto }
                      .Where(snapshot => snapshot is { StartedAt: not null, BedReleasedAt: null })
                      .Select(snapshot => snapshot!.PrinterId).Distinct())

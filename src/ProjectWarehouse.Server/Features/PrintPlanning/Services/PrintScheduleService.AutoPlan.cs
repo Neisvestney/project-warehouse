@@ -358,8 +358,7 @@ internal sealed partial class PrintScheduleService
             Shift = shift, source.Demand.Today, source.Settings, source.Periods, source.LocalPrinters, source.External,
             source.MixRevision, Demands = source.Demand.Demands.OrderBy(row => row.Demand.Id),
             Releases = source.LatestReleases.OrderBy(row => row.Key),
-            Outcomes = source.Inputs.Select(row => row.Run).Where(run => run.Outcome is not null)
-                .OrderBy(run => run.Id).Select(run => new { run.Id, run.Outcome, run.EndedAt, run.InspectedAt }),
+            source.Outcomes,
         })));
 
     private static string AutoPlanFingerprint(ScheduleSource source, PrintSchedulePeriod? shift, string inputsFingerprint,

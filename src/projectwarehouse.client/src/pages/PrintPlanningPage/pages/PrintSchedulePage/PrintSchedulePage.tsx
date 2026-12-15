@@ -315,6 +315,21 @@ function WarehouseSchedule({
     );
   if (!schedule.data) return <Alert severity="error">Не удалось загрузить расписание</Alert>;
   const actual = schedule.data;
+  const startsPaused =
+    !schedule.isRefetchError && Boolean(actual.autoPlan?.isPending || actual.autoPlan?.isRunning);
+  const startBlockedReason =
+    action?.task.kind === "start"
+      ? startsPaused
+        ? "Запуск будет доступен после пересчёта расписания."
+        : !actual.tasks.some(
+              ({id, kind, isReady, canAct}) =>
+                id === action.run.id && kind === "start" && isReady && canAct,
+            ) ||
+            actual.runs.find(({run}) => run.id === action.run.id)?.run.printerId !==
+              action.run.printerId
+          ? "Расположение прогона или время запуска изменилось. Проверьте задачи оператора."
+          : undefined
+      : undefined;
   const board = proposal && showProposal ? proposal.value.schedule : actual;
   const selected = board.runs.find((row) => row.run.id === selectedId);
   const selectedPrinter = board.printers.find((printer) => printer.id === selectedPrinterId);
@@ -365,7 +380,9 @@ function WarehouseSchedule({
       key="operatorTasks"
       warehouseId={warehouseId}
       board={actual}
+      startsPaused={startsPaused}
       onAction={(task) => {
+        if (task.kind === "start" && startsPaused) return;
         const row = actual.runs.find((row) => row.run.id === task.id);
         if (!row) return;
         if (task.kind === "inspect") setInspecting(row.run);
@@ -487,6 +504,7 @@ function WarehouseSchedule({
       <PrintTaskDialog
         action={action}
         busy={actionPending}
+        startBlockedReason={startBlockedReason}
         onClose={() => setAction(null)}
         error={actionError ? extractErrorMessage(actionError) : undefined}
         onNotStarted={(run) => {
@@ -497,6 +515,7 @@ function WarehouseSchedule({
         onConfirm={({task, run}, value, remote) => {
           const path = {id: run.id};
           if (task.kind === "start") {
+            if (startBlockedReason) return;
             const body = {
               expectedPrinterId: run.printerId,
               expectedPlateVersionId: run.plateVersionId,

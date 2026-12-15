@@ -27,6 +27,7 @@ const futureConditions: Partial<Record<PrintOperatorTaskKind, string>> = {
 type Props = {
   board: PrintScheduleBoard;
   warehouseId: string;
+  startsPaused: boolean;
   onAction: (task: PrintOperatorTask) => void;
 };
 
@@ -38,7 +39,7 @@ const roundDelay = new Intl.NumberFormat("ru-RU", {
   unitDisplay: "short",
 });
 
-export default function PrintOperatorTasks({board, warehouseId, onAction}: Props) {
+export default function PrintOperatorTasks({board, warehouseId, startsPaused, onAction}: Props) {
   const [now, setNow] = useState(Date.now);
   const [sound, setSound] = useState(false);
   const [desktop, setDesktop] = useState(false);
@@ -294,17 +295,19 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
                 </Typography>
               )}
               <Typography variant="caption" color={printerError ? "error.main" : "text.secondary"}>
-                {printerError
-                  ? "Ошибка принтера"
-                  : task.isReady
-                    ? task.quantity
-                      ? `Доступно к сборке: ${task.quantity}`
-                      : task.kind === "recordOutcome" && expected
-                        ? `Ожидаемое окончание · ${expected}`
-                        : "Можно выполнить"
-                    : [!overdue && expected, blockers || futureConditions[task.kind]]
-                        .filter(Boolean)
-                        .join(" · ")}
+                {task.kind === "start" && task.isReady && startsPaused
+                  ? "Запуск после пересчёта"
+                  : printerError
+                    ? "Ошибка принтера"
+                    : task.isReady
+                      ? task.quantity
+                        ? `Доступно к сборке: ${task.quantity}`
+                        : task.kind === "recordOutcome" && expected
+                          ? `Ожидаемое окончание · ${expected}`
+                          : "Можно выполнить"
+                      : [!overdue && expected, blockers || futureConditions[task.kind]]
+                          .filter(Boolean)
+                          .join(" · ")}
               </Typography>
             </Stack>
             {task.isReady && task.canAct ? (
@@ -313,7 +316,11 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
                   Открыть
                 </Button>
               ) : (
-                <Button size="small" onClick={() => onAction(task)}>
+                <Button
+                  size="small"
+                  disabled={task.kind === "start" && startsPaused}
+                  onClick={() => onAction(task)}
+                >
                   {task.kind === "reconcileRun" ? "Сверить" : "Выполнить"}
                 </Button>
               )

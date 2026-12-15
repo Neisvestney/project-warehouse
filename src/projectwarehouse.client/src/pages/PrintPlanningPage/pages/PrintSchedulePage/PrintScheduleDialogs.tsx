@@ -147,6 +147,7 @@ type Action = {task: PrintOperatorTask; run: PrintRunDto};
 type TaskProps = {
   action: Action | null;
   busy: boolean;
+  startBlockedReason?: string;
   error?: string;
   onClose: () => void;
   onConfirm: (action: Action, outcome: PrintRunOutcome, remote?: boolean) => void;
@@ -156,6 +157,7 @@ type TaskProps = {
 export function PrintTaskDialog({
   action,
   busy,
+  startBlockedReason,
   error,
   onClose,
   onConfirm,
@@ -173,7 +175,7 @@ export function PrintTaskDialog({
       {(selected) => (
         <TaskForm
           key={`${selected.task.kind}:${selected.run.id}`}
-          {...{busy, error, onClose, onConfirm, onNotStarted}}
+          {...{busy, startBlockedReason, error, onClose, onConfirm, onNotStarted}}
           action={selected}
         />
       )}
@@ -184,6 +186,7 @@ export function PrintTaskDialog({
 function TaskForm({
   action,
   busy,
+  startBlockedReason,
   error,
   onClose,
   onConfirm,
@@ -243,6 +246,9 @@ function TaskForm({
               <MenuItem value="failed">Сорван</MenuItem>
             </TextField>
           )}
+          {startBlockedReason && action.task.kind === "start" && (
+            <Alert severity="info">{startBlockedReason}</Alert>
+          )}
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
@@ -257,7 +263,9 @@ function TaskForm({
         )}
         <Button
           variant={canStartRemotely ? "outlined" : "contained"}
-          disabled={busy || !outcome}
+          disabled={
+            busy || !outcome || (action.task.kind === "start" && Boolean(startBlockedReason))
+          }
           onClick={() => outcome && onConfirm(action, outcome)}
         >
           {action.task.kind === "start"
@@ -269,7 +277,7 @@ function TaskForm({
         {canStartRemotely && (
           <Button
             variant="contained"
-            disabled={busy}
+            disabled={busy || Boolean(startBlockedReason)}
             onClick={() => onConfirm(action, "completed", true)}
           >
             Запустить на принтере
