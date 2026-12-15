@@ -17,7 +17,7 @@ const taskLabels: Record<PrintOperatorTaskKind, string> = {
 };
 
 const futureConditions: Partial<Record<PrintOperatorTaskKind, string>> = {
-  start: "когда освободится принтер и наступит время запуска",
+  start: "когда принтер будет доступен для запуска",
   recordOutcome: "к ожидаемому окончанию",
   releaseBed: "после подтверждения исхода",
   inspect: "когда стол освобождён",
@@ -262,6 +262,8 @@ export default function PrintOperatorTasks({board, warehouseId, startsPaused, on
           .map((issue) => issueLabels[issue])
           .join(" · ");
         const expected = task.expectedAt && format.format(new Date(task.expectedAt));
+        const earlyStart =
+          task.kind === "start" && task.expectedAt && Date.parse(task.expectedAt) > now;
         const printerError = task.kind === "reconcileRun" && printerErrors.has(task.id);
         const demand = task.demandId ? demandsById.get(task.demandId) : undefined;
         const href =
@@ -302,9 +304,11 @@ export default function PrintOperatorTasks({board, warehouseId, startsPaused, on
                     : task.isReady
                       ? task.quantity
                         ? `Доступно к сборке: ${task.quantity}`
-                        : task.kind === "recordOutcome" && expected
-                          ? `Ожидаемое окончание · ${expected}`
-                          : "Можно выполнить"
+                        : earlyStart
+                          ? `Можно запустить раньше · по плану ${expected}`
+                          : task.kind === "recordOutcome" && expected
+                            ? `Ожидаемое окончание · ${expected}`
+                            : "Можно выполнить"
                       : [!overdue && expected, blockers || futureConditions[task.kind]]
                           .filter(Boolean)
                           .join(" · ")}

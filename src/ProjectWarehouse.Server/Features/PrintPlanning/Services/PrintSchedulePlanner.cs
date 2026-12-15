@@ -217,6 +217,34 @@ internal sealed class PrintSchedulePlanner(
         return calendar;
     }
 
+    internal IReadOnlySet<Guid> FindEarlyStarts(IReadOnlyList<PrintSchedulePlacement> placements,
+        IReadOnlyList<PrintScheduleOccupancy> external, IReadOnlyDictionary<Guid, DateTime> latestReleases,
+        IReadOnlySet<Guid> occupied)
+    {
+        var ready = new HashSet<Guid>();
+        if (!work.Any(period => period.Start <= now && now < period.End))
+            return ready;
+
+        var nextByPrinter = placements.Where(row => row.Input.Run.StartedAt is null && row.Slot is not null)
+            .GroupBy(row => row.Slot!.PrinterId)
+            .Select(group => group.OrderBy(row => row.Slot!.StartAt).ThenBy(row => row.Input.Run.Id).First());
+        foreach (var next in nextByPrinter)
+        {
+            var slot = next.Slot!;
+            var run = next.Input.Run;
+            if (next.IsPinned || run.AutoPlanShiftStartAt > now || next.Issues.Count != 0 ||
+                slot.StartAt <= now || occupied.Contains(slot.PrinterId))
+                continue;
+
+            var calendar = CalendarFrom(placements.Where(row => row.Input.Run.Id != run.Id).ToArray(),
+                external, latestReleases);
+            if (calendar.Find(slot.PrinterId, run.DurationMinutes, new(now, horizon), next.Input.DueDate)?.StartAt == now)
+                ready.Add(run.Id);
+        }
+
+        return ready;
+    }
+
     internal sealed class BookingCalendar(PrintSchedulePlanner planner)
     {
         internal Dictionary<Guid, List<PrintSchedulePeriod>> Busy { get; } = [];

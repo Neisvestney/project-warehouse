@@ -351,6 +351,64 @@ public class PrintScheduleTests
     }
 
     [Theory]
+    [InlineData(10, false, false, 0, true)]
+    [InlineData(10, true, false, 0, false)]
+    [InlineData(10, false, true, 0, false)]
+    [InlineData(10, false, false, 5, false)]
+    [InlineData(8, false, false, 0, false)]
+    public void NextStartCanBeReadyBeforeItsPlannedTimeWhenTheTableIsAvailable(
+        int hour, bool occupied, bool pinned, int pauseMinutes, bool expectedReady)
+    {
+        var now = At(1, hour);
+        var plannedAt = At(1, 11);
+        var first = Input(Printer, duration: 30, plannedAt: plannedAt, pinned: pinned);
+        var second = Input(Printer, duration: 30, plannedAt: At(1, 13));
+        var settings = WarehousePrintSettings.Default(false) with { BetweenRunsMinutes = pauseMinutes };
+        var planner = new PrintSchedulePlanner([new(At(1, 9), At(1, 17))], TimeZoneInfo.Utc, now, At(2, 0),
+            settings, new Dictionary<Guid, int>());
+        var placements = planner.Build([first, second], [], false);
+        var busyPrinters = occupied ? new HashSet<Guid> { Printer } : new HashSet<Guid>();
+        var releases = new Dictionary<Guid, DateTime> { [Printer] = now.AddMinutes(-1) };
+
+        var early = planner.FindEarlyStarts(placements, [], releases, busyPrinters);
+        var placement = placements.Single(row => row.Input.Run.Id == first.Run.Id);
+        var row = new PrintScheduleRun(first.Run, placement.Slot, placement.IsPinned,
+            first.CompatiblePrinterIds, placement.Issues, []);
+        var task = Assert.IsType<PrintOperatorTask>(PrintScheduleService.BuildStartTask(row,
+            first.Run.PrinterName, now, busyPrinters, canManage: true, canStartEarly: early.Contains(first.Run.Id)));
+
+        Assert.Equal(expectedReady, task.IsReady);
+        Assert.Equal(plannedAt, task.ExpectedAt);
+        Assert.DoesNotContain(second.Run.Id, early);
+    }
+
+    [Fact]
+    public void EarlyStartWaitsIfOperatorsAreAlreadyBooked()
+    {
+        var now = At(1, 10);
+        var candidate = Input(Printer, duration: 30, plannedAt: At(1, 11));
+        var other = Input(Alternative, duration: 30, plannedAt: now);
+        var planner = Planner(now, false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+        var placements = planner.Build([candidate, other], [], false);
+
+        Assert.Empty(planner.FindEarlyStarts(placements, [], new Dictionary<Guid, DateTime>(), new HashSet<Guid>()));
+    }
+
+    [Fact]
+    public void EarlyStartDoesNotPullAnAutoPlannedRunFromTheNextShift()
+    {
+        var now = At(1, 10);
+        var nextShift = At(2, 9);
+        var input = Input(Printer, duration: 30, plannedAt: nextShift);
+        input = input with { Run = input.Run with { AutoPlanShiftStartAt = nextShift } };
+        var planner = Planner(now, false, new PrintSchedulePeriod(At(1, 9), At(1, 17)),
+            new PrintSchedulePeriod(nextShift, At(2, 17)));
+        var placements = planner.Build([input], [], false);
+
+        Assert.Empty(planner.FindEarlyStarts(placements, [], new Dictionary<Guid, DateTime>(), new HashSet<Guid>()));
+    }
+
+    [Theory]
     [InlineData(true, false, true)]
     [InlineData(true, true, false)]
     [InlineData(false, false, false)]
