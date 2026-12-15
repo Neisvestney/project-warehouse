@@ -227,8 +227,13 @@ internal sealed class PrintSchedulePlanner(
         var upcoming = inWork ? null : work.FirstOrDefault(period => period.Start > now);
         var warehouseWindow = upcoming is null ? null : (warehousePeriods ?? work).FirstOrDefault(period =>
             period.Start <= upcoming.Start && upcoming.Start < period.End);
-        if (!inWork && (warehouseWindow is null ||
-                (now < warehouseWindow.Start && LocalDate(warehouseWindow.Start, zone) != LocalDate(now, zone))))
+        if (!inWork && warehouseWindow is null)
+            return ready;
+
+        var today = LocalDate(now, zone);
+        var openingDate = warehouseWindow is null ? today : LocalDate(warehouseWindow.Start, zone);
+        var overnight = openingDate > today;
+        if (overnight && (!settings.AllowUnattendedPrinting || openingDate != today.AddDays(1)))
             return ready;
 
         var nextByPrinter = placements.Where(row => row.Input.Run.StartedAt is null && row.Slot is not null)
@@ -246,7 +251,8 @@ internal sealed class PrintSchedulePlanner(
             var calendar = CalendarFrom(placements.Where(row => row.Input.Run.Id != run.Id).ToArray(),
                 external, latestReleases);
             var canStart = upcoming is not null && warehouseWindow is not null
-                ? calendar.CanStartBeforeWork(slot.PrinterId, run.DurationMinutes, now, warehouseWindow.Start, upcoming.End)
+                ? calendar.CanStartBeforeWork(slot.PrinterId, run.DurationMinutes, now, warehouseWindow.Start,
+                    upcoming.End, overnight)
                 : calendar.Find(slot.PrinterId, run.DurationMinutes, new(now, horizon), next.Input.DueDate)?.StartAt == now;
             if (canStart)
                 ready.Add(run.Id);
@@ -353,7 +359,7 @@ internal sealed class PrintSchedulePlanner(
         internal DateTime FindOperatorStart(DateTime earliest) => operators.FindStart(earliest, planner.ServiceMinutes);
 
         internal bool CanStartBeforeWork(Guid printerId, int duration, DateTime start, DateTime warehouseOpening,
-            DateTime shiftEnd)
+            DateTime shiftEnd, bool requireRemovalInShift)
         {
             var operatorEnd = FollowsRemoval(printerId, start) ? start : start.AddMinutes(planner.ServiceMinutes);
             if (operatorEnd > start && FindOperatorStart(start) != start)
@@ -366,7 +372,7 @@ internal sealed class PrintSchedulePlanner(
                 return false;
 
             return FindRemoval(printStart.AddMinutes(duration)) is { } release &&
-                (planner.AllowsUnattended || release <= shiftEnd) &&
+                ((planner.AllowsUnattended && !requireRemovalInShift) || release <= shiftEnd) &&
                 Overlap(Busy.GetValueOrDefault(printerId), start, planner.WithPause(release)) is null;
         }
 

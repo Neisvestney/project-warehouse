@@ -439,7 +439,6 @@ public class PrintScheduleTests
     }
 
     [Theory]
-    [InlineData(1, 23, 30, true, 0, false, false)]
     [InlineData(2, 8, 30, false, 0, false, false)]
     [InlineData(2, 8, 30, true, 0, true, true)]
     [InlineData(2, 8, 48, false, 0, false, false)]
@@ -475,6 +474,50 @@ public class PrintScheduleTests
         Assert.Equal(expectedOutsideHours, task.IsOutsideWarehouseHours);
         Assert.Equal(candidate.Run.PlannedStartAt, task.ExpectedAt);
         Assert.DoesNotContain(later.Run.Id, early);
+    }
+
+    [Theory]
+    [InlineData(2, true, false, 30, true)]
+    [InlineData(2, false, false, 30, false)]
+    [InlineData(2, true, true, 30, false)]
+    [InlineData(2, true, false, 23 * 60, false)]
+    [InlineData(3, true, false, 30, false)]
+    public void NextDayStartCanMoveToTheEveningAndKeepRemovalInItsShift(int day, bool unattended, bool occupied,
+        int duration, bool expectedReady)
+    {
+        var now = At(1, 18, 30);
+        var work = new PrintSchedulePeriod(At(day, 9), At(day, 17));
+        var followingWork = new PrintSchedulePeriod(At(day + 1, 9), At(day + 1, 17));
+        var planner = Planner(now, unattended, new(At(1, 9), At(1, 17)), work, followingWork);
+        var candidate = Input(Printer, duration, plannedAt: work.Start);
+        candidate = candidate with { Run = candidate.Run with { AutoPlanShiftStartAt = work.Start } };
+        var later = Input(Printer, 30, plannedAt: work.End.AddHours(-2));
+        later = later with { Run = later.Run with { AutoPlanShiftStartAt = work.Start } };
+        var occupiedPrinters = occupied ? new HashSet<Guid> { Printer } : new HashSet<Guid>();
+        var releases = new Dictionary<Guid, DateTime>();
+        var placements = planner.Build([candidate, later], [], false);
+
+        var early = planner.FindEarlyStarts(placements, [], releases, occupiedPrinters);
+        var placement = placements.Single(row => row.Input.Run.Id == candidate.Run.Id);
+        var row = new PrintScheduleRun(candidate.Run, placement.Slot, placement.IsPinned,
+            candidate.CompatiblePrinterIds, placement.Issues, []);
+        var task = Assert.IsType<PrintOperatorTask>(PrintScheduleService.BuildStartTask(row,
+            candidate.Run.PrinterName, now, occupiedPrinters, canManage: true, canStartEarly: early.Contains(candidate.Run.Id),
+            outsideWarehouseHours: true));
+
+        Assert.Equal(expectedReady, task.IsReady);
+        Assert.Equal(expectedReady, task.IsOutsideWarehouseHours);
+        Assert.DoesNotContain(later.Run.Id, early);
+        if (expectedReady)
+        {
+            var started = candidate with { Run = candidate.Run with { StartedAt = now, OperatorStartedAt = now } };
+            var recalculated = planner.Build([started, later], [], false)
+                .Single(row => row.Input.Run.Id == candidate.Run.Id);
+            Assert.Equal(now, recalculated.Slot!.StartAt);
+            Assert.Equal(work.Start.AddMinutes(WarehousePrintSettings.Default(true).RemovalMinutes),
+                recalculated.Slot.ReleaseAt);
+            Assert.Equal(work.Start, recalculated.Input.Run.AutoPlanShiftStartAt);
+        }
     }
 
     [Fact]
