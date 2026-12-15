@@ -670,6 +670,29 @@ public class PrintScheduleTests
     }
 
     [Fact]
+    public void OvernightPreparationCanFinishAfterTheOperatorWindow()
+    {
+        var shift = new PrintSchedulePeriod(At(1, 9), At(1, 17));
+        var next = new PrintSchedulePeriod(At(2, 9), At(2, 17));
+        var latestStart = At(1, 16, 55);
+        var planner = new PrintSchedulePlanner([shift, next], TimeZoneInfo.Utc, latestStart, At(3, 0),
+            WarehousePrintSettings.Default(true) with { PreparationMinutes = 10 },
+            new Dictionary<Guid, int>());
+        var calendar = planner.CalendarFrom([], [], new Dictionary<Guid, DateTime>());
+
+        var slot = Assert.IsType<PrintScheduleSlot>(calendar.Find(Printer, 90, new(latestStart, shift.End), null));
+        Assert.Equal(latestStart, slot.StartAt);
+        Assert.Equal(shift.End, slot.OperatorStartEndsAt);
+        Assert.Equal(At(1, 17, 10), slot.PrintStartAt);
+        Assert.Equal(At(2, 9, 5), slot.ReleaseAt);
+        Assert.Null(calendar.Find(Printer, 90, new(latestStart.AddMinutes(1), shift.End), null));
+
+        var saved = Assert.Single(planner.Build([Input(Printer, 90, plannedAt: latestStart, pinned: true)], [], false));
+        Assert.Empty(saved.Issues);
+        Assert.Equal(slot.ReleaseAt, saved.Slot!.ReleaseAt);
+    }
+
+    [Fact]
     public void ConfirmedRunWithoutSlotCannotCoverSchedule()
     {
         var planner = Planner(At(1, 9), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));

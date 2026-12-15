@@ -171,7 +171,8 @@ internal sealed class PrintSchedulePlanner(
             if (!input.CompatiblePrinterIds.Contains(slot.PrinterId))
                 issues.Add(PrintScheduleIssue.PrinterUnavailable);
             if (slot.ReleaseAt is not { } release || !work.Any(period =>
-                    period.Start <= slot.StartAt && slot.StartAt < period.End && slot.PrintStartAt <= period.End &&
+                    period.Start <= slot.StartAt && slot.StartAt < period.End &&
+                    (slot.OperatorStartEndsAt ?? slot.StartAt) <= period.End &&
                     (settings.AllowUnattendedPrinting || release <= period.End)))
                 issues.Add(PrintScheduleIssue.OutsideWorkHours);
             if (Overlap(calendar.Busy.GetValueOrDefault(slot.PrinterId), slot.StartAt, WithPause(slot.ReleaseAt ?? horizon),
@@ -303,8 +304,9 @@ internal sealed class PrintSchedulePlanner(
 
                     var printStart = (operatorEnd ?? start).AddMinutes(preparation);
                     var end = printStart.AddMinutes(duration);
-                    if (printStart > Earlier(period.End, range.End) || FindRemoval(end) is not { } release ||
-                        (!planner.AllowsUnattended && release > period.End))
+                    var shiftEnd = Earlier(period.End, range.End);
+                    if ((operatorEnd ?? start) > shiftEnd || FindRemoval(end) is not { } release ||
+                        (!planner.AllowsUnattended && (printStart > shiftEnd || release > period.End)))
                         break;
 
                     if (Overlap(occupied, start, planner.WithPause(release)) is { } conflict)
@@ -359,7 +361,8 @@ internal sealed class PrintSchedulePlanner(
 
             var preparation = planner.PreparationMinutes(printerId);
             var printStart = operatorEnd.AddMinutes(preparation);
-            if (printStart > shiftEnd || (!planner.AllowsUnattended && start.AddMinutes(preparation) < warehouseOpening))
+            if (operatorEnd > shiftEnd || (!planner.AllowsUnattended &&
+                    start.AddMinutes(preparation) < warehouseOpening))
                 return false;
 
             return FindRemoval(printStart.AddMinutes(duration)) is { } release &&
