@@ -305,7 +305,9 @@ export default function PrintOperatorTasks({board, warehouseId, startsPaused, on
                       ? task.quantity
                         ? `Доступно к сборке: ${task.quantity}`
                         : earlyStart
-                          ? `Можно запустить раньше · по плану ${expected}`
+                          ? task.isOutsideWarehouseHours
+                            ? `Запуск вне графика склада · по плану ${expected}`
+                            : `Можно запустить раньше · по плану ${expected}`
                           : task.kind === "recordOutcome" && expected
                             ? `Ожидаемое окончание · ${expected}`
                             : "Можно выполнить"

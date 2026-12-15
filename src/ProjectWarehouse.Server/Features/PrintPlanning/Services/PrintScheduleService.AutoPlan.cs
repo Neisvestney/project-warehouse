@@ -11,6 +11,8 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
 internal sealed partial class PrintScheduleService
 {
+    private const int MixHistoryDays = 14;
+
     internal Task<PrintAutoPlanState.Entry?> UpdateAutoPlanAsync(
         Guid warehouseId, PrintAutoPlanState.Entry previous, CancellationToken ct) =>
         db.Database.ExecuteInTransactionAsync<PrintAutoPlanState.Entry?>("print.autoplan", async () =>
@@ -75,7 +77,9 @@ internal sealed partial class PrintScheduleService
             if (shift is not null)
             {
                 var plan = PlanShift(source, shift, anchored, manual, forecast: false, earlierPrints: activePrints);
-                var placed = plan.FillMix(source.Mix, history.ToDictionary(row => row.Key, row => row.Value.Carry));
+                var confirmed = await LoadMixQuantitiesAsync(source, MixItemsWithRecipes(source), shift,
+                    currentRevisionOnly: false, ct);
+                var placed = plan.FillMix(source.Mix, history.ToDictionary(row => row.Key, row => row.Value.Carry), confirmed);
                 var activeMix = await ToMixAsync(source.Mix.Where(row => row.Percent > 0).ToArray(), ct);
                 output = activeMix.Items.Select(row =>
                 {
@@ -205,7 +209,7 @@ internal sealed partial class PrintScheduleService
         if (valid.Length == 0)
             return [];
 
-        var quantities = await LoadMixQuantitiesAsync(source, valid, new(shift.Start.AddDays(-14), shift.Start),
+        var quantities = await LoadMixQuantitiesAsync(source, valid, new(shift.Start.AddDays(-MixHistoryDays), shift.Start),
             currentRevisionOnly: true, ct);
         var total = quantities.Values.Sum(qty => (long)qty);
         return valid.ToDictionary(row => row.CatalogItemId,
@@ -234,8 +238,9 @@ internal sealed partial class PrintScheduleService
             return [];
 
         var items = mix.Select(row => row.CatalogItemId).ToArray();
+        var firstShift = currentRevisionOnly ? range.Start : range.Start.AddDays(-MixHistoryDays);
         var runs = db.PrintRuns.Where(run => run.WarehouseId == source.WarehouseId &&
-            run.AutoPlanShiftStartAt >= range.Start && run.AutoPlanShiftStartAt < range.End &&
+            run.AutoPlanShiftStartAt >= firstShift && run.AutoPlanShiftStartAt < range.End &&
             run.AutoPlanMixCatalogItemId.HasValue && items.Contains(run.AutoPlanMixCatalogItemId.Value));
         if (currentRevisionOnly)
             runs = runs.Where(run => run.AutoPlanMixRevision == source.MixRevision);
@@ -243,19 +248,63 @@ internal sealed partial class PrintScheduleService
         {
             // Inspection can commit after the demand snapshot has counted the run as expected output.
             var estimatedRuns = source.Demand.EstimatedParts.Select(part => part.RunId).OfType<Guid>().Distinct().ToArray();
-            runs = runs.Where(run => !estimatedRuns.Contains(run.Id));
+            runs = runs.Where(run => !estimatedRuns.Contains(run.Id) &&
+                (run.AutoPlanShiftStartAt >= range.Start || run.AutoPlanMixRevision == source.MixRevision));
         }
 
         var confirmed = await runs.SelectMany(run => run.ActualOutputs.Select(part => new
             {
                 CatalogItemId = run.AutoPlanMixCatalogItemId!.Value, part.PartId, part.GoodCount,
+                Earlier = run.AutoPlanShiftStartAt < range.Start,
+                run.InspectedAt,
             }))
-            .GroupBy(row => new { row.CatalogItemId, row.PartId })
-            .Select(group => new { group.Key.CatalogItemId, group.Key.PartId, Quantity = group.Sum(part => (long)part.GoodCount) })
+            .GroupBy(row => new { row.CatalogItemId, row.PartId, row.Earlier })
+            .Select(group => new
+            {
+                group.Key.CatalogItemId, group.Key.PartId, group.Key.Earlier,
+                Quantity = group.Sum(part => (long)part.GoodCount),
+                FirstInspection = group.Min(part => part.InspectedAt),
+            })
             .ToListAsync(ct);
         var byItem = confirmed.ToLookup(part => part.CatalogItemId);
-        return mix.ToDictionary(row => row.CatalogItemId, row => PrintShiftPlanner.CountKits(
-            source.Demand.Recipes[row.CatalogItemId], byItem[row.CatalogItemId].ToDictionary(part => part.PartId, part => part.Quantity)));
+        var firstInspectionByItem = byItem.Where(item => item.Any(part => part.Earlier) && item.Any(part => !part.Earlier))
+            .ToDictionary(item => item.Key, item => item.Where(part => !part.Earlier).Min(part => part.FirstInspection));
+        var pairedItems = firstInspectionByItem.Keys.ToArray();
+        var stock = source.Demand.FreeParts.GroupBy(part => part.PartId)
+            .ToDictionary(group => group.Key, group => group.Sum(part => (long)part.Quantity));
+        var firstInspection = firstInspectionByItem.Values.Min();
+        var assembled = pairedItems.Length == 0 || firstInspection is null ? [] :
+            await db.PrintAssemblyReleases.Where(row => row.WarehouseId == source.WarehouseId &&
+                    row.AssembledAt >= firstInspection && pairedItems.Contains(row.CatalogItemId))
+                .SelectMany(row => row.Components.Select(part => new
+                {
+                    row.CatalogItemId, row.AssembledAt, part.PartId, part.Quantity,
+                }))
+                .ToListAsync(ct);
+        var assembledByItem = assembled.Where(row => row.AssembledAt >= firstInspectionByItem[row.CatalogItemId])
+            .ToLookup(row => row.CatalogItemId);
+        return mix.ToDictionary(row => row.CatalogItemId, row => CountKitsFinishedInShift(
+            source.Demand.Recipes[row.CatalogItemId],
+            byItem[row.CatalogItemId].Where(part => part.Earlier).ToDictionary(part => part.PartId, part => part.Quantity),
+            byItem[row.CatalogItemId].Where(part => !part.Earlier).ToDictionary(part => part.PartId, part => part.Quantity),
+            stock, assembledByItem[row.CatalogItemId].GroupBy(part => part.PartId)
+                .ToDictionary(group => group.Key, group => group.Sum(part => (long)part.Quantity))));
+    }
+
+    internal static int CountKitsFinishedInShift(IReadOnlyList<PrintPartQuantityDto> recipe,
+        IReadOnlyDictionary<Guid, long> earlier, IReadOnlyDictionary<Guid, long> current,
+        IReadOnlyDictionary<Guid, long> stock, IReadOnlyDictionary<Guid, long> assembled)
+    {
+        var previouslyFinished = PrintShiftPlanner.CountKits(recipe, earlier);
+        var parts = recipe.ToDictionary(part => part.PartId, part =>
+        {
+            var today = current.GetValueOrDefault(part.PartId);
+            var unmatched = earlier.GetValueOrDefault(part.PartId) - (long)previouslyFinished * part.Quantity;
+            // Same-product assembly can consume the carried parts before the next replan.
+            var remaining = Math.Max(0, stock.GetValueOrDefault(part.PartId) + assembled.GetValueOrDefault(part.PartId) - today);
+            return today + Math.Min(unmatched, remaining);
+        });
+        return PrintShiftPlanner.CountKits(recipe, parts);
     }
 
     private sealed record MixHistory(int Quantity, decimal Carry);

@@ -45,7 +45,7 @@ internal sealed partial class PrintScheduleService
         }
         var endsAt = PrintSchedulePlanner.ToUtc(today.AddDays(daysCount), TimeSpan.Zero, zone);
         var settings = warehouse.PrintSettings ?? WarehousePrintSettings.Default(options.Value.AllowUnattendedPrinting);
-        var (configured, periods) = await LoadPeriodsAsync(warehouseId, today, daysCount, endsAt, settings, ct);
+        var (configured, periods, warehousePeriods) = await LoadPeriodsAsync(warehouseId, today, daysCount, endsAt, settings, ct);
 
         var printers = await db.PrintPrinters.Where(printer => printer.WarehouseId == warehouseId)
             .OrderBy(printer => printer.Name).ThenBy(printer => printer.Id)
@@ -114,18 +114,19 @@ internal sealed partial class PrintScheduleService
                 demandForRun?.DueDate, schedule?.ScheduleUpdatedAt, run.ObservedPrintingAt, schedule?.PlannedReleaseAt);
         }).ToList();
 
-        return new ScheduleSource(warehouseId, zone, startsAt, endsAt, asOf, configured, periods, printers, inputs,
+        return new ScheduleSource(warehouseId, zone, startsAt, endsAt, asOf, configured, periods, warehousePeriods, printers, inputs,
             external, demand, settings, latestReleases, outcomes, mix, warehouse.PrintMixRevision, warehouse.PrintMix is not null);
     }
 
-    private async Task<(bool Configured, IReadOnlyList<PrintSchedulePeriod> Periods)> LoadPeriodsAsync(
+    private async Task<(bool Configured, IReadOnlyList<PrintSchedulePeriod> Periods,
+        IReadOnlyList<PrintSchedulePeriod> WarehousePeriods)> LoadPeriodsAsync(
         Guid warehouseId, DateOnly startDate, int count, DateTime endsAt, WarehousePrintSettings settings,
         CancellationToken ct)
     {
         var firstDate = startDate.AddDays(-1);
         var days = await warehouseSchedule.GetDaysAsync(warehouseId, firstDate, count + 2, ct);
         if (days is null || !days[0].IsConfigured)
-            return (false, []);
+            return (false, [], []);
         var periods = new List<PrintSchedulePeriod>();
         for (var index = 0; index < days.Count; index++)
         {
@@ -147,7 +148,7 @@ internal sealed partial class PrintScheduleService
                 period.Start.AddMinutes(settings.ShiftStartOffsetMinutes),
                 Earlier(endsAt, period.End.AddMinutes(-settings.ShiftEndOffsetMinutes))))
             .Where(period => period.Start < period.End).ToList();
-        return (true, windows);
+        return (true, windows, periods);
 
         static DateTime Earlier(DateTime left, DateTime right) => left < right ? left : right;
     }
@@ -158,7 +159,7 @@ internal sealed partial class PrintScheduleService
         var firstDate = PrintSchedulePlanner.LocalDate(source.AsOf, source.Zone).AddDays(-HistoryDays);
         var days = Enumerable.Range(0, HistoryDays + HorizonDays + 1)
             .Select(index => PrintSchedulePlanner.ToUtc(firstDate.AddDays(index), TimeSpan.Zero, source.Zone)).ToList();
-        var (configured, periods) = await LoadPeriodsAsync(source.WarehouseId, firstDate, HistoryDays + HorizonDays,
+        var (configured, periods, _) = await LoadPeriodsAsync(source.WarehouseId, firstDate, HistoryDays + HorizonDays,
             source.EndsAt, source.Settings, ct);
         var history = await db.PrintRuns.Where(run => run.WarehouseId == source.WarehouseId &&
                 run.StartedAt != null && run.InspectedAt != null &&
@@ -201,7 +202,8 @@ internal sealed partial class PrintScheduleService
 
     private sealed record ScheduleSource(
         Guid WarehouseId, TimeZoneInfo Zone, DateTime StartsAt, DateTime EndsAt, DateTime AsOf, bool Configured,
-        IReadOnlyList<PrintSchedulePeriod> Periods, IReadOnlyList<PrintSchedulePrinter> LocalPrinters,
+        IReadOnlyList<PrintSchedulePeriod> Periods, IReadOnlyList<PrintSchedulePeriod> WarehousePeriods,
+        IReadOnlyList<PrintSchedulePrinter> LocalPrinters,
         IReadOnlyList<PrintScheduleRunInput> Inputs, IReadOnlyList<PrintScheduleOccupancy> External,
         PrintDemandService.ScheduleSource Demand, WarehousePrintSettings Settings,
         IReadOnlyDictionary<Guid, DateTime> LatestReleases, IReadOnlyList<PrintScheduleOutcome> Outcomes,

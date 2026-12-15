@@ -219,10 +219,15 @@ internal sealed class PrintSchedulePlanner(
 
     internal IReadOnlySet<Guid> FindEarlyStarts(IReadOnlyList<PrintSchedulePlacement> placements,
         IReadOnlyList<PrintScheduleOccupancy> external, IReadOnlyDictionary<Guid, DateTime> latestReleases,
-        IReadOnlySet<Guid> occupied)
+        IReadOnlySet<Guid> occupied, IReadOnlyList<PrintSchedulePeriod>? warehousePeriods = null)
     {
         var ready = new HashSet<Guid>();
-        if (!work.Any(period => period.Start <= now && now < period.End))
+        var inWork = work.Any(period => period.Start <= now && now < period.End);
+        var upcoming = inWork ? null : work.FirstOrDefault(period => period.Start > now);
+        var warehouseWindow = upcoming is null ? null : (warehousePeriods ?? work).FirstOrDefault(period =>
+            period.Start <= upcoming.Start && upcoming.Start < period.End);
+        if (!inWork && (warehouseWindow is null ||
+                (now < warehouseWindow.Start && LocalDate(warehouseWindow.Start, zone) != LocalDate(now, zone))))
             return ready;
 
         var nextByPrinter = placements.Where(row => row.Input.Run.StartedAt is null && row.Slot is not null)
@@ -232,13 +237,17 @@ internal sealed class PrintSchedulePlanner(
         {
             var slot = next.Slot!;
             var run = next.Input.Run;
-            if (next.IsPinned || run.AutoPlanShiftStartAt > now || next.Issues.Count != 0 ||
-                slot.StartAt <= now || occupied.Contains(slot.PrinterId))
+            if (next.IsPinned || next.Issues.Count != 0 || slot.StartAt <= now || occupied.Contains(slot.PrinterId) ||
+                run.AutoPlanShiftStartAt > (upcoming?.Start ?? now) ||
+                (upcoming is not null && (slot.StartAt < upcoming.Start || slot.StartAt >= upcoming.End)))
                 continue;
 
             var calendar = CalendarFrom(placements.Where(row => row.Input.Run.Id != run.Id).ToArray(),
                 external, latestReleases);
-            if (calendar.Find(slot.PrinterId, run.DurationMinutes, new(now, horizon), next.Input.DueDate)?.StartAt == now)
+            var canStart = upcoming is not null && warehouseWindow is not null
+                ? calendar.CanStartBeforeWork(slot.PrinterId, run.DurationMinutes, now, warehouseWindow.Start, upcoming.End)
+                : calendar.Find(slot.PrinterId, run.DurationMinutes, new(now, horizon), next.Input.DueDate)?.StartAt == now;
+            if (canStart)
                 ready.Add(run.Id);
         }
 
@@ -341,6 +350,23 @@ internal sealed class PrintSchedulePlanner(
 
         internal DateTime FindOperatorStart(DateTime earliest) => operators.FindStart(earliest, planner.ServiceMinutes);
 
+        internal bool CanStartBeforeWork(Guid printerId, int duration, DateTime start, DateTime warehouseOpening,
+            DateTime shiftEnd)
+        {
+            var operatorEnd = FollowsRemoval(printerId, start) ? start : start.AddMinutes(planner.ServiceMinutes);
+            if (operatorEnd > start && FindOperatorStart(start) != start)
+                return false;
+
+            var preparation = planner.PreparationMinutes(printerId);
+            var printStart = operatorEnd.AddMinutes(preparation);
+            if (printStart > shiftEnd || (!planner.AllowsUnattended && start.AddMinutes(preparation) < warehouseOpening))
+                return false;
+
+            return FindRemoval(printStart.AddMinutes(duration)) is { } release &&
+                (planner.AllowsUnattended || release <= shiftEnd) &&
+                Overlap(Busy.GetValueOrDefault(printerId), start, planner.WithPause(release)) is null;
+        }
+
         internal DateTime? FindRemoval(DateTime earliest, DateTime? preferredRelease = null)
         {
             for (var index = 0; index < planner.Work.Count; index++)
@@ -424,6 +450,16 @@ internal sealed class PrintSchedulePlanner(
     private DateTime Horizon => horizon;
     private DateTime Now => now;
     private TimeZoneInfo Zone => zone;
+    internal PrintSchedulePeriod? NextWorkWindow(DateTime from)
+    {
+        var period = work.FirstOrDefault(period => period.End > from);
+        if (period is null || period.Start >= from)
+            return period;
+
+        var midnight = ToUtc(LocalDate(from, zone).AddDays(1), TimeSpan.Zero, zone);
+        return new(from, Earlier(period.End, midnight));
+    }
+
     private IReadOnlyList<PrintSchedulePeriod> Work => work;
     private int ServiceMinutes => settings.RemovalMinutes;
     private int PauseMinutes => settings.BetweenRunsMinutes;

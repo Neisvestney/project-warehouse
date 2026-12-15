@@ -317,14 +317,16 @@ function WarehouseSchedule({
   const actual = schedule.data;
   const startsPaused =
     !schedule.isRefetchError && Boolean(actual.autoPlan?.isPending || actual.autoPlan?.isRunning);
+  const liveStartTask =
+    action?.task.kind === "start"
+      ? actual.tasks.find(({id, kind}) => id === action.run.id && kind === "start")
+      : undefined;
   const startBlockedReason =
     action?.task.kind === "start"
       ? startsPaused
         ? "Запуск будет доступен после пересчёта расписания."
-        : !actual.tasks.some(
-              ({id, kind, isReady, canAct}) =>
-                id === action.run.id && kind === "start" && isReady && canAct,
-            ) ||
+        : !liveStartTask?.isReady ||
+            !liveStartTask.canAct ||
             actual.runs.find(({run}) => run.id === action.run.id)?.run.printerId !==
               action.run.printerId
           ? "Расположение прогона или время запуска изменилось. Проверьте задачи оператора."
@@ -502,7 +504,7 @@ function WarehouseSchedule({
         }}
       />
       <PrintTaskDialog
-        action={action}
+        action={action && liveStartTask ? {...action, task: liveStartTask} : action}
         busy={actionPending}
         startBlockedReason={startBlockedReason}
         onClose={() => setAction(null)}

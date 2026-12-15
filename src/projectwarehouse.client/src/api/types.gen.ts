@@ -3632,6 +3632,7 @@ export type PrintOperatorTask = {
   canAct: boolean;
   quantity?: null | number;
   demandId?: null | string;
+  isOutsideWarehouseHours: boolean;
 };
 
 export type PrintOperatorTaskKind =

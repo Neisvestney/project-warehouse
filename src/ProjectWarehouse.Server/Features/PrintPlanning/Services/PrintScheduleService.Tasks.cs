@@ -22,7 +22,9 @@ internal sealed partial class PrintScheduleService
                 .Select(row => row.Run.PrinterId))
             .ToHashSet();
         var earlyStarts = source.Planner().FindEarlyStarts(plan.Placements, source.External, source.LatestReleases,
-            occupied);
+            occupied, source.WarehousePeriods);
+        var outsideWarehouseHours = !source.WarehousePeriods.Any(period =>
+            period.Start <= source.AsOf && source.AsOf < period.End);
         var tasks = new List<PrintOperatorTask>();
         foreach (var row in plan.Runs)
         {
@@ -32,7 +34,8 @@ internal sealed partial class PrintScheduleService
                 .FirstOrDefault(printer => printer.Id == slot.PrinterId)?.Name ?? run.PrinterName;
             if (run.StartedAt is null)
             {
-                if (BuildStartTask(row, printer, source.AsOf, occupied, canManage, earlyStarts.Contains(run.Id)) is { } startTask)
+                if (BuildStartTask(row, printer, source.AsOf, occupied, canManage,
+                        earlyStarts.Contains(run.Id), outsideWarehouseHours) is { } startTask)
                     tasks.Add(startTask);
                 if (slot is null || row.Issues.Count != 0)
                     continue;
@@ -103,7 +106,7 @@ internal sealed partial class PrintScheduleService
     }
 
     internal static PrintOperatorTask? BuildStartTask(PrintScheduleRun row, string printer, DateTime asOf,
-        IReadOnlySet<Guid> occupied, bool canManage, bool canStartEarly = false)
+        IReadOnlySet<Guid> occupied, bool canManage, bool canStartEarly = false, bool outsideWarehouseHours = false)
     {
         if (row.Slot is not { } slot)
             return null;
@@ -113,6 +116,9 @@ internal sealed partial class PrintScheduleService
             return null;
 
         var ready = !blocked && (slot.StartAt <= asOf || canStartEarly) && !occupied.Contains(slot.PrinterId);
-        return new(PrintOperatorTaskKind.Start, row.Run.Id, printer, slot.StartAt, ready, canManage);
+        return new(PrintOperatorTaskKind.Start, row.Run.Id, printer, slot.StartAt, ready, canManage)
+        {
+            IsOutsideWarehouseHours = ready && canStartEarly && outsideWarehouseHours,
+        };
     }
 }

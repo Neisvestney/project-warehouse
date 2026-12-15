@@ -6,7 +6,7 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
 internal sealed record PlannedPrint(Guid VersionId, Guid? MixCatalogItemId, PrintScheduleSlot Slot);
 
-internal sealed class PrintShiftPlanner(
+internal sealed partial class PrintShiftPlanner(
     PrintSchedulePlanner planner, PrintSchedulePeriod range, PrintDemandService.ScheduleSource demand,
     IReadOnlyList<PrintSchedulePlacement> reserved, IReadOnlyList<PrintScheduleOccupancy> external,
     IReadOnlyDictionary<Guid, DateTime> releases, DateTime? earliestStart = null)
@@ -103,29 +103,31 @@ internal sealed class PrintShiftPlanner(
         var firstMixPart = proposedParts.Count;
         var baseline = FillMix(mix, carry, confirmed, groupRemovals: false);
         var baselineVisits = calendar.CountVisits(range);
-        if (baselineVisits <= 1 || Prints.Count == firstMixPrint)
-            return baseline;
+        if (Prints.Count == firstMixPrint)
+            return baseline.Output;
+        if (baselineVisits <= 1)
+            return OptimizeMix(baseline, original, firstMixPrint, firstMixPart, carry);
 
         var baselineCalendar = calendar;
         var baselinePrints = Prints.Skip(firstMixPrint).ToArray();
         var baselineParts = proposedParts.Skip(firstMixPart).ToArray();
-        calendar = original;
+        calendar = original.Copy();
         Prints.RemoveRange(firstMixPrint, Prints.Count - firstMixPrint);
         proposedParts.RemoveRange(firstMixPart, proposedParts.Count - firstMixPart);
         var grouped = FillMix(mix, carry, confirmed, groupRemovals: true);
         if (calendar.CountVisits(range) < baselineVisits &&
-            baseline.All(row => grouped.GetValueOrDefault(row.Key)?.Quantity >= row.Value.Quantity))
-            return grouped;
+            baseline.Output.All(row => grouped.Output.GetValueOrDefault(row.Key)?.Quantity >= row.Value.Quantity))
+            return OptimizeMix(grouped, original, firstMixPrint, firstMixPart, carry);
 
         calendar = baselineCalendar;
         Prints.RemoveRange(firstMixPrint, Prints.Count - firstMixPrint);
         Prints.AddRange(baselinePrints);
         proposedParts.RemoveRange(firstMixPart, proposedParts.Count - firstMixPart);
         proposedParts.AddRange(baselineParts);
-        return baseline;
+        return OptimizeMix(baseline, original, firstMixPrint, firstMixPart, carry);
     }
 
-    private IReadOnlyDictionary<Guid, MixPlacement> FillMix(
+    private MixFill FillMix(
         WarehousePrintMixItem[] mix, IReadOnlyDictionary<Guid, decimal> carry, IReadOnlyDictionary<Guid, int>? confirmed,
         bool groupRemovals)
     {
@@ -133,7 +135,7 @@ internal sealed class PrintShiftPlanner(
             .Select(row => new MixProduct(row, demand.Recipes[row.CatalogItemId]))
             .Where(product => product.Recipe.Count > 0).ToList();
         if (products.Count == 0)
-            return new Dictionary<Guid, MixPlacement>();
+            return new([], [], [], []);
 
         var futureRuns = reserved.Where(row => row.Slot?.StartAt >= range.End)
             .Select(row => row.Input.Run.Id).ToHashSet();
@@ -142,7 +144,9 @@ internal sealed class PrintShiftPlanner(
         var parts = coverage.UnallocatedParts.ToDictionary();
         var productIds = products.Select(product => product.Row.CatalogItemId).ToHashSet();
         var mixRuns = reserved.Where(row => row.Slot is { AvailableAt: not null } slot &&
-                slot.StartAt >= range.Start && slot.StartAt < range.End &&
+                (slot.StartAt >= range.Start || row.Input.Run.StartedAt < range.Start &&
+                    row.Input.Run.AutoPlanShiftStartAt >= range.Start) &&
+                slot.StartAt < range.End && !(row.Input.Run.AutoPlanShiftStartAt >= range.End) &&
                 row.Input.Run.AutoPlanMixCatalogItemId is { } id && productIds.Contains(id))
             .ToDictionary(row => row.Input.Run.Id, row => row.Input.Run.AutoPlanMixCatalogItemId!.Value);
         var allocations = coverage.RunAllocations.ToLookup(row => (row.RunId, row.PartId));
@@ -168,42 +172,96 @@ internal sealed class PrintShiftPlanner(
         {
             var total = products.Sum(product => (long)product.Quantity);
             var product = products.Where(row => row.Limit is null)
-                .OrderByDescending(row => (total + 1) * (decimal)row.Row.Percent / 100 - row.Quantity
-                    + carry.GetValueOrDefault(row.Row.CatalogItemId))
+                .Select(row => (Product: row, Deficit: MixDeficit(row, total, carry)))
+                .Where(row => row.Deficit > 0)
+                .OrderByDescending(row => row.Deficit)
+                .Select(row => row.Product)
                 .FirstOrDefault();
             if (product is null)
                 break;
 
-            var kits = CountKits(product.Recipe, parts);
-            var limiting = product.Recipe.Where(part => parts.GetValueOrDefault(part.PartId) / part.Quantity == kits)
+            parts = PlaceMixKit(product, parts, groupRemovals);
+        }
+        var committedRuns = reserved.Select(row => row.Input.Run.Id).Concat(availability.Keys).ToHashSet();
+        var committedParts = demand.EstimatedParts
+            .Where(part => part.RunId is { } id && committedRuns.Contains(id)).ToArray();
+        var uncertainParts = committedParts
+            .Where(part => part.IsUnconfirmed || !availability.ContainsKey(part.RunId!.Value))
+            .Select(part => part.PartId).ToHashSet();
+        var warehouseParts = demand.FreeParts.Concat(committedParts).Concat(proposedParts)
+            .GroupBy(part => part.PartId).ToDictionary(group => group.Key, group => group.Sum(part => (long)part.Quantity));
+        return new(products, parts, uncertainParts, warehouseParts);
+    }
+
+    private Dictionary<Guid, long> PlaceMixKit(MixProduct product, Dictionary<Guid, long> parts, bool groupRemovals)
+    {
+        var kit = PlanMixKit(product, parts, calendar, searchRange, groupRemovals);
+        if (kit.Limit is { } limit)
+        {
+            product.Limit = limit;
+            return parts;
+        }
+
+        calendar = kit.Calendar;
+        foreach (var (version, slot) in kit.Prints)
+        {
+            Prints.Add(new(version.Id, product.Row.CatalogItemId, slot));
+            RecordSupply(version, slot);
+        }
+        Consume(product.Recipe, kit.Parts, kit.Quantity);
+        product.Quantity = AddKits(product.Quantity, kit.Quantity);
+        return kit.Parts;
+    }
+
+    private MixKit PlanMixKit(MixProduct product, IReadOnlyDictionary<Guid, long> parts,
+        PrintSchedulePlanner.BookingCalendar initial, PrintSchedulePeriod window, bool groupRemovals,
+        bool finishInWindow = false)
+    {
+        var tentative = initial;
+        var tentativeParts = parts.ToDictionary();
+        var prints = new List<(PrintVersionCandidate Version, PrintScheduleSlot Slot)>();
+        var kits = CountKits(product.Recipe, tentativeParts);
+        var startingStock = product.Recipe.Where(part => parts.GetValueOrDefault(part.PartId) >= part.Quantity)
+            .Select(part => part.PartId).ToHashSet();
+        while (kits == 0)
+        {
+            var limiting = product.Recipe.Where(part => tentativeParts.GetValueOrDefault(part.PartId) < part.Quantity)
                 .ToDictionary(part => part.PartId, part => part.Quantity);
+            var stocked = startingStock.Count > 0 ? startingStock : product.Recipe
+                .Where(part => !limiting.ContainsKey(part.PartId)).Select(part => part.PartId).ToHashSet();
             var versions = demand.Versions.Where(version => version.Output.Any(part => limiting.ContainsKey(part.PartId)))
                 .ToArray();
-            var choice = versions
-                .SelectMany(version => version.Printers.Select(printer => (Version: version, Printer: printer,
-                    Slot: calendar.Find(printer.Id, version.DurationMinutes, searchRange, null, groupRemovals),
-                    Benefit: version.Output.Where(part => limiting.ContainsKey(part.PartId))
+            var choice = versions.Select(version => (Version: version,
+                    UsesStock: stocked.Count > 0 && !version.Output.Any(part => stocked.Contains(part.PartId))))
+                .SelectMany(pair => pair.Version.Printers.Select(printer => (pair.Version, pair.UsesStock, Printer: printer,
+                    Slot: tentative.Find(printer.Id, pair.Version.DurationMinutes, window, null, groupRemovals),
+                    Benefit: pair.Version.Output.Where(part => limiting.ContainsKey(part.PartId))
                         .Sum(part => (decimal)part.Quantity / limiting[part.PartId]) / printer.CycleMinutes)))
-                .Where(pair => pair.Slot?.AvailableAt is not null)
-                .OrderByDescending(pair => pair.Benefit)
+                .Where(pair => pair.Slot?.AvailableAt is { } ready && (!finishInWindow || ready <= window.End))
+                .OrderByDescending(pair => pair.UsesStock)
+                .ThenByDescending(pair => pair.Benefit)
                 .ThenBy(pair => pair.Slot!.AvailableAt)
                 .ThenBy(pair => pair.Version.Id).ThenBy(pair => pair.Printer.Id)
                 .FirstOrDefault();
             if (choice.Slot is not { } slot)
-            {
-                product.Limit = versions.Length == 0 ? PrintMixLimit.NoCompatiblePlate : PrintMixLimit.NoSlot;
-                continue;
-            }
+                return new(tentative, tentativeParts, prints, 0,
+                    versions.Length == 0 ? PrintMixLimit.NoCompatiblePlate : PrintMixLimit.NoSlot);
 
-            Book(choice.Version, slot, product.Row.CatalogItemId);
             foreach (var output in choice.Version.Output)
-                parts[output.PartId] = parts.GetValueOrDefault(output.PartId) + output.Quantity;
-            var added = CountKits(product.Recipe, parts);
-            Consume(product.Recipe, parts, added);
-            product.Quantity = AddKits(product.Quantity, added);
+                tentativeParts[output.PartId] = tentativeParts.GetValueOrDefault(output.PartId) + output.Quantity;
+            kits = CountKits(product.Recipe, tentativeParts);
+            if (prints.Count == 0 && (kits == 0 || finishInWindow))
+                tentative = initial.Copy();
+            tentative.Reserve(slot);
+            prints.Add((choice.Version, slot));
         }
-        return products.ToDictionary(row => row.Row.CatalogItemId, row => new MixPlacement(row.Quantity, row.Limit));
+
+        return new(tentative, tentativeParts, prints, kits, null);
     }
+
+    private static decimal MixDeficit(MixProduct product, long total, IReadOnlyDictionary<Guid, decimal> carry) =>
+        (total + 1) * (decimal)product.Row.Percent / 100 - product.Quantity +
+        carry.GetValueOrDefault(product.Row.CatalogItemId);
 
     internal static int CountKits(IReadOnlyList<PrintPartQuantityDto> recipe, IReadOnlyDictionary<Guid, long> parts) =>
         (int)Math.Min(int.MaxValue, recipe.Min(part => parts.GetValueOrDefault(part.PartId) / part.Quantity));
@@ -216,15 +274,20 @@ internal sealed class PrintShiftPlanner(
             parts[component.PartId] = parts.GetValueOrDefault(component.PartId) - (long)component.Quantity * quantity;
     }
 
-    private void Book(PrintVersionCandidate version, PrintScheduleSlot slot, Guid? mixCatalogItemId = null)
+    private void Book(PrintVersionCandidate version, PrintScheduleSlot slot)
     {
-        Prints.Add(new(version.Id, mixCatalogItemId, slot));
+        Prints.Add(new(version.Id, null, slot));
         ReservePrint(version, slot);
     }
 
     private void ReservePrint(PrintVersionCandidate version, PrintScheduleSlot slot)
     {
         calendar.Reserve(slot);
+        RecordSupply(version, slot);
+    }
+
+    private void RecordSupply(PrintVersionCandidate version, PrintScheduleSlot slot)
+    {
         if (slot.AvailableAt is not { } ready)
             return;
         var id = Guid.NewGuid();
@@ -238,6 +301,17 @@ internal sealed class PrintShiftPlanner(
         internal IReadOnlyList<PrintPartQuantityDto> Recipe { get; } = recipe;
         internal PrintMixLimit? Limit { get; set; }
         internal int Quantity { get; set; }
+    }
+
+    private sealed record MixKit(PrintSchedulePlanner.BookingCalendar Calendar, Dictionary<Guid, long> Parts,
+        List<(PrintVersionCandidate Version, PrintScheduleSlot Slot)> Prints, int Quantity, PrintMixLimit? Limit);
+
+    private sealed record MixFill(List<MixProduct> Products, Dictionary<Guid, long> RemainingParts,
+        HashSet<Guid> UncertainParts, Dictionary<Guid, long> WarehouseParts)
+    {
+        internal IReadOnlyDictionary<Guid, MixPlacement> Output =>
+            Products.ToDictionary(product => product.Row.CatalogItemId,
+                product => new MixPlacement(product.Quantity, product.Limit));
     }
 
     internal sealed record MixPlacement(int Quantity, PrintMixLimit? Limit);

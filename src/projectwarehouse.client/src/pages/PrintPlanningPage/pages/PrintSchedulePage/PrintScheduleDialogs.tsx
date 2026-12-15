@@ -167,7 +167,11 @@ export function PrintTaskDialog({
     <PrintFormDialog
       target={action}
       title={
-        action?.task.kind === "reconcileRun" ? "Сверка состояния печати" : "Подтверждение задачи"
+        action?.task.isOutsideWarehouseHours
+          ? "Запуск вне графика склада"
+          : action?.task.kind === "reconcileRun"
+            ? "Сверка состояния печати"
+            : "Подтверждение задачи"
       }
       busy={busy}
       onClose={onClose}
@@ -209,6 +213,9 @@ function TaskForm({
           </Typography>
           {action.task.kind === "start" && (
             <Stack sx={{alignItems: "flex-start"}} spacing={1}>
+              {action.task.isOutsideWarehouseHours && (
+                <Alert severity="warning">Подтвердите запуск вне рабочего времени склада.</Alert>
+              )}
               <Typography>Проверьте свободный стол и материал перед запуском.</Typography>
               <Typography>
                 При ручном запуске дождитесь подтверждения, что WMS заняла стол, затем запустите

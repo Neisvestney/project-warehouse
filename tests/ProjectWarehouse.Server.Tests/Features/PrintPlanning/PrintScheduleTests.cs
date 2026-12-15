@@ -120,6 +120,36 @@ public class PrintScheduleTests
     }
 
     [Fact]
+    public void UpcomingShiftMixCountsOutputFromAnAlreadyStartedEarlyRun()
+    {
+        var firstItem = Guid.NewGuid();
+        var secondItem = Guid.NewGuid();
+        var firstPart = new PrintPartQuantityDto(Guid.NewGuid(), "First part", 1);
+        var secondPart = new PrintPartQuantityDto(Guid.NewGuid(), "Second part", 1);
+        var now = At(1, 8, 30);
+        var shift = new PrintSchedulePeriod(At(1, 9), At(1, 10, 15));
+        var early = Input(Printer, 10, startedAt: now, plannedAt: shift.Start);
+        early = early with { Run = early.Run with
+        {
+            AutoPlanShiftStartAt = shift.Start, AutoPlanMixCatalogItemId = firstItem,
+        } };
+        var versions = new[] { firstPart, secondPart }.Select(part => new PrintVersionCandidate(
+            Guid.NewGuid(), part.PartName, 1, 45, [part], [new(Alternative, "Alternative", 45)])).ToArray();
+        var source = new PrintDemandService.ScheduleSource([], [], new Dictionary<Guid, long>(), [], versions,
+            new Dictionary<Guid, long>(), [new(firstPart.PartId, 1, new(2026, 12, 1), early.Run.Id)], [],
+            new(2026, 12, 1), TimeZoneInfo.Utc, new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>>
+                { [firstItem] = [firstPart], [secondItem] = [secondPart] });
+        var planner = Planner(now, false, shift);
+        var reserved = planner.Build([early], [], propose: false);
+        var plan = new PrintShiftPlanner(planner, shift, source, reserved, [], new Dictionary<Guid, DateTime>());
+
+        var result = plan.FillMix([new(firstItem, 50), new(secondItem, 50)], new Dictionary<Guid, decimal>());
+
+        Assert.Equal(1, result[firstItem].Quantity);
+        Assert.Equal(secondItem, Assert.Single(plan.Prints).MixCatalogItemId);
+    }
+
+    [Fact]
     public void DistantDemandTakesAvailableSlotsInTheNextShift()
     {
         var item = Guid.NewGuid();
@@ -240,7 +270,7 @@ public class PrintScheduleTests
         var quantities = plan.FillMix([new(firstItem, 50), new(secondItem, 50)], new Dictionary<Guid, decimal>());
 
         Assert.Equal(4, plan.Prints.Count);
-        Assert.Equal(new PrintShiftPlanner.MixPlacement(3, PrintMixLimit.NoSlot), quantities[firstItem]);
+        Assert.Equal(new PrintShiftPlanner.MixPlacement(3, null), quantities[firstItem]);
         Assert.Equal(new PrintShiftPlanner.MixPlacement(2, PrintMixLimit.NoSlot), quantities[secondItem]);
     }
 
@@ -406,6 +436,84 @@ public class PrintScheduleTests
         var placements = planner.Build([input], [], false);
 
         Assert.Empty(planner.FindEarlyStarts(placements, [], new Dictionary<Guid, DateTime>(), new HashSet<Guid>()));
+    }
+
+    [Theory]
+    [InlineData(1, 23, 30, true, 0, false, false)]
+    [InlineData(2, 8, 30, false, 0, false, false)]
+    [InlineData(2, 8, 30, true, 0, true, true)]
+    [InlineData(2, 8, 48, false, 0, false, false)]
+    [InlineData(2, 8, 50, false, 0, true, true)]
+    [InlineData(2, 9, 5, false, 0, true, false)]
+    [InlineData(2, 9, 5, false, 5, false, false)]
+    public void NextShiftStartCanMoveIntoTheWarehouseOffsetOrBeforeOpening(int day, int hour, int minute,
+        bool unattended, int pause, bool expectedReady, bool expectedOutsideHours)
+    {
+        var now = At(day, hour, minute);
+        var work = new PrintSchedulePeriod(At(2, 10), At(2, 17));
+        var warehouseWork = new PrintSchedulePeriod(At(2, 9), At(2, 17));
+        var settings = WarehousePrintSettings.Default(unattended) with { BetweenRunsMinutes = pause };
+        var planner = new PrintSchedulePlanner([work], TimeZoneInfo.Utc, now, At(3, 0),
+            settings, new Dictionary<Guid, int>());
+        var candidate = Input(Printer, duration: 30, plannedAt: At(2, 11));
+        candidate = candidate with { Run = candidate.Run with { AutoPlanShiftStartAt = work.Start } };
+        var later = Input(Printer, duration: 30, plannedAt: At(2, 13));
+        later = later with { Run = later.Run with { AutoPlanShiftStartAt = work.Start } };
+        var occupied = new HashSet<Guid>();
+        var releases = new Dictionary<Guid, DateTime> { [Printer] = now.AddMinutes(-1) };
+        var placements = planner.Build([candidate, later], [], false, latestReleases: releases);
+
+        var early = planner.FindEarlyStarts(placements, [], releases, occupied, [warehouseWork]);
+        var placement = placements.Single(row => row.Input.Run.Id == candidate.Run.Id);
+        var row = new PrintScheduleRun(candidate.Run, placement.Slot, placement.IsPinned,
+            candidate.CompatiblePrinterIds, placement.Issues, []);
+        var task = Assert.IsType<PrintOperatorTask>(PrintScheduleService.BuildStartTask(row,
+            candidate.Run.PrinterName, now, occupied, canManage: true, canStartEarly: early.Contains(candidate.Run.Id),
+            outsideWarehouseHours: now < warehouseWork.Start));
+
+        Assert.Equal(expectedReady, task.IsReady);
+        Assert.Equal(expectedOutsideHours, task.IsOutsideWarehouseHours);
+        Assert.Equal(candidate.Run.PlannedStartAt, task.ExpectedAt);
+        Assert.DoesNotContain(later.Run.Id, early);
+    }
+
+    [Fact]
+    public void StartOffsetCanCrossMidnightDuringAnOpenWarehouseWindow()
+    {
+        var now = At(1, 23, 45);
+        var work = new PrintSchedulePeriod(At(2, 0, 30), At(2, 7));
+        var warehouseWork = new PrintSchedulePeriod(At(1, 23, 30), work.End);
+        var candidate = Input(Printer, duration: 30, plannedAt: work.Start);
+        candidate = candidate with { Run = candidate.Run with { AutoPlanShiftStartAt = work.Start } };
+        var planner = Planner(now, false, work);
+        var placements = planner.Build([candidate], [], false);
+
+        var early = planner.FindEarlyStarts(placements, [], new Dictionary<Guid, DateTime>(), new HashSet<Guid>(),
+            [warehouseWork]);
+
+        Assert.Contains(candidate.Run.Id, early);
+    }
+
+    [Theory]
+    [InlineData(false, 11)]
+    [InlineData(true, 13)]
+    public void StartingBeforeTheShiftPreservesOtherWork(bool anotherOperatorBooking, int plannedHour)
+    {
+        var now = anotherOperatorBooking ? At(1, 9, 58) : At(1, 9);
+        var work = new PrintSchedulePeriod(At(1, 10), At(1, 17));
+        var warehouseWork = new PrintSchedulePeriod(At(1, 9), At(1, 17));
+        var candidate = Input(Printer, duration: 30, plannedAt: At(1, plannedHour));
+        candidate = candidate with { Run = candidate.Run with { AutoPlanShiftStartAt = work.Start } };
+        var conflicting = anotherOperatorBooking
+            ? Input(Alternative, duration: 15, plannedAt: work.Start)
+            : Input(Printer, duration: 15, plannedAt: work.Start, pinned: true);
+        var planner = Planner(now, false, work);
+        var placements = planner.Build([candidate, conflicting], [], false);
+
+        var early = planner.FindEarlyStarts(placements, [], new Dictionary<Guid, DateTime>(), new HashSet<Guid>(),
+            [warehouseWork]);
+
+        Assert.DoesNotContain(candidate.Run.Id, early);
     }
 
     [Theory]
