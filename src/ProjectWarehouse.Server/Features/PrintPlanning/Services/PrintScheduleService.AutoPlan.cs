@@ -39,13 +39,16 @@ internal sealed partial class PrintScheduleService
             var manual = source.Inputs.Where(row => IsMovableManual(row.Run, source.AsOf, shift)).ToArray();
             var excluded = removable.Concat(manual).Select(row => row.Run.Id).ToHashSet();
             var planner = source.Planner();
-            var anchored = planner.Build(source.Inputs.Where(row => !excluded.Contains(row.Run.Id)).ToList(),
-                source.External, propose: false, latestReleases: source.LatestReleases);
             var activeShift = ActiveShift(source, shift);
+            var commitments = activeShift is null
+                ? source.Inputs.Where(row => !excluded.Contains(row.Run.Id)).ToList()
+                : source.Inputs;
+            var current = planner.Build(commitments, source.External, propose: false, latestReleases: source.LatestReleases);
             IReadOnlyDictionary<Guid, PrintScheduleSlot> reassignments = new Dictionary<Guid, PrintScheduleSlot>();
             if (activeShift is not null)
-                (anchored, reassignments) = ReassignDisruptedRuns(planner, activeShift, source.AsOf, source.Zone,
-                    anchored, source.External, source.LatestReleases);
+                (current, reassignments) = ReassignDisruptedRuns(planner, activeShift, source.AsOf, source.Zone,
+                    current, source.External, source.LatestReleases);
+            var anchored = current.Where(row => !excluded.Contains(row.Input.Run.Id)).ToArray();
             var history = shift is null ? new Dictionary<Guid, MixHistory>() : await LoadMixHistoryAsync(source, shift, ct);
             var inputsFingerprint = AutoPlanInputsFingerprint(source, shift);
             var signature = AutoPlanFingerprint(source, shift, inputsFingerprint, anchored, manual, removable, history);
@@ -53,12 +56,25 @@ internal sealed partial class PrintScheduleService
                 return null;
 
             autoPlanState.Update(warehouseId, previous with { Status = previous.Status with { IsRunning = true } });
+            IReadOnlyList<PlannedPrint> activePrints = [];
+            if (activeShift is not null)
+            {
+                var activePlan = new PrintShiftPlanner(planner, activeShift, source.Demand, current, source.External,
+                    source.LatestReleases, earliestStart: source.AsOf);
+                activePlan.CoverDemands();
+                var activeHistory = await LoadMixHistoryAsync(source, activeShift, ct);
+                var confirmed = await LoadMixQuantitiesAsync(source, MixItemsWithRecipes(source), activeShift,
+                    currentRevisionOnly: false, ct);
+                activePlan.FillMix(source.Mix, activeHistory.ToDictionary(row => row.Key, row => row.Value.Carry), confirmed);
+                activePrints = activePlan.Prints;
+            }
+
             IReadOnlyList<PrintAutoPlanMixOutput> output = [];
             IReadOnlyList<PlannedPrint> prints = [];
             IReadOnlyDictionary<Guid, PrintScheduleSlot?> manualSlots = new Dictionary<Guid, PrintScheduleSlot?>();
             if (shift is not null)
             {
-                var plan = PlanShift(source, shift, anchored, manual, forecast: false);
+                var plan = PlanShift(source, shift, anchored, manual, forecast: false, earlierPrints: activePrints);
                 var placed = plan.FillMix(source.Mix, history.ToDictionary(row => row.Key, row => row.Value.Carry));
                 var activeMix = await ToMixAsync(source.Mix.Where(row => row.Percent > 0).ToArray(), ct);
                 output = activeMix.Items.Select(row =>
@@ -71,15 +87,13 @@ internal sealed partial class PrintScheduleService
                 }).ToList();
                 prints = plan.Prints;
                 manualSlots = plan.ManualSlots;
-                if (!await LockActiveVersionsAsync(prints, ct) || DateTime.UtcNow >= shift.Start)
-                {
-                    autoPlanState.Update(warehouseId, previous);
-                    return null;
-                }
             }
 
-            if ((reassignments.Count != 0 && DateTime.UtcNow >= activeShift!.End) ||
-                !await SaveAutoPlanAsync(source, shift, removable, prints, manualSlots, reassignments, ct))
+            if (!await LockActiveVersionsAsync([.. activePrints, .. prints], ct) ||
+                (shift is not null && DateTime.UtcNow >= shift.Start) ||
+                ((activePrints.Count != 0 || reassignments.Count != 0) && DateTime.UtcNow >= activeShift!.End) ||
+                !await SaveAutoPlanAsync(source, shift, removable, prints, activeShift, activePrints,
+                    manualSlots, reassignments, ct))
             {
                 autoPlanState.Update(warehouseId, previous);
                 return null;
@@ -119,7 +133,8 @@ internal sealed partial class PrintScheduleService
         (run.PlannedStartAt is null || (shift is null ? run.PlannedStartAt >= asOf : run.PlannedStartAt >= shift.Start));
 
     private static PrintShiftPlanner PlanShift(ScheduleSource source, PrintSchedulePeriod range,
-        IReadOnlyList<PrintSchedulePlacement> anchored, IReadOnlyList<PrintScheduleRunInput> manual, bool forecast)
+        IReadOnlyList<PrintSchedulePlacement> anchored, IReadOnlyList<PrintScheduleRunInput> manual, bool forecast,
+        IReadOnlyList<PlannedPrint>? earlierPrints = null)
     {
         var before = manual.Where(row => row.Run.ManualPriority == PrintRunManualPriority.BeforeDemands).ToArray();
         var after = manual.Where(row => row.Run.ManualPriority == PrintRunManualPriority.AfterDemands).ToArray();
@@ -127,6 +142,8 @@ internal sealed partial class PrintScheduleService
         {
             var plan = new PrintShiftPlanner(source.Planner(), range, source.Demand, anchored, source.External,
                 source.LatestReleases);
+            if (earlierPrints is not null)
+                plan.ReserveEarlierPrints(earlierPrints);
             plan.PlaceManual(before);
             return plan;
         }
@@ -184,28 +201,12 @@ internal sealed partial class PrintScheduleService
     private async Task<Dictionary<Guid, MixHistory>> LoadMixHistoryAsync(
         ScheduleSource source, PrintSchedulePeriod shift, CancellationToken ct)
     {
-        var valid = source.Mix.Where(row => row.Percent > 0 &&
-                source.Demand.Recipes.GetValueOrDefault(row.CatalogItemId) is { Count: > 0 })
-            .ToArray();
+        var valid = MixItemsWithRecipes(source);
         if (valid.Length == 0)
             return [];
 
-        var items = valid.Select(row => row.CatalogItemId).ToArray();
-        var from = shift.Start.AddDays(-14);
-        var prior = await db.PrintRuns.Where(run => run.WarehouseId == source.WarehouseId &&
-                run.AutoPlanShiftStartAt >= from && run.AutoPlanShiftStartAt < shift.Start &&
-                run.AutoPlanMixRevision == source.MixRevision &&
-                run.AutoPlanMixCatalogItemId.HasValue && items.Contains(run.AutoPlanMixCatalogItemId.Value))
-            .SelectMany(run => run.ActualOutputs.Select(part => new
-            {
-                CatalogItemId = run.AutoPlanMixCatalogItemId!.Value, part.PartId, part.GoodCount,
-            }))
-            .GroupBy(row => new { row.CatalogItemId, row.PartId })
-            .Select(group => new { group.Key.CatalogItemId, group.Key.PartId, Quantity = group.Sum(part => (long)part.GoodCount) })
-            .ToListAsync(ct);
-        var quantities = valid.ToDictionary(row => row.CatalogItemId, row => PrintShiftPlanner.CountKits(
-            source.Demand.Recipes[row.CatalogItemId],
-            prior.Where(part => part.CatalogItemId == row.CatalogItemId).ToDictionary(part => part.PartId, part => part.Quantity)));
+        var quantities = await LoadMixQuantitiesAsync(source, valid, new(shift.Start.AddDays(-14), shift.Start),
+            currentRevisionOnly: true, ct);
         var total = quantities.Values.Sum(qty => (long)qty);
         return valid.ToDictionary(row => row.CatalogItemId,
             row =>
@@ -220,6 +221,41 @@ internal sealed partial class PrintScheduleService
                     Math.Clamp(total * (decimal)row.Percent / 100 - quantity, 0, Math.Max(1, largestBatch));
                 return new MixHistory(quantity, carry);
             });
+    }
+
+    private static WarehousePrintMixItem[] MixItemsWithRecipes(ScheduleSource source) =>
+        source.Mix.Where(row => row.Percent > 0 &&
+            source.Demand.Recipes.GetValueOrDefault(row.CatalogItemId) is { Count: > 0 }).ToArray();
+
+    private async Task<Dictionary<Guid, int>> LoadMixQuantitiesAsync(ScheduleSource source,
+        WarehousePrintMixItem[] mix, PrintSchedulePeriod range, bool currentRevisionOnly, CancellationToken ct)
+    {
+        if (mix.Length == 0)
+            return [];
+
+        var items = mix.Select(row => row.CatalogItemId).ToArray();
+        var runs = db.PrintRuns.Where(run => run.WarehouseId == source.WarehouseId &&
+            run.AutoPlanShiftStartAt >= range.Start && run.AutoPlanShiftStartAt < range.End &&
+            run.AutoPlanMixCatalogItemId.HasValue && items.Contains(run.AutoPlanMixCatalogItemId.Value));
+        if (currentRevisionOnly)
+            runs = runs.Where(run => run.AutoPlanMixRevision == source.MixRevision);
+        else
+        {
+            // Inspection can commit after the demand snapshot has counted the run as expected output.
+            var estimatedRuns = source.Demand.EstimatedParts.Select(part => part.RunId).OfType<Guid>().Distinct().ToArray();
+            runs = runs.Where(run => !estimatedRuns.Contains(run.Id));
+        }
+
+        var confirmed = await runs.SelectMany(run => run.ActualOutputs.Select(part => new
+            {
+                CatalogItemId = run.AutoPlanMixCatalogItemId!.Value, part.PartId, part.GoodCount,
+            }))
+            .GroupBy(row => new { row.CatalogItemId, row.PartId })
+            .Select(group => new { group.Key.CatalogItemId, group.Key.PartId, Quantity = group.Sum(part => (long)part.GoodCount) })
+            .ToListAsync(ct);
+        var byItem = confirmed.ToLookup(part => part.CatalogItemId);
+        return mix.ToDictionary(row => row.CatalogItemId, row => PrintShiftPlanner.CountKits(
+            source.Demand.Recipes[row.CatalogItemId], byItem[row.CatalogItemId].ToDictionary(part => part.PartId, part => part.Quantity)));
     }
 
     private sealed record MixHistory(int Quantity, decimal Carry);
@@ -237,6 +273,7 @@ internal sealed partial class PrintScheduleService
 
     private async Task<bool> SaveAutoPlanAsync(ScheduleSource source, PrintSchedulePeriod? shift,
         IReadOnlyList<PrintScheduleRunInput> removable, IReadOnlyList<PlannedPrint> prints,
+        PrintSchedulePeriod? activeShift, IReadOnlyList<PlannedPrint> activePrints,
         IReadOnlyDictionary<Guid, PrintScheduleSlot?> manual,
         IReadOnlyDictionary<Guid, PrintScheduleSlot> reassignments, CancellationToken ct)
     {
@@ -254,32 +291,9 @@ internal sealed partial class PrintScheduleService
         var changed = new HashSet<Guid>();
         var now = DateTime.UtcNow;
         foreach (var print in prints)
-        {
-            var queue = unused.GetValueOrDefault((print.VersionId, print.MixCatalogItemId));
-            PrintRun run;
-            if (queue?.TryDequeue(out var current) == true)
-                run = rows[current.Run.Id];
-            else
-            {
-                run = new PrintRun
-                {
-                    Id = Guid.NewGuid(), WarehouseId = source.WarehouseId, PlateVersionId = print.VersionId,
-                    AutoPlanMixCatalogItemId = print.MixCatalogItemId, CreatedAt = now.AddTicks(changed.Count * 10L),
-                };
-                db.PrintRuns.Add(run);
-            }
-            if (run.AutoPlanShiftStartAt != shift!.Start)
-            {
-                run.AutoPlanShiftStartAt = shift.Start;
-                changed.Add(run.Id);
-            }
-            if (print.MixCatalogItemId is not null && run.AutoPlanMixRevision != source.MixRevision)
-            {
-                run.AutoPlanMixRevision = source.MixRevision;
-                changed.Add(run.Id);
-            }
-            Assign(run, print.Slot);
-        }
+            SavePrint(print, shift!.Start, allowReuse: true);
+        foreach (var print in activePrints)
+            SavePrint(print, activeShift!.Start, allowReuse: false);
         foreach (var (id, slot) in manual)
             Assign(rows[id], slot);
         foreach (var (id, slot) in reassignments)
@@ -298,6 +312,33 @@ internal sealed partial class PrintScheduleService
             .Concat(deleted.Select(run => new ChangeLogChange<PrintRunDto>(run, null))), ct);
         return true;
 
+        void SavePrint(PlannedPrint print, DateTime shiftStart, bool allowReuse)
+        {
+            PrintRun run;
+            if (allowReuse && unused.TryGetValue((print.VersionId, print.MixCatalogItemId), out var queue) &&
+                queue.TryDequeue(out var current))
+                run = rows[current.Run.Id];
+            else
+            {
+                run = new PrintRun
+                {
+                    Id = Guid.NewGuid(), WarehouseId = source.WarehouseId, PlateVersionId = print.VersionId,
+                    AutoPlanMixCatalogItemId = print.MixCatalogItemId, CreatedAt = now.AddTicks(changed.Count * 10L),
+                };
+                db.PrintRuns.Add(run);
+            }
+            if (run.AutoPlanShiftStartAt != shiftStart)
+            {
+                run.AutoPlanShiftStartAt = shiftStart;
+                changed.Add(run.Id);
+            }
+            if (print.MixCatalogItemId is not null && run.AutoPlanMixRevision != source.MixRevision)
+            {
+                run.AutoPlanMixRevision = source.MixRevision;
+                changed.Add(run.Id);
+            }
+            Assign(run, print.Slot);
+        }
         void Assign(PrintRun run, PrintScheduleSlot? slot)
         {
             var printerId = slot?.PrinterId ?? run.PrinterId;
@@ -316,6 +357,9 @@ internal sealed partial class PrintScheduleService
         {
             Shift = shift, source.Demand.Today, source.Settings, source.Periods, source.LocalPrinters, source.External,
             source.MixRevision, Demands = source.Demand.Demands.OrderBy(row => row.Demand.Id),
+            Releases = source.LatestReleases.OrderBy(row => row.Key),
+            Outcomes = source.Inputs.Select(row => row.Run).Where(run => run.Outcome is not null)
+                .OrderBy(run => run.Id).Select(run => new { run.Id, run.Outcome, run.EndedAt, run.InspectedAt }),
         })));
 
     private static string AutoPlanFingerprint(ScheduleSource source, PrintSchedulePeriod? shift, string inputsFingerprint,
@@ -325,7 +369,8 @@ internal sealed partial class PrintScheduleService
     {
         return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Inputs = inputsFingerprint, source.Mix, History = history.OrderBy(row => row.Key),
+            Inputs = inputsFingerprint, CurrentShift = ActiveShift(source, shift), source.Mix,
+            History = history.OrderBy(row => row.Key),
             MixRecipes = source.Mix.Where(row => row.Percent > 0)
                 .Select(row => source.Demand.Recipes.GetValueOrDefault(row.CatalogItemId)),
             Incoming = source.Demand.Incoming.OrderBy(row => row.CatalogItemId).ThenBy(row => row.AvailableOn).ThenBy(row => row.Quantity),

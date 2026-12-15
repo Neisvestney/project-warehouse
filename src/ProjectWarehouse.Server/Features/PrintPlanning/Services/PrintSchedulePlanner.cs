@@ -266,7 +266,7 @@ internal sealed class PrintSchedulePlanner(
 
                     var printStart = (operatorEnd ?? start).AddMinutes(preparation);
                     var end = printStart.AddMinutes(duration);
-                    if (printStart > period.End || FindRemoval(end) is not { } release ||
+                    if (printStart > Earlier(period.End, range.End) || FindRemoval(end) is not { } release ||
                         (!planner.AllowsUnattended && release > period.End))
                         break;
 
