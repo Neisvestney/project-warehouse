@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from "react";
+import {createPortal} from "react-dom";
 import {
   Alert,
   Autocomplete,
@@ -7,12 +8,15 @@ import {
   Checkbox,
   CircularProgress,
   FormControlLabel,
+  IconButton,
   Stack,
   TextField,
+  Tooltip,
   Typography,
   useMediaQuery,
 } from "@mui/material";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
+import SettingsIcon from "@mui/icons-material/Settings";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {useSnackbar} from "notistack";
 import {useLocation, useNavigationType} from "react-router";
@@ -85,6 +89,7 @@ export default function PrintSchedulePage() {
   const options = warehouses.data ?? [];
   const selected = warehouseId ? options.find((option) => option.id === warehouseId) : options[0];
   const [fullscreenError, setFullscreenError] = useState(false);
+  const [scheduleActions, setScheduleActions] = useState<HTMLDivElement | null>(null);
 
   async function toggleFullscreen() {
     try {
@@ -115,16 +120,23 @@ export default function PrintSchedulePage() {
       <PageGenericHeader
         title="Расписание 3D-печати"
         actions={
-          document.fullscreenEnabled && (
-            <Button
-              variant="outlined"
-              size="small"
-              startIcon={<FullscreenIcon />}
-              onClick={toggleFullscreen}
-            >
-              Полноэкранный режим
-            </Button>
-          )
+          <>
+            <Stack
+              ref={setScheduleActions}
+              direction="row"
+              sx={{alignItems: "center", flexWrap: "wrap", gap: 1, "&:empty": {display: "none"}}}
+            />
+            {document.fullscreenEnabled && (
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<FullscreenIcon />}
+                onClick={toggleFullscreen}
+              >
+                Полноэкранный режим
+              </Button>
+            )}
+          </>
         }
       >
         <Autocomplete
@@ -169,6 +181,7 @@ export default function PrintSchedulePage() {
             setSelectedId(null);
           }}
           scrollKey={scrollKey}
+          scheduleActions={scheduleActions}
         />
       )}
     </Stack>
@@ -182,6 +195,7 @@ function WarehouseSchedule({
   selectedPrinterId,
   setSelectedPrinterId,
   scrollKey,
+  scheduleActions,
 }: {
   warehouseId: string;
   selectedId: string | null;
@@ -189,6 +203,7 @@ function WarehouseSchedule({
   selectedPrinterId: string | null;
   setSelectedPrinterId: (id: string) => void;
   scrollKey: string | null;
+  scheduleActions: HTMLDivElement | null;
 }) {
   const client = useQueryClient();
   const {enqueueSnackbar} = useSnackbar();
@@ -211,6 +226,7 @@ function WarehouseSchedule({
   });
   const [moving, setMoving] = useState<PrintScheduleRun | null>(null);
   const [settings, setSettings] = useState<WarehousePrintSettings | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [proposal, setProposal] = useState<Proposed | null>(null);
   const [showProposal, setShowProposal] = useState(true);
   const [action, setAction] = useState<CurrentAction | null>(null);
@@ -416,19 +432,32 @@ function WarehouseSchedule({
       {actual.printers.length === 0 && (
         <Alert severity="info">На складе нет принтеров для расписания</Alert>
       )}
-      <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
-        <Typography variant="body2" color="text.secondary">
-          {actual.allowsUnattendedPrinting
-            ? "Разрешена печать вне смены"
-            : "Печать в пределах смены"}
-        </Typography>
-        {canEdit && (
-          <Button variant="outlined" onClick={() => setSettings(actual.settings)}>
-            Настройки 3D-печати склада
-          </Button>
+      {scheduleActions &&
+        createPortal(
+          <>
+            {canEdit && (
+              <Tooltip title="Настройки 3D-печати склада">
+                <IconButton
+                  aria-label="Настройки 3D-печати склада"
+                  size="small"
+                  onClick={() => setSettings(actual.settings)}
+                >
+                  <SettingsIcon />
+                </IconButton>
+              </Tooltip>
+            )}
+            <Button variant="outlined" size="small" onClick={() => setSummaryOpen(true)}>
+              Сводка след. смены
+            </Button>
+          </>,
+          scheduleActions,
         )}
-      </Stack>
-      <PrintAutoPlanSummary board={actual} onSelect={setSelectedId} />
+      <PrintAutoPlanSummary
+        open={summaryOpen}
+        board={actual}
+        onClose={() => setSummaryOpen(false)}
+        onSelect={setSelectedId}
+      />
       {preview.error && !moving && (
         <Alert severity="error">{extractErrorMessage(preview.error)}</Alert>
       )}

@@ -4,13 +4,21 @@ import {
   AccordionSummary,
   Alert,
   Box,
+  Button,
   Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Stack,
   Typography,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import type {PrintMixLimit, PrintScheduleBoard} from "@/api/types.gen";
 import {printRunLabel} from "@/features/printPlanning/runLabel";
+import {useBackClosable} from "@/hooks/useBackClosable";
+import {useRetainedValue} from "@/hooks/useRetainedValue";
+import {useId} from "react";
 import {scheduleDateTime} from "./scheduleTime";
 
 type Props = {board: PrintScheduleBoard; onSelect: (id: string) => void};
@@ -26,7 +34,48 @@ const mixLimitLabels: Record<PrintMixLimit, string> = {
   noSlot: "Для ещё одного подходящего прогона нет места в смене.",
 };
 
-export default function PrintAutoPlanSummary({board, onSelect}: Props) {
+export default function PrintAutoPlanSummary({
+  open,
+  board,
+  onSelect,
+  onClose,
+}: Props & {open: boolean; onClose: () => void}) {
+  const titleId = useId();
+  const [shown, release] = useRetainedValue(open ? true : null);
+  useBackClosable(open, onClose);
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      aria-labelledby={titleId}
+      fullWidth
+      maxWidth="md"
+      slotProps={{
+        transition: {onExited: release},
+        paper: {sx: {pointerEvents: open ? undefined : "none"}},
+      }}
+    >
+      <DialogTitle id={titleId}>Следующая смена</DialogTitle>
+      <DialogContent>
+        {shown && (
+          <SummaryContent
+            board={board}
+            onSelect={(id) => {
+              onSelect(id);
+              onClose();
+            }}
+          />
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Закрыть</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function SummaryContent({board, onSelect}: Props) {
   const {autoPlan} = board;
   const format = scheduleDateTime(board.timeZoneId);
   const start = autoPlan?.shiftStartsAt;
@@ -57,11 +106,16 @@ export default function PrintAutoPlanSummary({board, onSelect}: Props) {
       : null;
 
   return (
-    <Stack spacing={1} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
-      <Stack direction="row" sx={{alignItems: "center", flexWrap: "wrap", gap: 1}}>
-        <Typography variant="h6">Следующая смена</Typography>
-        {statusLabel && <Chip role="status" label={statusLabel} size="small" color="info" />}
-      </Stack>
+    <Stack spacing={1} sx={{alignItems: "stretch"}}>
+      {statusLabel && (
+        <Chip
+          role="status"
+          label={statusLabel}
+          size="small"
+          color="info"
+          sx={{alignSelf: "start"}}
+        />
+      )}
       {autoPlan?.hasError && (
         <Alert severity="warning">Автоплан не обновился. WMS повторит расчёт автоматически.</Alert>
       )}
