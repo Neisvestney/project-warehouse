@@ -50,17 +50,22 @@ export default function PrintAutoPlanSummary({board, onSelect}: Props) {
     : [];
   const output = autoPlan?.mix ?? [];
   const total = output.reduce((sum, item) => sum + item.quantity, 0);
+  const statusLabel = autoPlan?.isRunning
+    ? "Расписание пересчитывается"
+    : autoPlan?.isPending
+      ? "Скоро пересчёт расписания"
+      : null;
 
   return (
     <Stack spacing={1} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
       <Stack direction="row" sx={{alignItems: "center", flexWrap: "wrap", gap: 1}}>
         <Typography variant="h6">Следующая смена</Typography>
-        {autoPlan?.isRunning && <Chip label="Пересчёт" size="small" color="info" />}
+        {statusLabel && <Chip role="status" label={statusLabel} size="small" color="info" />}
       </Stack>
       {autoPlan?.hasError && (
         <Alert severity="warning">Автоплан не обновился. WMS повторит расчёт автоматически.</Alert>
       )}
-      {!autoPlan?.updatedAt && !autoPlan?.hasError && (
+      {!statusLabel && !autoPlan?.updatedAt && !autoPlan?.hasError && (
         <Typography color="text.secondary" variant="body2">
           Ожидается первый расчёт.
         </Typography>

@@ -6,7 +6,7 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
 internal sealed record PrintScheduleRunInput(
     PrintRunDto Run, IReadOnlyList<Guid> CompatiblePrinterIds, PrintDemandPriority Priority, DateOnly? DueDate,
-    DateTime? ScheduleUpdatedAt, DateTime? ObservedPrintingAt = null);
+    DateTime? ScheduleUpdatedAt, DateTime? ObservedPrintingAt = null, DateTime? PlannedReleaseAt = null);
 
 internal sealed record PrintScheduleOccupancy(
     Guid PrinterId, DateTime StartedAt, DateTime? EndedAt, int DurationMinutes,
@@ -19,7 +19,7 @@ internal sealed class PrintSchedulePlanner(
     IReadOnlyList<PrintSchedulePeriod> work, TimeZoneInfo zone, DateTime now, DateTime horizon,
     WarehousePrintSettings settings, IReadOnlyDictionary<Guid, int> preparationOverrides)
 {
-    private const int CombineWithinMinutes = 10;
+    private const int GroupWithinMinutes = 45;
 
     internal IReadOnlyList<PrintSchedulePlacement> Build(
         IReadOnlyList<PrintScheduleRunInput> inputs, IReadOnlyList<PrintScheduleOccupancy> external,
@@ -27,27 +27,27 @@ internal sealed class PrintSchedulePlanner(
         IReadOnlyDictionary<Guid, DateTime>? latestReleases = null)
     {
         var placements = new Dictionary<Guid, PrintSchedulePlacement>();
-        var busy = new Dictionary<Guid, List<PrintSchedulePeriod>>();
-        var removals = new SortedSet<DateTime>();
+        var calendar = new BookingCalendar(this);
         var overduePins = new List<PrintSchedulePlacement>();
         var overdueReservations = new HashSet<PrintSchedulePeriod>(ReferenceEqualityComparer.Instance);
+        var upcomingPins = inputs.Where(input => input.Run is
+                { StartedAt: null, Outcome: null, IsSchedulePinned: true } && input.Run.PlannedStartAt >= now &&
+                input.Run.Id != move?.RunId)
+            .GroupBy(input => input.Run.PrinterId)
+            .ToDictionary(group => group.Key, group => group.Min(row => row.Run.PlannedStartAt!.Value));
 
         if (latestReleases is not null)
             foreach (var (printerId, releasedAt) in latestReleases)
                 if (WithPause(releasedAt) > now)
-                    Reserve(printerId, releasedAt, releasedAt, combineRemoval: false);
+                    calendar.ReserveReleasedBed(printerId, releasedAt);
 
-        foreach (var other in external)
-        {
-            if (other.IsUnconfirmed)
-            {
-                Reserve(other.PrinterId, other.StartedAt, horizon);
-                continue;
-            }
-            Reserve(other.PrinterId, other.StartedAt, ExternalRelease(other));
-        }
+        foreach (var other in external.OrderBy(row => row.EndedAt ?? row.StartedAt.AddMinutes(row.DurationMinutes))
+                     .ThenBy(row => row.PrinterId))
+            calendar.ReserveExternal(other);
 
-        foreach (var input in inputs.Where(input => input.Run.StartedAt.HasValue))
+        foreach (var input in inputs.Where(input => input.Run.StartedAt.HasValue)
+                     .OrderBy(row => row.Run.EndedAt ?? row.Run.StartedAt!.Value.AddMinutes(row.Run.DurationMinutes))
+                     .ThenBy(row => row.Run.PrinterId).ThenBy(row => row.Run.Id))
         {
             var run = input.Run;
             var start = run.StartedAt!.Value;
@@ -56,7 +56,13 @@ internal sealed class PrintSchedulePlanner(
                 PreparationMinutes(run.PrinterId),
                 run.TracksPrinterTelemetry && run.Outcome is null && !unconfirmed, input.ObservedPrintingAt, now);
             var end = run.EndedAt ?? printStart.AddMinutes(run.DurationMinutes);
-            var release = unconfirmed ? null : run.BedReleasedAt ?? WorkEnd(Later(end, now), settings.RemovalMinutes);
+            var preferredRelease = run.Outcome is null or PrintRunOutcome.Completed &&
+                input.PlannedReleaseAt is { } saved &&
+                (input.DueDate is null || WorkEnd(saved, PrintCycleTiming.HandlingMinutes) is { } ready &&
+                    LocalDate(ready, zone) <= input.DueDate) &&
+                (!upcomingPins.TryGetValue(run.PrinterId, out var nextPin) || WithPause(saved) <= nextPin)
+                    ? saved : (DateTime?)null;
+            var release = unconfirmed ? null : run.BedReleasedAt ?? calendar.FindRemoval(Later(end, now), preferredRelease);
             var availability = release is { } time && (run.Outcome is null or PrintRunOutcome.Completed)
                 ? WorkEnd(Later(time, now), PrintCycleTiming.HandlingMinutes)
                 : null;
@@ -65,7 +71,7 @@ internal sealed class PrintSchedulePlanner(
                     run.EndedAt is { } actualEnd && actualEnd < printStart ? null : printStart),
                 run.IsSchedulePinned, []));
             if (run.BedReleasedAt is null)
-                Reserve(run.PrinterId, start, release ?? horizon);
+                calendar.Reserve(placements[run.Id].Slot!);
         }
 
         var pending = inputs.Where(input => input.Run.StartedAt is null && input.Run.Outcome is null).ToList();
@@ -85,7 +91,7 @@ internal sealed class PrintSchedulePlanner(
         foreach (var placement in overduePins)
         {
             var input = placement.Input;
-            var startNowSlot = FixedSlot(input, input.Run.PrinterId, now, PrintSlotReason.Pinned);
+            var startNowSlot = FixedSlot(input, input.Run.PrinterId, now, PrintSlotReason.Pinned, calendar);
             var issues = FixedIssues(input, startNowSlot, overdueReservations);
             issues.Add(PrintScheduleIssue.StartOverdue);
             placements[input.Run.Id] = placement with { Issues = issues };
@@ -118,8 +124,9 @@ internal sealed class PrintSchedulePlanner(
                     latestRelease < (input.ScheduleUpdatedAt ?? run.CreatedAt)))
                 earliest = Later(now, planned);
 
-            var slot = compatible.Select(id => FindSlot(id, earliest, run.DurationMinutes,
-                    PreparationMinutes(id), input.DueDate, busy, removals))
+            var slot = compatible.Select(id => calendar.Find(id, run.DurationMinutes, new(earliest, horizon),
+                    input.DueDate, plannedRelease: !propose && earliest == run.PlannedStartAt
+                        ? input.PlannedReleaseAt : null))
                 .OfType<PrintScheduleSlot>()
                 .OrderBy(slot => slot.AvailableAt is null).ThenBy(slot => slot.AvailableAt)
                 .ThenBy(slot => slot.StartAt).ThenBy(slot => slot.PrinterId != run.PrinterId)
@@ -131,16 +138,15 @@ internal sealed class PrintSchedulePlanner(
                 continue;
             }
             placements.Add(run.Id, new(input, slot, false, []));
-            Reserve(slot.PrinterId, slot.StartAt, slot.ReleaseAt!.Value);
+            calendar.Reserve(slot);
         }
 
-        CombineRemovals(placements, busy, removals);
         return placements.Values.OrderBy(placement => placement.Slot?.StartAt ?? DateTime.MaxValue)
             .ThenBy(placement => placement.Input.Run.Id).ToList();
 
         void PlaceFixed(PrintScheduleRunInput input, Guid printerId, DateTime start, bool pinned, PrintSlotReason reason)
         {
-            var slot = FixedSlot(input, printerId, start, reason);
+            var slot = FixedSlot(input, printerId, start, reason, calendar);
             var overdue = reason == PrintSlotReason.Pinned && start < now;
             var issues = overdue ? [] : FixedIssues(input, slot);
             if (start < now)
@@ -150,7 +156,7 @@ internal sealed class PrintSchedulePlanner(
 
             var placement = new PrintSchedulePlacement(input, slot, pinned, issues);
             placements.Add(input.Run.Id, placement);
-            var reservation = Reserve(printerId, start, slot.ReleaseAt ?? horizon);
+            var reservation = calendar.Reserve(slot, reserveOperator: !overdue && issues.Count == 0);
             if (overdue)
             {
                 overduePins.Add(placement);
@@ -168,161 +174,233 @@ internal sealed class PrintSchedulePlanner(
                     period.Start <= slot.StartAt && slot.StartAt < period.End && slot.PrintStartAt <= period.End &&
                     (settings.AllowUnattendedPrinting || release <= period.End)))
                 issues.Add(PrintScheduleIssue.OutsideWorkHours);
-            if (Overlap(busy.GetValueOrDefault(slot.PrinterId), slot.StartAt, WithPause(slot.ReleaseAt ?? horizon),
+            if (Overlap(calendar.Busy.GetValueOrDefault(slot.PrinterId), slot.StartAt, WithPause(slot.ReleaseAt ?? horizon),
                     ignoredReservations) is not null)
                 issues.Add(PrintScheduleIssue.OverlappingBedUse);
+            if (slot.OperatorStartEndsAt is not null && calendar.FindOperatorStart(slot.StartAt) > slot.StartAt)
+                issues.Add(PrintScheduleIssue.OperatorUnavailable);
             return issues;
         }
-
-        PrintSchedulePeriod Reserve(Guid printerId, DateTime start, DateTime end, bool combineRemoval = true)
-        {
-            if (!busy.TryGetValue(printerId, out var periods))
-                busy.Add(printerId, periods = []);
-            var reservation = new PrintSchedulePeriod(start, WithPause(end));
-            periods.Add(reservation);
-            if (combineRemoval)
-                removals.Add(end);
-            return reservation;
-        }
     }
 
-    private PrintScheduleSlot FixedSlot(PrintScheduleRunInput input, Guid printerId, DateTime start, PrintSlotReason reason)
+    private PrintScheduleSlot FixedSlot(PrintScheduleRunInput input, Guid printerId, DateTime start, PrintSlotReason reason,
+        BookingCalendar calendar)
     {
-        var printStart = start.AddMinutes(PreparationMinutes(printerId));
+        var operatorEnd = calendar.FollowsRemoval(printerId, start) ? null : (DateTime?)start.AddMinutes(settings.RemovalMinutes);
+        var printStart = (operatorEnd ?? start).AddMinutes(PreparationMinutes(printerId));
         var end = printStart.AddMinutes(input.Run.DurationMinutes);
-        return new(printerId, start, end, WorkEnd(end, settings.RemovalMinutes), null, reason, printStart);
-    }
-
-    private void CombineRemovals(Dictionary<Guid, PrintSchedulePlacement> placements,
-        Dictionary<Guid, List<PrintSchedulePeriod>> busy, SortedSet<DateTime> removals)
-    {
-        var candidates = placements.Values.Where(row => row.Input.Run.StartedAt is null &&
-                row.Slot is { ReleaseAt: not null, Reason: PrintSlotReason.DuringShift or PrintSlotReason.NextShiftRemoval })
-            .OrderByDescending(row => row.Slot!.ReleaseAt).ToList();
-        foreach (var row in candidates)
+        return new(printerId, start, end, calendar.FindRemoval(end), null, reason, printStart)
         {
-            var slot = row.Slot!;
-            var release = slot.ReleaseAt!.Value;
-            var occupied = busy[slot.PrinterId];
-            foreach (var combined in removals.GetViewBetween(release.AddTicks(1), release.AddMinutes(CombineWithinMinutes)))
-            {
-                if (!work.Any(period => period.Start <= release && combined <= period.End) ||
-                    Overlap(occupied, WithPause(release), WithPause(combined)) is not null ||
-                    WorkEnd(combined, PrintCycleTiming.HandlingMinutes) is not { } ready ||
-                    (row.Input.DueDate is { } due && LocalDate(ready, zone) > due))
-                    continue;
-
-                placements[row.Input.Run.Id] = row with
-                {
-                    Slot = slot with { ReleaseAt = combined, AvailableAt = ready, Reason = PrintSlotReason.CombinedRemoval },
-                };
-                occupied.Add(new(WithPause(release), WithPause(combined)));
-                break;
-            }
-        }
+            OperatorStartEndsAt = operatorEnd,
+        };
     }
 
-    private DateTime ExternalRelease(PrintScheduleOccupancy other)
+    private DateTime ExternalPrintEnd(PrintScheduleOccupancy other)
     {
-        if (other.IsUnconfirmed)
-            return horizon;
         var printStart = PrintCycleTiming.PrintingStartsAt(other.StartedAt, PreparationMinutes(other.PrinterId),
             other.TracksPrinterTelemetry, other.ObservedPrintingAt, now);
-        var end = other.EndedAt ?? printStart.AddMinutes(other.DurationMinutes);
-        return WorkEnd(Later(end, now), settings.RemovalMinutes) ?? horizon;
+        return other.EndedAt ?? printStart.AddMinutes(other.DurationMinutes);
     }
 
     internal BookingCalendar CalendarFrom(IReadOnlyList<PrintSchedulePlacement> placements,
         IReadOnlyList<PrintScheduleOccupancy> external, IReadOnlyDictionary<Guid, DateTime> latestReleases)
     {
         var calendar = new BookingCalendar(this);
-        foreach (var other in external)
-            calendar.Reserve(other.PrinterId, other.StartedAt, ExternalRelease(other));
         foreach (var (printerId, release) in latestReleases)
             if (WithPause(release) > now)
-                calendar.Reserve(printerId, release, release);
+                calendar.ReserveReleasedBed(printerId, release);
+        foreach (var other in external.OrderBy(row => row.EndedAt ?? row.StartedAt.AddMinutes(row.DurationMinutes))
+                     .ThenBy(row => row.PrinterId))
+            calendar.ReserveExternal(other);
         foreach (var placement in placements.Where(row => row.Slot is not null && row.Input.Run.BedReleasedAt is null))
-            calendar.Reserve(placement.Slot!);
+            calendar.Reserve(placement.Slot!, reserveOperator: placement.Issues.Count == 0);
         return calendar;
     }
 
     internal sealed class BookingCalendar(PrintSchedulePlanner planner)
     {
-        private readonly Dictionary<Guid, List<PrintSchedulePeriod>> busy = [];
-        private readonly SortedSet<DateTime> removals = [];
+        internal Dictionary<Guid, List<PrintSchedulePeriod>> Busy { get; } = [];
+        private readonly Dictionary<Guid, HashSet<DateTime>> turnarounds = [];
+        private PrintOperatorCalendar operators = new(planner.OperatorCount);
 
-        internal PrintScheduleSlot? Find(Guid printerId, int duration, PrintSchedulePeriod range, DateOnly? due,
-            bool preferLateNight)
+        internal BookingCalendar Copy()
         {
-            var preparation = planner.PreparationMinutes(printerId);
-            var slot = planner.FindSlot(printerId, range.Start, duration, preparation, due, busy, removals, range.End);
-            if (!preferLateNight || slot is null || slot.PrintEndAt <= range.End)
-                return slot;
-
-            var latestStart = range.End.AddMinutes(-Math.Max(1, preparation));
-            var late = planner.FindSlot(printerId, latestStart, duration, preparation, due, busy, removals, range.End);
-            return late is not null && (due is null || late.AvailableAt is { } ready && LocalDate(ready, planner.Zone) <= due)
-                ? late : slot;
+            var copy = new BookingCalendar(planner) { operators = operators.Copy() };
+            foreach (var (printerId, periods) in Busy)
+                copy.Busy.Add(printerId, [.. periods]);
+            foreach (var (printerId, times) in turnarounds)
+                copy.turnarounds.Add(printerId, [.. times]);
+            return copy;
         }
 
-        internal void Reserve(PrintScheduleSlot slot) =>
-            Reserve(slot.PrinterId, slot.StartAt, slot.ReleaseAt ?? planner.Horizon);
+        internal int CountVisits(PrintSchedulePeriod range) =>
+            operators.CountVisits(range.Start, range.End, planner.ServiceMinutes);
 
-        internal void Reserve(Guid printerId, DateTime start, DateTime end)
+        internal PrintScheduleSlot? Find(Guid printerId, int duration, PrintSchedulePeriod range, DateOnly? due,
+            bool groupRemovals = false, DateTime? plannedRelease = null)
         {
-            if (!busy.TryGetValue(printerId, out var periods))
-                busy.Add(printerId, periods = []);
-            periods.Add(new(start, planner.WithPause(end)));
-            removals.Add(end);
+            var preparation = planner.PreparationMinutes(printerId);
+            var occupied = Busy.GetValueOrDefault(printerId);
+            foreach (var period in planner.Work.Where(period => period.End > range.Start))
+            {
+                var start = Later(range.Start, period.Start);
+                while (start < period.End && start < range.End)
+                {
+                    if (Overlap(occupied, start, start.AddTicks(1)) is { } current)
+                    {
+                        start = current.End;
+                        continue;
+                    }
+
+                    DateTime? operatorEnd = null;
+                    if (!FollowsRemoval(printerId, start))
+                    {
+                        var free = FindOperatorStart(start);
+                        if (free > start)
+                        {
+                            start = free;
+                            continue;
+                        }
+                        operatorEnd = start.AddMinutes(planner.ServiceMinutes);
+                    }
+
+                    var printStart = (operatorEnd ?? start).AddMinutes(preparation);
+                    var end = printStart.AddMinutes(duration);
+                    if (printStart > period.End || FindRemoval(end) is not { } release ||
+                        (!planner.AllowsUnattended && release > period.End))
+                        break;
+
+                    if (Overlap(occupied, start, planner.WithPause(release)) is { } conflict)
+                    {
+                        start = conflict.End;
+                        continue;
+                    }
+
+                    var removalPeriod = planner.Work.First(shift => shift.Start <= release.AddMinutes(-planner.ServiceMinutes) &&
+                        release <= shift.End);
+                    var latest = removalPeriod.End;
+                    var nextRun = occupied?.Where(slot => slot.Start > start).MinBy(slot => slot.Start);
+                    if (nextRun is not null && nextRun.Start.AddMinutes(-planner.PauseMinutes) < latest)
+                        latest = nextRun.Start.AddMinutes(-planner.PauseMinutes);
+                    var grouped = plannedRelease is { } saved && start == range.Start && release <= saved && saved <= latest &&
+                        FindOperatorStart(saved.AddMinutes(-planner.ServiceMinutes)) == saved.AddMinutes(-planner.ServiceMinutes)
+                            ? saved
+                            : groupRemovals && planner.ServiceMinutes > 0
+                                ? operators.NextVisit(release.AddMinutes(-planner.ServiceMinutes),
+                                    Earlier(latest.AddMinutes(-planner.ServiceMinutes),
+                                        release.AddMinutes(GroupWithinMinutes - planner.ServiceMinutes)),
+                                    planner.ServiceMinutes)?.AddMinutes(planner.ServiceMinutes)
+                                : null;
+                    var availability = planner.WorkEnd(release, PrintCycleTiming.HandlingMinutes);
+                    var reason = release > period.End || end >= period.End
+                        ? PrintSlotReason.NextShiftRemoval : PrintSlotReason.DuringShift;
+                    if (grouped is { } combined && combined > release &&
+                        planner.WorkEnd(combined, PrintCycleTiming.HandlingMinutes) is { } ready &&
+                        (due is null || LocalDate(ready, planner.Zone) <= due))
+                    {
+                        release = combined;
+                        availability = ready;
+                        reason = PrintSlotReason.CombinedRemoval;
+                    }
+                    return new(printerId, start, end, release, availability, reason, printStart)
+                    {
+                        OperatorStartEndsAt = operatorEnd,
+                    };
+                }
+            }
+            return null;
+        }
+
+        internal DateTime FindOperatorStart(DateTime earliest) => operators.FindStart(earliest, planner.ServiceMinutes);
+
+        internal DateTime? FindRemoval(DateTime earliest, DateTime? preferredRelease = null)
+        {
+            for (var index = 0; index < planner.Work.Count; index++)
+            {
+                var period = planner.Work[index];
+                var lastStart = period.End.AddMinutes(-planner.ServiceMinutes);
+                var start = Later(earliest, period.Start);
+                if (start > lastStart)
+                    continue;
+                var free = operators.FindStart(start, planner.ServiceMinutes, lastStart);
+                if (free > lastStart)
+                    continue;
+
+                var release = free.AddMinutes(planner.ServiceMinutes);
+                if (preferredRelease is { } preferred && preferred > release)
+                {
+                    var preferredStart = preferred.AddMinutes(-planner.ServiceMinutes);
+                    var sameVisit = preferred <= period.End && preferred <= release.AddMinutes(GroupWithinMinutes);
+                    var nextWindow = planner.AllowsUnattended && index + 1 < planner.Work.Count &&
+                        planner.Work[index + 1] is { } next && next.Start <= preferredStart && preferred <= next.End;
+                    if ((sameVisit || nextWindow) && FindOperatorStart(preferredStart) == preferredStart)
+                        return preferred;
+                }
+                return release;
+            }
+            return null;
+        }
+
+        internal bool FollowsRemoval(Guid printerId, DateTime start) =>
+            turnarounds.GetValueOrDefault(printerId)?.Contains(start) == true;
+
+        internal PrintSchedulePeriod Reserve(PrintScheduleSlot slot, bool reserveOperator = true)
+        {
+            if (reserveOperator)
+            {
+                if (slot.OperatorStartEndsAt is { } startEnd)
+                    operators.Reserve(slot.StartAt, startEnd);
+                if (slot.ReleaseAt is { } release)
+                    ReserveRemoval(slot.PrinterId, release);
+            }
+            return ReserveBed(slot.PrinterId, slot.StartAt, slot.ReleaseAt ?? planner.Horizon);
+        }
+
+        internal void ReserveExternal(PrintScheduleOccupancy other)
+        {
+            var release = other.IsUnconfirmed ? null : FindRemoval(Later(planner.Now, planner.ExternalPrintEnd(other)));
+            if (release is { } end)
+                ReserveRemoval(other.PrinterId, end);
+            ReserveBed(other.PrinterId, other.StartedAt, release ?? planner.Horizon);
+        }
+
+        internal void ReserveReleasedBed(Guid printerId, DateTime release)
+        {
+            TrackTurnaround(printerId, release);
+            ReserveBed(printerId, release, release);
+        }
+
+        private void ReserveRemoval(Guid printerId, DateTime release)
+        {
+            operators.Reserve(release.AddMinutes(-planner.ServiceMinutes), release);
+            TrackTurnaround(printerId, release);
+        }
+
+        private void TrackTurnaround(Guid printerId, DateTime release)
+        {
+            if (!turnarounds.TryGetValue(printerId, out var times))
+                turnarounds.Add(printerId, times = []);
+            times.Add(planner.WithPause(release));
+        }
+
+        private PrintSchedulePeriod ReserveBed(Guid printerId, DateTime start, DateTime end)
+        {
+            if (!Busy.TryGetValue(printerId, out var periods))
+                Busy.Add(printerId, periods = []);
+            var reservation = new PrintSchedulePeriod(start, planner.WithPause(end));
+            periods.Add(reservation);
+            return reservation;
         }
     }
 
     private DateTime Horizon => horizon;
+    private DateTime Now => now;
     private TimeZoneInfo Zone => zone;
-
-    private PrintScheduleSlot? FindSlot(Guid printerId, DateTime earliest, int duration, int preparation, DateOnly? due,
-        Dictionary<Guid, List<PrintSchedulePeriod>> busy, SortedSet<DateTime> removals, DateTime? latestStart = null)
-    {
-        var occupied = busy.GetValueOrDefault(printerId);
-        foreach (var period in work.Where(period => period.End > earliest))
-        {
-            var start = Later(earliest, period.Start);
-            while (start < period.End && start < (latestStart ?? horizon))
-            {
-                var printStart = start.AddMinutes(preparation);
-                var end = printStart.AddMinutes(duration);
-                var removal = WorkEnd(end, settings.RemovalMinutes);
-                if (printStart > period.End || removal is not { } release ||
-                    (!settings.AllowUnattendedPrinting && release > period.End))
-                    break;
-                if (Overlap(occupied, start, WithPause(release)) is { } conflict)
-                {
-                    start = conflict.End;
-                    continue;
-                }
-
-                var availability = WorkEnd(release, PrintCycleTiming.HandlingMinutes);
-                var reason = end >= period.End || release > period.End
-                    ? PrintSlotReason.NextShiftRemoval
-                    : PrintSlotReason.DuringShift;
-                var latest = release.AddMinutes(CombineWithinMinutes);
-                foreach (var combined in removals.GetViewBetween(release.AddTicks(1), latest))
-                {
-                    if (!work.Any(shift => shift.Start <= release && combined <= shift.End) ||
-                        Overlap(occupied, start, WithPause(combined)) is not null ||
-                        WorkEnd(combined, PrintCycleTiming.HandlingMinutes) is not { } ready ||
-                        (due is { } date && LocalDate(ready, zone) > date))
-                        continue;
-                    release = combined;
-                    availability = ready;
-                    reason = PrintSlotReason.CombinedRemoval;
-                    break;
-                }
-                return new(printerId, start, end, release, availability, reason, printStart);
-            }
-        }
-        return null;
-    }
+    private IReadOnlyList<PrintSchedulePeriod> Work => work;
+    private int ServiceMinutes => settings.RemovalMinutes;
+    private int PauseMinutes => settings.BetweenRunsMinutes;
+    private int OperatorCount => settings.OperatorCount;
+    private bool AllowsUnattended => settings.AllowUnattendedPrinting;
 
     private DateTime? WorkEnd(DateTime earliest, int minutes)
     {
@@ -361,4 +439,5 @@ internal sealed class PrintSchedulePlanner(
     }
 
     private static DateTime Later(DateTime left, DateTime right) => left > right ? left : right;
+    private static DateTime Earlier(DateTime left, DateTime right) => left < right ? left : right;
 }

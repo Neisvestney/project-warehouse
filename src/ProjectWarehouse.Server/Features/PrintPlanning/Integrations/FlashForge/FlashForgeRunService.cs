@@ -237,6 +237,7 @@ internal sealed class FlashForgeRunService(
         run.RemoteNeedsReview = false;
         run.RemotePrinterError = false;
         run.PlannedStartAt = null;
+        run.PlannedReleaseAt = null;
         run.IsSchedulePinned = false;
         run.ScheduleUpdatedAt = null;
         return null;

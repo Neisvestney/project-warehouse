@@ -30,7 +30,7 @@ type Props = {
   onAction: (task: PrintOperatorTask) => void;
 };
 
-type RoundAction = {time: number; kind: PrintOperatorTaskKind; subjects: string[]};
+type RoundAction = {time: number; kind: PrintOperatorTaskKind; tasks: PrintOperatorTask[]};
 
 const roundDelay = new Intl.NumberFormat("ru-RU", {
   style: "unit",
@@ -130,7 +130,22 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
   const seconds = nextAt === undefined ? 0 : Math.ceil((nextAt - now) / 1000);
   const countdown = `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   const shift = getRoundShift(board, now);
-  const shiftRounds = showShiftRounds && shift ? buildShiftRounds(board, scheduled, shift) : [];
+  const shiftRounds = shift ? buildShiftRounds(board, scheduled, shift) : [];
+  const nextShift =
+    nextAt !== undefined && (!shift || nextAt < shift.start || nextAt >= shift.end)
+      ? getRoundShift(board, nextAt)
+      : undefined;
+  const nextShiftRounds = nextShift ? buildShiftRounds(board, scheduled, nextShift) : shiftRounds;
+  const nextRound = nextShiftRounds.find(([, actions]) =>
+    [...actions.values()].some(
+      (action) => action.time === nextAt && action.tasks.some(({canAct}) => canAct),
+    ),
+  );
+  const nextActions = nextRound
+    ? [...nextRound[1]]
+        .filter(([, action]) => action.time > now && action.tasks.some(({canAct}) => canAct))
+        .sort(([, left], [, right]) => left.time - right.time)
+    : [];
 
   return (
     <Stack spacing={2} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
@@ -152,13 +167,25 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
           <Typography variant="body2" sx={{fontWeight: 650}}>
             {format.format(new Date(nextAt))} · {countdown}
           </Typography>
-          {upcoming
-            .filter(({time}) => time === nextAt)
-            .map(({task}) => (
-              <Typography variant="body2" key={`${task.kind}:${task.id}`}>
-                {taskLabels[task.kind]} · {task.subject}
-              </Typography>
-            ))}
+          {nextActions.length > 0
+            ? nextActions.map(([key, action]) => (
+                <Typography variant="body2" key={key}>
+                  {taskLabels[action.kind]} ·{" "}
+                  {action.tasks
+                    .filter(({canAct}) => canAct)
+                    .map(({subject}) => subject)
+                    .join(", ")}
+                  {action.time > nextAt &&
+                    ` · через ${roundDelay.format(Math.ceil((action.time - nextAt) / 60_000))}`}
+                </Typography>
+              ))
+            : upcoming
+                .filter(({time}) => time === nextAt)
+                .map(({task}) => (
+                  <Typography variant="body2" key={`${task.kind}:${task.id}`}>
+                    {taskLabels[task.kind]} · {task.subject}
+                  </Typography>
+                ))}
         </Alert>
       ) : (
         <Typography color="text.secondary">Будущих обходов нет</Typography>
@@ -176,13 +203,16 @@ export default function PrintOperatorTasks({board, warehouseId, onAction}: Props
               {shiftRounds.map(([time, actions]) => (
                 <Stack key={time}>
                   <Typography variant="subtitle2">{format.format(time)}</Typography>
-                  {[...actions].map(([key, action]) => (
-                    <Typography key={key} variant="body2">
-                      {taskLabels[action.kind]} · {action.subjects.join(", ")}
-                      {action.time > time &&
-                        ` · через ${roundDelay.format(Math.ceil((action.time - time) / 60_000))}`}
-                    </Typography>
-                  ))}
+                  {[...actions]
+                    .sort(([, left], [, right]) => left.time - right.time)
+                    .map(([key, action]) => (
+                      <Typography key={key} variant="body2">
+                        {taskLabels[action.kind]} ·{" "}
+                        {action.tasks.map(({subject}) => subject).join(", ")}
+                        {action.time > time &&
+                          ` · через ${roundDelay.format(Math.ceil((action.time - time) / 60_000))}`}
+                      </Typography>
+                    ))}
                 </Stack>
               ))}
             </>
@@ -310,32 +340,47 @@ function buildShiftRounds(
   scheduled: {task: PrintOperatorTask; time: number}[],
   shift: {start: number; end: number},
 ) {
-  const printerByRun = new Map(
-    board.runs.map(({run, slot}) => [run.id, slot?.printerId ?? run.printerId]),
-  );
-  const maxGap = (board.settings.removalMinutes + board.settings.betweenRunsMinutes) * 60_000;
+  const runs = new Map(board.runs.map((row) => [row.run.id, row]));
+  const service = board.settings.removalMinutes * 60_000;
+  const maxGap = service + board.settings.betweenRunsMinutes * 60_000;
   const lastRemoval = new Map<string, number>();
-  const rounds = new Map<number, Map<string, RoundAction>>();
+  const intervals = [];
   for (const {task, time} of scheduled) {
     if (time < shift.start || time >= shift.end) continue;
-    const printerId = printerByRun.get(task.id);
-    let roundTime = time;
+    const row = runs.get(task.id);
+    const printerId = row?.slot?.printerId ?? row?.run.printerId;
+    let start = time;
+    let end = time;
     if (printerId && task.kind === "releaseBed") {
       lastRemoval.set(printerId, time);
+      end += service;
     } else if (printerId && task.kind === "start") {
       const removalTime = lastRemoval.get(printerId);
-      if (removalTime !== undefined && time - removalTime <= maxGap) roundTime = removalTime;
+      if (row?.slot?.operatorStartEndsAt) {
+        end = Date.parse(row.slot.operatorStartEndsAt);
+      } else if (removalTime !== undefined && time - removalTime <= maxGap) {
+        start = removalTime;
+      }
       lastRemoval.delete(printerId);
     }
-
-    const actions = rounds.get(roundTime) ?? new Map<string, RoundAction>();
-    const key = `${time}:${task.kind}`;
-    const action = actions.get(key) ?? {time, kind: task.kind, subjects: []};
-    action.subjects.push(task.subject);
-    actions.set(key, action);
-    rounds.set(roundTime, actions);
+    intervals.push({task, time, start, end});
   }
-  return [...rounds];
+  intervals.sort((left, right) => left.start - right.start || left.time - right.time);
+  const rounds: [number, Map<string, RoundAction>][] = [];
+  let until = -Infinity;
+  let actions = new Map<string, RoundAction>();
+  for (const {task, start, time, end} of intervals) {
+    if (start > until + service) {
+      actions = new Map();
+      rounds.push([start, actions]);
+    }
+    until = Math.max(until, end);
+    const key = `${time}:${task.kind}`;
+    const action = actions.get(key) ?? {time, kind: task.kind, tasks: []};
+    action.tasks.push(task);
+    actions.set(key, action);
+  }
+  return rounds;
 }
 
 function getRoundShift(board: PrintScheduleBoard, now: number) {

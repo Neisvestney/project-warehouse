@@ -2962,6 +2962,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<int?>("Outcome")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("PlannedReleaseAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("PlannedStartAt")
                         .HasColumnType("timestamp with time zone");
 

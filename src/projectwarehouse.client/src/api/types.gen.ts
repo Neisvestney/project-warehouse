@@ -3507,6 +3507,7 @@ export type PrintAutoPlanStatus = {
   isRunning: boolean;
   hasError: boolean;
   mix: Array<PrintAutoPlanMixOutput>;
+  isPending: boolean;
 };
 
 export type PrintDemandCoverage = {
@@ -3854,7 +3855,12 @@ export type PrintScheduleImpact = {
 };
 
 export type PrintScheduleIssue =
-  "noSlot" | "printerUnavailable" | "outsideWorkHours" | "overlappingBedUse" | "startOverdue";
+  | "noSlot"
+  | "printerUnavailable"
+  | "outsideWorkHours"
+  | "overlappingBedUse"
+  | "startOverdue"
+  | "operatorUnavailable";
 
 export type PrintSchedulePeriod = {
   start: string;
@@ -3893,6 +3899,7 @@ export type PrintScheduleSlot = {
   availableAt: null | string;
   reason: PrintSlotReason;
   printStartAt?: null | string;
+  operatorStartEndsAt?: null | string;
 };
 
 export type PrintSlotReason =
@@ -5793,6 +5800,7 @@ export type WarehousePrintSettings = {
   betweenRunsMinutes: number;
   removalMinutes: number;
   allowUnattendedPrinting: boolean;
+  operatorCount: number;
 };
 
 export type WarehouseSummaryDto = {

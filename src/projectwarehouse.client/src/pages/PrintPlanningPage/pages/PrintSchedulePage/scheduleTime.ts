@@ -39,6 +39,7 @@ export const issueLabels: Record<PrintScheduleIssue, string> = {
   printerUnavailable: "Принтер недоступен или несовместим",
   outsideWorkHours: "Конфликт с рабочим графиком",
   overlappingBedUse: "Стол занят другим прогоном",
+  operatorUnavailable: "Все операторы заняты",
   startOverdue: "Плановый запуск просрочен",
 };
 

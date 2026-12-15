@@ -23,6 +23,7 @@ public sealed class PrintRun
     public Guid? AutoPlanMixRevision { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? PlannedStartAt { get; set; }
+    public DateTime? PlannedReleaseAt { get; set; }
     public bool IsSchedulePinned { get; set; }
     public DateTime? ScheduleUpdatedAt { get; set; }
     public DateTime? OperatorStartedAt { get; set; }

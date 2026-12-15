@@ -38,11 +38,15 @@ public enum PrintScheduleIssue
     OutsideWorkHours = 2,
     OverlappingBedUse = 3,
     StartOverdue = 4,
+    OperatorUnavailable = 5,
 }
 
 public sealed record PrintScheduleSlot(
     Guid PrinterId, DateTime StartAt, DateTime PrintEndAt, DateTime? ReleaseAt, DateTime? AvailableAt,
-    PrintSlotReason Reason, DateTime? PrintStartAt = null);
+    PrintSlotReason Reason, DateTime? PrintStartAt = null)
+{
+    public DateTime? OperatorStartEndsAt { get; init; }
+}
 
 public sealed record PrintScheduleRun(
     PrintRunDto Run, PrintScheduleSlot? Slot, bool IsPinned, IReadOnlyList<Guid> CompatiblePrinterIds,
@@ -86,7 +90,10 @@ public sealed record PrintAutoPlanMixOutput(
     decimal CarryQuantity, PrintMixLimit? Limit);
 
 public sealed record PrintAutoPlanStatus(DateTime? ShiftStartsAt, DateTime? ShiftEndsAt,
-    DateTime? UpdatedAt, bool IsRunning, bool HasError, IReadOnlyList<PrintAutoPlanMixOutput> Mix);
+    DateTime? UpdatedAt, bool IsRunning, bool HasError, IReadOnlyList<PrintAutoPlanMixOutput> Mix)
+{
+    public bool IsPending { get; init; }
+}
 
 public sealed class MovePrintScheduleRunRequest
 {

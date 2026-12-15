@@ -42,7 +42,9 @@ import {
   printPlanningManage,
   printPlanningManageAssigned,
 } from "@/features/printPlanning/permissions";
+import {useEntityWatch} from "@/hooks/useEntityWatch";
 import {useHasWarehousePermission} from "@/hooks/usePermission";
+import {useRealtimeEvent} from "@/hooks/useRealtimeEvent";
 import {useSyncedWithQueryState} from "@/hooks/useSyncedWithQueryState";
 import {extractErrorMessage} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
@@ -199,8 +201,13 @@ function WarehouseSchedule({
   const path = {warehouseId};
   const schedule = useQuery({
     ...printSchedulesGetOptions({path}),
-    refetchInterval: 20000,
+    refetchInterval: ({state}) =>
+      state.data?.autoPlan?.isPending || state.data?.autoPlan?.isRunning ? 3000 : 20000,
     meta: {suppressGlobalError: true},
+  });
+  useEntityWatch("warehouse", warehouseId, refreshSchedule);
+  useRealtimeEvent("entityChanged", (_event, payload) => {
+    if (payload.entityType === "warehouse" && payload.entityId === warehouseId) refreshSchedule();
   });
   const [moving, setMoving] = useState<PrintScheduleRun | null>(null);
   const [settings, setSettings] = useState<WarehousePrintSettings | null>(null);
@@ -284,8 +291,12 @@ function WarehouseSchedule({
     onSuccess: onMutationSuccess,
   });
 
-  function invalidateSchedules() {
+  function refreshSchedule() {
     void client.invalidateQueries({queryKey: byOperation("printSchedulesGet", {path})});
+  }
+
+  function invalidateSchedules() {
+    refreshSchedule();
     void client.invalidateQueries({queryKey: byOperation("printRunsGetAll")});
     void client.invalidateQueries({queryKey: byOperation("printRunsGetById")});
     void client.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")});

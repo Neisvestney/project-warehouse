@@ -41,7 +41,7 @@ internal sealed partial class PrintScheduleService
             if (run.RemoteNeedsReview)
                 tasks.Add(new(PrintOperatorTaskKind.ReconcileRun, run.Id, printer, null, true, canManage));
             else if (run.Outcome is null && !run.RemoteStartPending)
-                tasks.Add(new(PrintOperatorTaskKind.RecordOutcome, run.Id, printer, slot?.PrintEndAt,
+                tasks.Add(new(PrintOperatorTaskKind.RecordOutcome, run.Id, printer, removalStartsAt ?? slot?.PrintEndAt,
                     !run.TracksPrinterTelemetry || slot?.PrintEndAt <= source.AsOf, canManage));
             if (run.BedReleasedAt is null)
                 tasks.Add(new(PrintOperatorTaskKind.ReleaseBed, run.Id, printer, removalStartsAt,

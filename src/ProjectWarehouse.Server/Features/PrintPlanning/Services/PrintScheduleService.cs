@@ -132,6 +132,7 @@ internal sealed partial class PrintScheduleService(
             .Select(placement => (Placement: placement, Original: originals[placement.Input.Run.Id]))
             .Where(row => row.Original.Id == request.Move?.RunId || !row.Original.IsSchedulePinned)
             .Where(row => row.Placement.Slot?.StartAt != row.Original.PlannedStartAt ||
+                (!row.Placement.IsPinned && row.Placement.Slot?.ReleaseAt != row.Placement.Input.PlannedReleaseAt) ||
                 (row.Placement.Slot?.PrinterId ?? row.Original.PrinterId) != row.Original.PrinterId ||
                 row.Placement.IsPinned != row.Original.IsSchedulePinned)
             .ToDictionary(row => row.Original.Id, row => row.Placement);
@@ -147,6 +148,7 @@ internal sealed partial class PrintScheduleService(
             run.PlannedStartAt = placement.Slot?.StartAt ??
                 (request.Move is { StartAt: null, IsPinned: false } && run.IsSchedulePinned ? run.PlannedStartAt : null);
             run.IsSchedulePinned = placement.IsPinned;
+            run.PlannedReleaseAt = placement.IsPinned ? null : placement.Slot?.ReleaseAt;
             run.ScheduleUpdatedAt = now;
         }
         await db.SaveChangesAsync(ct);

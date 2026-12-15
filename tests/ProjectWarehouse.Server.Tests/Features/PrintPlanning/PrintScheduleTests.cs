@@ -49,7 +49,7 @@ public class PrintScheduleTests
         var shift = new PrintSchedulePeriod(At(2, 9), At(2, 17));
         var planner = Planner(At(1, 9), false, shift, new PrintSchedulePeriod(At(3, 9), At(3, 17)));
         var plan = new PrintShiftPlanner(planner, shift, source, [], [],
-            new Dictionary<Guid, DateTime>(), preferLateNight: true);
+            new Dictionary<Guid, DateTime>());
 
         plan.CoverDemands();
 
@@ -78,7 +78,7 @@ public class PrintScheduleTests
         var shift = new PrintSchedulePeriod(At(2, 9), At(2, 17));
         var planner = Planner(At(1, 9), false, shift, new PrintSchedulePeriod(At(3, 9), At(3, 17)));
         var plan = new PrintShiftPlanner(planner, shift, source, [new(late, lateSlot, true, [])], [],
-            new Dictionary<Guid, DateTime>(), preferLateNight: true);
+            new Dictionary<Guid, DateTime>());
 
         plan.CoverDemands();
 
@@ -105,8 +105,7 @@ public class PrintScheduleTests
             new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> { [item] = [firstPart, secondPart] });
         var shift = new PrintSchedulePeriod(At(2, 9), At(2, 17));
         var plan = new PrintShiftPlanner(Planner(At(1, 9), false, shift), shift, source,
-            unconfirmed ? [] : [new(late, lateSlot, true, [])], [], new Dictionary<Guid, DateTime>(),
-            preferLateNight: true);
+            unconfirmed ? [] : [new(late, lateSlot, true, [])], [], new Dictionary<Guid, DateTime>());
 
         var output = Assert.Single(plan.FillMix([new(item, 100)], new Dictionary<Guid, decimal>()));
 
@@ -152,7 +151,7 @@ public class PrintScheduleTests
             versions, new Dictionary<Guid, long>(), [], [], new(2026, 12, 1), TimeZoneInfo.Utc, recipes);
         var shift = new PrintSchedulePeriod(At(2, 9), At(2, 13));
         var plan = new PrintShiftPlanner(Planner(At(1, 9), false, shift), shift, source, [], [],
-            new Dictionary<Guid, DateTime>(), preferLateNight: true);
+            new Dictionary<Guid, DateTime>());
 
         var quantities = plan.FillMix([new(firstItem, 50), new(secondItem, 50)], new Dictionary<Guid, decimal>());
 
@@ -196,7 +195,7 @@ public class PrintScheduleTests
             new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> { [item] = [part] });
         var shift = new PrintSchedulePeriod(At(2, 9), At(2, 17));
         var plan = new PrintShiftPlanner(Planner(At(1, 9), false, shift), shift, source,
-            [new(input, slot, true, [])], [], new Dictionary<Guid, DateTime>(), preferLateNight: true);
+            [new(input, slot, true, [])], [], new Dictionary<Guid, DateTime>());
 
         var output = plan.FillMix([new(item, 100)], new Dictionary<Guid, decimal>());
 
@@ -231,7 +230,7 @@ public class PrintScheduleTests
 
         var plan = planner.Build([second, first], [], true);
 
-        Assert.Equal(At(1, 19), plan[0].Slot!.PrintEndAt);
+        Assert.Equal(At(1, 19, 5), plan[0].Slot!.PrintEndAt);
         Assert.Equal(At(2, 9, 5), plan[0].Slot!.ReleaseAt);
         Assert.Equal(At(2, 9, 20), plan[0].Slot!.AvailableAt);
         Assert.Equal(At(2, 9, 5), plan[1].Slot!.StartAt);
@@ -247,7 +246,7 @@ public class PrintScheduleTests
         var row = Assert.Single(planner.Build([Input(Printer, duration: 180)], [], true));
 
         Assert.Equal(At(2, 9), row.Slot!.StartAt);
-        Assert.Equal(At(2, 12, 5), row.Slot.ReleaseAt);
+        Assert.Equal(At(2, 12, 10), row.Slot.ReleaseAt);
     }
 
     [Fact]
@@ -295,9 +294,9 @@ public class PrintScheduleTests
 
     [Theory]
     [InlineData(10, 45, 0, false)]
-    [InlineData(11, 29, 0, false)]
-    [InlineData(11, 30, 0, true)]
-    [InlineData(11, 30, 5, false)]
+    [InlineData(11, 34, 0, false)]
+    [InlineData(11, 35, 0, true)]
+    [InlineData(11, 35, 5, false)]
     public void OverduePinnedStartChecksTheFullCycleFromNowAgainstTheNextPin(
         int nextHour, int nextMinute, int pauseMinutes, bool expectedReady)
     {
@@ -317,8 +316,8 @@ public class PrintScheduleTests
             PrintScheduleService.BuildStartTask(row, overdue.Run.PrinterName, now, new HashSet<Guid>(), canManage: true));
 
         Assert.Equal(plannedAt, task.ExpectedAt);
-        Assert.Equal(At(1, 9, 55), placement.Slot!.PrintEndAt);
-        Assert.Equal(At(1, 10), placement.Slot.ReleaseAt);
+        Assert.Equal(At(1, 10), placement.Slot!.PrintEndAt);
+        Assert.Equal(At(1, 10, 5), placement.Slot.ReleaseAt);
         Assert.Contains(PrintScheduleIssue.StartOverdue, placement.Issues);
         Assert.Equal(!expectedReady, placement.Issues.Contains(PrintScheduleIssue.OverlappingBedUse));
         Assert.Equal(expectedReady, task.IsReady);
@@ -344,18 +343,80 @@ public class PrintScheduleTests
         Assert.Equal(expectedReady, task.IsReady);
     }
 
-    [Fact]
-    public void NearRemovalsCanShareAnOperatorVisitAcrossPrinters()
+    [Theory]
+    [InlineData(1, 5)]
+    [InlineData(2, 0)]
+    public void StartsAndRemovalsUseTheSharedOperatorCapacity(int operatorCount, int delay)
     {
         var early = Input(Printer, duration: 30, priority: PrintDemandPriority.Urgent);
-        var late = Input(Alternative, duration: 37);
-        var planner = Planner(At(1, 9), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+        var late = Input(Alternative, duration: 30);
+        var settings = WarehousePrintSettings.Default(false) with { PreparationMinutes = 0, OperatorCount = operatorCount };
+        var planner = new PrintSchedulePlanner([new(At(1, 9), At(1, 17))], TimeZoneInfo.Utc, At(1, 9),
+            At(1, 17), settings, new Dictionary<Guid, int>());
 
         var plan = planner.Build([early, late], [], true).ToDictionary(row => row.Input.Run.Id);
 
-        Assert.Equal(At(1, 9, 42), plan[early.Run.Id].Slot!.ReleaseAt);
-        Assert.Equal(plan[late.Run.Id].Slot!.ReleaseAt, plan[early.Run.Id].Slot!.ReleaseAt);
-        Assert.Equal(PrintSlotReason.CombinedRemoval, plan[early.Run.Id].Slot!.Reason);
+        Assert.Equal(At(1, 9, 40), plan[early.Run.Id].Slot!.ReleaseAt);
+        Assert.Equal(At(1, 9, delay), plan[late.Run.Id].Slot!.StartAt);
+        Assert.Equal(At(1, 9, 40 + delay), plan[late.Run.Id].Slot!.ReleaseAt);
+    }
+
+    [Fact]
+    public void PendingTableServiceUsesTheAcceptedReleaseTime()
+    {
+        var input = Input(Printer, duration: 30, plannedAt: At(1, 9)) with { PlannedReleaseAt = At(1, 10) };
+        var next = Input(Printer, duration: 30, plannedAt: At(1, 10));
+        var planner = Planner(At(1, 8), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+
+        var plan = planner.Build([input, next], [], false);
+
+        Assert.Equal(At(1, 10), plan[0].Slot!.ReleaseAt);
+        Assert.Equal(At(1, 10), plan[1].Slot!.StartAt);
+        Assert.Null(plan[1].Slot!.OperatorStartEndsAt);
+    }
+
+    [Fact]
+    public void StartedPrintKeepsTheAcceptedVisitUntilItCanNoLongerFinishInTime()
+    {
+        var input = Input(Printer, duration: 30, startedAt: At(1, 9)) with { PlannedReleaseAt = At(1, 10) };
+        var planner = Planner(At(1, 9, 15), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+
+        var accepted = Assert.Single(planner.Build([input], [], false));
+        var delayed = Assert.Single(planner.Build([input with { Run = input.Run with { DurationMinutes = 70 } }], [], false));
+
+        Assert.Equal(At(1, 10), accepted.Slot!.ReleaseAt);
+        Assert.Equal(At(1, 10, 15), delayed.Slot!.ReleaseAt);
+    }
+
+    [Theory]
+    [InlineData(true, false, 2, 9, 5)]
+    [InlineData(true, true, 1, 16, 50)]
+    [InlineData(false, false, 1, 16, 50)]
+    public void OvernightVisitCanWaitUntilMorningAfterAnEarlyFinish(
+        bool unattended, bool hasNextPin, int day, int hour, int minute)
+    {
+        var input = Input(Printer, duration: 45, startedAt: At(1, 16)) with { PlannedReleaseAt = At(2, 9, 5) };
+        var pinned = Input(Printer, duration: 30, plannedAt: At(2, 9), pinned: true);
+        var planner = Planner(At(1, 16, 30), unattended,
+            new(At(1, 9), At(1, 17)), new(At(2, 9), At(2, 17)));
+
+        var plan = planner.Build(hasNextPin ? [input, pinned] : [input], [], false);
+
+        Assert.Equal(At(day, hour, minute), plan[0].Slot!.ReleaseAt);
+    }
+
+    [Fact]
+    public void AnOvernightPrintStartsAsSoonAsItsTableIsAvailable()
+    {
+        var shift = new PrintSchedulePeriod(At(1, 9), At(1, 17));
+        var planner = Planner(At(1, 9), true, shift, new PrintSchedulePeriod(At(2, 9), At(2, 17)));
+        var calendar = planner.CalendarFrom([], [], new Dictionary<Guid, DateTime>());
+
+        var slot = Assert.IsType<PrintScheduleSlot>(calendar.Find(Printer, 600, shift, null));
+
+        Assert.Equal(shift.Start, slot.StartAt);
+        Assert.Equal(At(1, 19, 5), slot.PrintEndAt);
+        Assert.Equal(At(2, 9, 5), slot.ReleaseAt);
     }
 
     [Fact]

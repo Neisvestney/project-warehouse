@@ -12,16 +12,11 @@ internal sealed class PrintAutoPlanState
 {
     private readonly ConcurrentDictionary<Guid, Entry> entries = new();
 
-    internal sealed record Entry(string? Fingerprint, PrintAutoPlanStatus Status, Guid? MixRevision = null);
+    internal sealed record Entry(string? Fingerprint, PrintAutoPlanStatus Status,
+        Guid? MixRevision = null, string? InputsFingerprint = null);
 
     internal Entry Read(Guid id) => entries.GetValueOrDefault(id) ??
         new(null, new(null, null, null, false, false, []));
-
-    internal PrintAutoPlanStatus Get(Guid id, Guid? mixRevision)
-    {
-        var entry = Read(id);
-        return entry.MixRevision == mixRevision ? entry.Status : entry.Status with { Mix = [] };
-    }
 
     internal void Update(Guid id, Entry state) => entries[id] = state;
 }

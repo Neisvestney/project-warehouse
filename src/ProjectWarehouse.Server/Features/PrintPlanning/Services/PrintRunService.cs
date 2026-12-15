@@ -46,6 +46,7 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
         if (changed)
         {
             run.PlannedStartAt = null;
+            run.PlannedReleaseAt = null;
             run.IsSchedulePinned = false;
             run.ScheduleUpdatedAt = null;
             run.RemoteStartError = null;

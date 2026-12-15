@@ -9,9 +9,9 @@ internal sealed record PlannedPrint(Guid VersionId, Guid? MixCatalogItemId, Prin
 internal sealed class PrintShiftPlanner(
     PrintSchedulePlanner planner, PrintSchedulePeriod range, PrintDemandService.ScheduleSource demand,
     IReadOnlyList<PrintSchedulePlacement> reserved, IReadOnlyList<PrintScheduleOccupancy> external,
-    IReadOnlyDictionary<Guid, DateTime> releases, bool preferLateNight)
+    IReadOnlyDictionary<Guid, DateTime> releases)
 {
-    private readonly PrintSchedulePlanner.BookingCalendar calendar = planner.CalendarFrom(reserved, external, releases);
+    private PrintSchedulePlanner.BookingCalendar calendar = planner.CalendarFrom(reserved, external, releases);
     private readonly Dictionary<Guid, DateTime> availability = reserved
         .Where(row => row.Slot?.AvailableAt is not null)
         .ToDictionary(row => row.Input.Run.Id, row => row.Slot!.AvailableAt!.Value);
@@ -26,7 +26,7 @@ internal sealed class PrintShiftPlanner(
         {
             var run = row.Run;
             var slot = row.CompatiblePrinterIds.Contains(run.PrinterId)
-                ? calendar.Find(run.PrinterId, run.DurationMinutes, range, row.DueDate, preferLateNight)
+                ? calendar.Find(run.PrinterId, run.DurationMinutes, range, row.DueDate)
                 : null;
             ManualSlots[run.Id] = slot;
             if (slot is null)
@@ -63,7 +63,7 @@ internal sealed class PrintShiftPlanner(
         {
             var choice = candidates.Select(candidate => (Candidate: candidate,
                     Slot: calendar.Find(candidate.Printer.Id, candidate.Version.DurationMinutes, range,
-                        row.Demand.DueDate, preferLateNight)))
+                        row.Demand.DueDate)))
                 .Where(pair => pair.Slot?.AvailableAt is { } ready &&
                     (!timelyOnly || PrintSchedulePlanner.LocalDate(ready, demand.Zone) <= row.Demand.DueDate))
                 .OrderBy(pair => PrintSchedulePlanner.LocalDate(pair.Slot!.AvailableAt!.Value, demand.Zone) > row.Demand.DueDate)
@@ -82,6 +82,39 @@ internal sealed class PrintShiftPlanner(
 
     internal IReadOnlyDictionary<Guid, MixPlacement> FillMix(
         WarehousePrintMixItem[] mix, IReadOnlyDictionary<Guid, decimal> carry)
+    {
+        if (mix.Length == 0)
+            return new Dictionary<Guid, MixPlacement>();
+
+        var original = calendar.Copy();
+        var firstMixPrint = Prints.Count;
+        var firstMixPart = proposedParts.Count;
+        var baseline = FillMix(mix, carry, groupRemovals: false);
+        var baselineVisits = calendar.CountVisits(range);
+        if (baselineVisits <= 1 || Prints.Count == firstMixPrint)
+            return baseline;
+
+        var baselineCalendar = calendar;
+        var baselinePrints = Prints.Skip(firstMixPrint).ToArray();
+        var baselineParts = proposedParts.Skip(firstMixPart).ToArray();
+        calendar = original;
+        Prints.RemoveRange(firstMixPrint, Prints.Count - firstMixPrint);
+        proposedParts.RemoveRange(firstMixPart, proposedParts.Count - firstMixPart);
+        var grouped = FillMix(mix, carry, groupRemovals: true);
+        if (calendar.CountVisits(range) < baselineVisits &&
+            baseline.All(row => grouped.GetValueOrDefault(row.Key)?.Quantity >= row.Value.Quantity))
+            return grouped;
+
+        calendar = baselineCalendar;
+        Prints.RemoveRange(firstMixPrint, Prints.Count - firstMixPrint);
+        Prints.AddRange(baselinePrints);
+        proposedParts.RemoveRange(firstMixPart, proposedParts.Count - firstMixPart);
+        proposedParts.AddRange(baselineParts);
+        return baseline;
+    }
+
+    private IReadOnlyDictionary<Guid, MixPlacement> FillMix(
+        WarehousePrintMixItem[] mix, IReadOnlyDictionary<Guid, decimal> carry, bool groupRemovals)
     {
         var products = mix.Where(row => row.Percent > 0 && demand.Recipes.ContainsKey(row.CatalogItemId))
             .Select(row => new MixProduct(row, demand.Recipes[row.CatalogItemId]))
@@ -134,7 +167,7 @@ internal sealed class PrintShiftPlanner(
                 .ToArray();
             var choice = versions
                 .SelectMany(version => version.Printers.Select(printer => (Version: version, Printer: printer,
-                    Slot: calendar.Find(printer.Id, version.DurationMinutes, range, null, preferLateNight),
+                    Slot: calendar.Find(printer.Id, version.DurationMinutes, range, null, groupRemovals),
                     Benefit: version.Output.Where(part => limiting.ContainsKey(part.PartId))
                         .Sum(part => (decimal)part.Quantity / limiting[part.PartId]) / printer.CycleMinutes)))
                 .Where(pair => pair.Slot?.AvailableAt is not null)

@@ -18,12 +18,13 @@ import {useBackClosable} from "@/hooks/useBackClosable";
 import {useRetainedValue} from "@/hooks/useRetainedValue";
 import {useRhfApiErrors} from "@/hooks/useRhfApiErrors";
 
-const minuteFields = [
-  ["preparationMinutes", "Подготовка по умолчанию, мин"],
-  ["shiftStartOffsetMinutes", "Отступ от начала смены, мин"],
-  ["shiftEndOffsetMinutes", "Отступ до конца смены, мин"],
-  ["betweenRunsMinutes", "Пауза после освобождения стола, мин"],
-  ["removalMinutes", "Снятие и очистка стола, мин"],
+const numberFields = [
+  ["operatorCount", "Количество операторов в смене", 1, 100],
+  ["removalMinutes", "Обслуживание одного стола, мин", 0, 1440],
+  ["preparationMinutes", "Подготовка принтера после запуска, мин", 0, 1440],
+  ["betweenRunsMinutes", "Пауза после обслуживания стола, мин", 0, 1440],
+  ["shiftStartOffsetMinutes", "Отступ от начала смены, мин", 0, 1440],
+  ["shiftEndOffsetMinutes", "Отступ до конца смены, мин", 0, 1440],
 ] as const;
 
 type Props = {
@@ -88,6 +89,7 @@ function SettingsForm({
       shiftEndOffsetMinutes: String(settings.shiftEndOffsetMinutes),
       betweenRunsMinutes: String(settings.betweenRunsMinutes),
       removalMinutes: String(settings.removalMinutes),
+      operatorCount: String(settings.operatorCount ?? 1),
       allowUnattendedPrinting: settings.allowUnattendedPrinting,
     },
   });
@@ -103,6 +105,7 @@ function SettingsForm({
             shiftEndOffsetMinutes: Number(value.shiftEndOffsetMinutes),
             betweenRunsMinutes: Number(value.betweenRunsMinutes),
             removalMinutes: Number(value.removalMinutes),
+            operatorCount: Number(value.operatorCount),
             allowUnattendedPrinting: value.allowUnattendedPrinting,
           },
           setApiError,
@@ -115,7 +118,7 @@ function SettingsForm({
           {form.formState.errors.root && (
             <Alert severity="error">{form.formState.errors.root.message}</Alert>
           )}
-          {minuteFields.map(([name, label]) => (
+          {numberFields.map(([name, label, min, max]) => (
             <FormTextField
               key={name}
               control={form.control}
@@ -123,14 +126,21 @@ function SettingsForm({
               label={label}
               type="number"
               disabled={busy}
-              slotProps={{htmlInput: {min: 0, max: 1440, step: 1}}}
+              helperText={
+                name === "removalMinutes"
+                  ? "Снять детали, очистить стол, сменить катушку и запустить печать"
+                  : name === "betweenRunsMinutes"
+                    ? "Ожидание перед запуском. В это время оператор может обслужить другой стол."
+                    : undefined
+              }
+              slotProps={{htmlInput: {min, max, step: 1}}}
               rules={{
-                required: "Укажите время",
+                required: "Заполните поле",
                 validate: (value) => {
                   const minutes = Number(value);
                   return (
-                    (Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440) ||
-                    "Укажите целое число от 0 до 1440"
+                    (Number.isInteger(minutes) && minutes >= min && minutes <= max) ||
+                    `Укажите целое число от ${min} до ${max}`
                   );
                 },
               }}
