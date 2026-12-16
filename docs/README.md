@@ -4,9 +4,10 @@ Project Warehouse — складское приложение со сканир�
 
 | Что нужно узнать | С чего начать |
 |---|---|
-| Как работает система | [Указатель документации](#docs-index) и [карта 3D-печати](domains/printing/README.md) |
+| Как работает система | [Карта предметных областей](domains/README.md), [3D-печать](domains/printing/README.md), [полный указатель](#docs-index) |
+| Как устроен клиент | [Карта фронтенда](frontend/README.md) |
 | Как внести изменение в код | [Рецепты разработки](#recipes) |
-| Что планируется | [Планы](plans/README.md) и [отложенные задачи](backlog.md) |
+| Что планируется | [Планы и идеи по областям](plans/README.md) и [отложенные задачи](backlog.md) |
 | На чём основан выбор алгоритма печати | [Исследование](research/printing/month.md) и [проект решения](architecture/decisions/0001-print-scheduling.md) |
 | Как писать и обновлять документы | [Правила документации](writing.md) |
 | Как запустить проект | [Локальная разработка](#local-dev-setup) |
@@ -51,7 +52,7 @@ tools/
 | [backend-patterns.md](backend-patterns.md) | Recurring backend patterns — controller logic in services, search, inheritable fields, list sync, background work, access rules, enums |
 | [entity-audit-log.md](entity-audit-log.md) | Entity audit log — before/after diffs of every mutation, how to add tracking to a method, Action/ActionData |
 | [observability-specification.md](observability-specification.md) | Telemetry — OpenTelemetry traces and logs, file archive on prod, local analysis stack |
-| [backlog.md](backlog.md) | Deferred work — what is blocked, why, and the event that unblocks it |
+| [backlog.md](backlog.md) | Отложенные задачи и условия возврата к ним |
 
 **Frontend**
 
@@ -67,14 +68,14 @@ tools/
 
 | File | Contents |
 |------|----------|
-| [technical-specification.md](technical-specification.md) | WMS operational flows — receipts, transfers, write-offs, stocktakes |
-| [orders-specification.md](orders-specification.md) | Orders — FBS, FBO supplies & postings, Direct, external orders, assembly tasks, status flows |
+| [Складские операции](domains/warehouse/README.md) · [Указатель](technical-specification.md) | Приёмка, перемещения, списания и инвентаризация |
+| [Заказы](domains/orders/README.md) · [Указатель](orders-specification.md) | Заказы FBS, поставки и отправления FBO, прямые и внешние заказы, сборка и статусы |
 | [items-specification.md](items-specification.md) | Catalog items — types, `FullName`, inheritance, tags, images, listing rules |
 | [stock-forecast-specification.md](stock-forecast-specification.md) | Прогноз остатков — расчёт «на сколько дней хватит», окно расхода, пороги предупреждения |
 | [print-planning-specification.md](print-planning-specification.md) | Планировщик 3D-печати — принтеры, прогоны, выпуск, потребности, таймлайн и задачи оператора |
 | [warehouse-gateway-specification.md](warehouse-gateway-specification.md) | Шлюз ESP32-C3 для управляемых принтеров — подключение к WMS, HTTP-прокси, UDP-обнаружение и настройка через USB |
-| [analytics-specification.md](analytics-specification.md) | Аналитика — сводка по каналам, выплаты маркетплейсов, ABC/XYZ-анализ |
-| [marketplaces-specification.md](marketplaces-specification.md) | Integration platform — Ozon, Wildberries and Yandex Market providers, client codegen (shared generator core, Ozon, Wildberries, Yandex Market and Avito libraries), credential storage, warehouse/card sync & mapping |
+| [Аналитика](domains/analytics/README.md) · [Указатель](analytics-specification.md) | Аналитика — сводка по каналам, выплаты маркетплейсов, ABC/XYZ-анализ |
+| [Маркетплейсы](domains/marketplaces/README.md) · [Указатель](marketplaces-specification.md) | Ozon, Wildberries, Яндекс Маркет и Avito. Генерация клиентов, доступы, синхронизация складов и карточек |
 | [organizations-specification.md](organizations-specification.md) | Организации — компания продавца над аккаунтами маркетплейсов, привязка по ИНН, основа для «Честного знака» |
 | [marketplaces-accruals-specification.md](marketplaces-accruals-specification.md) | Accruals sync — Ozon finance accruals by day and the buyout report, Wildberries realization report, rows and categories, link to postings, daily full pass |
 | [marketplaces-orders-specification.md](marketplaces-orders-specification.md) | Order sync — FBS & FBO posting discovery, status catch-up, history backfill, order creation, label retrieval, Wildberries assembly tasks |
@@ -95,30 +96,30 @@ that layer (the Docs Index above) before writing code.
 
 | Adding… | Recipe |
 |---------|--------|
-| A new component, hook or helper — where it goes | [frontend.md → Directory layering](frontend.md#directory-layering) |
-| A page, a route or a sidebar entry | [frontend-components.md → Nav routes](frontend-components.md#nav-routes) — declare it in a `*Config.tsx` and `mainNavBlocks`, not in `App.tsx` |
+| A new component, hook or helper — where it goes | [frontend.md → Directory layering](frontend/architecture.md#directory-layering) |
+| A page, a route or a sidebar entry | [frontend-components.md → Nav routes](frontend/navigation.md#nav-routes) — declare it in a `*Config.tsx` and `mainNavBlocks`, not in `App.tsx` |
 | A modal, drawer or any overlay | [frontend-state.md → Overlays](frontend-state.md#overlays) — `useBackClosable` / `useDrawerSearchParamsState`, `useRetainedValue` + `onExited` |
-| A confirmation dialog | [frontend-components.md → `ConfirmDialog`](frontend-components.md#confirmdialog) |
-| A list table with pagination | [frontend-state.md → `usePaginatedParams`](frontend-state.md#usepaginatedparamsdebouncedparams-debounceddeps-immediateparams-immediatedeps-options), [frontend-components.md → `DataTableContainer`, `LinkTableRow`, `TableRowLoader`](frontend-components.md#layout--tables) |
-| Optional table columns with a saved display preference | [frontend-components.md → `TableColumnsButton` / `useTableColumns`](frontend-components.md#tablecolumnsbutton--usetablecolumns) |
-| A table that must work on a phone | [frontend.md → Таблицы на узких экранах](frontend.md#таблицы-на-узких-экранах) |
-| Status tabs with counts on a document list | [frontend-components.md → `StatusTabs`](frontend-components.md#statustabs), [backend-patterns.md → `PaginatedWithMeta`](backend-patterns.md#paginatedwithmetat-tmeta) |
-| Filters or any state kept in the URL | [frontend-state.md → URL State Hooks](frontend-state.md#url-state-hooks), [frontend-components.md → `FiltersBar`](frontend-components.md#filtersbar) |
+| A confirmation dialog | [frontend-components.md → `ConfirmDialog`](frontend/shared.md#confirmdialog) |
+| A list table with pagination | [frontend-state.md → `usePaginatedParams`](frontend-state.md#usepaginatedparamsdebouncedparams-debounceddeps-immediateparams-immediatedeps-options), [frontend-components.md → `DataTableContainer`, `LinkTableRow`, `TableRowLoader`](frontend/tables.md) |
+| Optional table columns with a saved display preference | [frontend-components.md → `TableColumnsButton` / `useTableColumns`](frontend/tables.md#tablecolumnsbutton--usetablecolumns) |
+| A table that must work on a phone | [frontend.md → Таблицы на узких экранах](frontend/conventions.md#таблицы-на-узких-экранах) |
+| Status tabs with counts on a document list | [frontend-components.md → `StatusTabs`](frontend/lists.md#statustabs), [backend-patterns.md → `PaginatedWithMeta`](backend-patterns.md#paginatedwithmetat-tmeta) |
+| Filters or any state kept in the URL | [frontend-state.md → URL State Hooks](frontend-state.md#url-state-hooks), [frontend-components.md → `FiltersBar`](frontend/lists.md#filtersbar) |
 | A detail page with tabs | [frontend-state.md → Tabbed detail pages](frontend-state.md#tabbed-detail-pages) |
-| Row selection and bulk actions | [frontend-state.md → `useSelectedItems`](frontend-state.md#useselecteditemsgetid-freshitems), [frontend-components.md → `BulkBar`](frontend-components.md#bulkbar) |
-| A form | [frontend-state.md → Form Hooks](frontend-state.md#form-hooks), [frontend-components.md → Forms](frontend-components.md#forms) |
-| A permission check in the UI | [frontend.md → Checking permissions](frontend.md#checking-permissions) |
-| Query invalidation after a mutation | [frontend.md → Invalidating by operation](frontend.md#invalidating-by-operation) |
-| A query error for a whole page | [frontend-components.md → `QueryErrorHandler`](frontend-components.md#queryerrorhandler) |
-| An error shown inside a page section | [frontend.md → Inline error branches](frontend.md#inline-error-branches) |
-| A loading overlay | [frontend-components.md → `LoadingOverlay`](frontend-components.md#loadingoverlay) |
-| A date without time | [frontend.md → Date-only values](frontend.md#date-only-values) |
-| A count with a Russian noun | [frontend.md → `pluralUtils`](frontend.md#pluralutils) |
-| A file download | [frontend.md → Downloading a generated file](frontend.md#downloading-a-generated-file) |
-| A printable paper sheet (table filled in by hand) | [frontend.md → Paper sheets — `PrintTablePage`](frontend.md#paper-sheets--printtablepage) |
-| A copyable value, or text that acts on click | [frontend-components.md → `HoverActionLink`](frontend-components.md#hoveractionlink), [`CopyableText`](frontend-components.md#copyabletext) |
-| A chip color | [frontend.md → Chip colors](frontend.md#chip-colors) |
-| Memoization, MobX or `watch()` in a component | [frontend.md → React Compiler](frontend.md#react-compiler) |
+| Row selection and bulk actions | [frontend-state.md → `useSelectedItems`](frontend-state.md#useselecteditemsgetid-freshitems), [frontend-components.md → `BulkBar`](frontend/lists.md#bulkbar) |
+| A form | [frontend-state.md → Form Hooks](frontend-state.md#form-hooks), [frontend-components.md → Forms](frontend/forms.md#forms) |
+| A permission check in the UI | [frontend.md → Checking permissions](frontend/architecture.md#checking-permissions) |
+| Query invalidation after a mutation | [frontend.md → Invalidating by operation](frontend/conventions.md#invalidating-by-operation) |
+| A query error for a whole page | [frontend-components.md → `QueryErrorHandler`](frontend/shared.md#queryerrorhandler) |
+| An error shown inside a page section | [frontend.md → Inline error branches](frontend/conventions.md#inline-error-branches) |
+| A loading overlay | [frontend-components.md → `LoadingOverlay`](frontend/loading.md#loadingoverlay) |
+| A date without time | [frontend.md → Date-only values](frontend/conventions.md#date-only-values) |
+| A count with a Russian noun | [frontend.md → `pluralUtils`](frontend/conventions.md#pluralutils) |
+| A file download | [frontend.md → Downloading a generated file](frontend/conventions.md#downloading-a-generated-file) |
+| A printable paper sheet (table filled in by hand) | [frontend.md → Paper sheets — `PrintTablePage`](frontend/pages.md#paper-sheets--printtablepage) |
+| A copyable value, or text that acts on click | [frontend-components.md → `HoverActionLink`](frontend/shared.md#hoveractionlink), [`CopyableText`](frontend/shared.md#copyabletext) |
+| A chip color | [frontend.md → Chip colors](frontend/theme.md#chip-colors) |
+| Memoization, MobX or `watch()` in a component | [frontend.md → React Compiler](frontend/architecture.md#react-compiler) |
 | Live updates, presence or an edit lock | [frontend-realtime.md](frontend-realtime.md) |
 
 **Backend**

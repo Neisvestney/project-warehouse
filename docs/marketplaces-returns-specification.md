@@ -6,7 +6,7 @@
 
 Модуль опирается на уже импортированные заказы — отправления, их позиции и снимки `CatalogItemId` описаны в
 [marketplaces-orders-specification.md](marketplaces-orders-specification.md). Как возвраты входят в метрики — в
-[analytics-specification.md](analytics-specification.md#возвраты).
+[analytics-specification.md](domains/analytics/channels.md#возвраты).
 
 ---
 
@@ -395,7 +395,7 @@ WMS не знает вовсе, прогон не перечитывает.
 
 ## Отложено
 
-- **Приход возвратов на склад** — FBS-возврат, выданный продавцу (`ReceivedBySeller`), физически возвращается на
+- **[Приход возвратов на склад](plans/return-receiving/README.md)** — FBS-возврат, выданный продавцу (`ReceivedBySeller`), физически возвращается на
   склад WMS. Приёмка, движение остатков и сверка с `MarketplaceReturn` — отдельная складская фича.
 - **Суммы компенсаций по возвратам** — в `/v1/returns/list` их нет, а начисления площадки дают их одной суммой по
   магазину, см. [marketplaces-accruals-specification.md](marketplaces-accruals-specification.md#что-приходит).

@@ -32,7 +32,7 @@ Organization : IHasIdentity
 без закрытого списка, и enum превращал бы каждое незнакомое значение в «прочее».
 
 Со стороны аккаунта — `MarketplaceAccount.OrganizationId` (`Restrict`) и `IsOrganizationLinkedManually`, см.
-[marketplaces-specification.md](marketplaces-specification.md#аккаунт-маркетплейса-marketplaceaccount).
+[marketplaces-specification.md](domains/marketplaces/model.md#аккаунт-маркетплейса-marketplaceaccount).
 
 **Реквизиты организации — её собственная копия.** Аккаунт хранит то, что отдаёт маркетплейс, организация — то,
 что ей задали. Синхронизация заполняет реквизиты организации только при её создании и больше их не трогает;

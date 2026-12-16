@@ -2,7 +2,7 @@
 
 Справочник того, как площадки устроены вокруг сборки: что у каждой считается единицей заказа, кто двигает её статус, как она делится на грузоместа, какие данные об экземплярах товара площадка требует и когда печатается этикетка. Здесь же — общая модель WMS, на которую всё это ложится, и план сборки силами WMS (второй этап).
 
-Текущий импорт заказов Ozon, Wildberries и Яндекс Маркета и печать этикеток — в [marketplaces-orders-specification.md](marketplaces-orders-specification.md), модель данных — в [marketplaces-specification.md](marketplaces-specification.md#модель-данных).
+Текущий импорт заказов Ozon, Wildberries и Яндекс Маркета и печать этикеток — в [marketplaces-orders-specification.md](marketplaces-orders-specification.md), модель данных — в [marketplaces-specification.md](domains/marketplaces/model.md#модель-данных).
 
 Источники — спецификации площадок в репозитории:
 
@@ -156,7 +156,7 @@
 
 ## Грузоместа
 
-**Грузоместо** (`MarketplaceParcel`, модель — в [marketplaces-specification.md](marketplaces-specification.md#грузоместо-marketplaceparcel)) — физическое место, которое уедет с отдельной этикеткой площадки. Это не коробка WMS: `OrderBox` описывает, что сборщик положил вместе, а грузоместо — что площадка примет как отдельную единицу. Слово «коробка» у площадок означает три разные вещи:
+**Грузоместо** (`MarketplaceParcel`, модель — в [marketplaces-specification.md](domains/marketplaces/model.md#грузоместо-marketplaceparcel)) — физическое место, которое уедет с отдельной этикеткой площадки. Это не коробка WMS: `OrderBox` описывает, что сборщик положил вместе, а грузоместо — что площадка примет как отдельную единицу. Слово «коробка» у площадок означает три разные вещи:
 
 | Явление | Площадка | Что это | Как в WMS |
 |---|---|---|---|

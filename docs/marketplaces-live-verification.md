@@ -2,15 +2,15 @@
 
 Порядок, по которому спецификации площадки сверяются с боевым кабинетом, как только появляется токен. Yandex
 Market сверен этим маршрутом — его результаты лежат в YM-разделах
-[marketplaces-specification.md](marketplaces-specification.md#склады-остатки-и-карточки-yandex-market),
+[marketplaces-specification.md](domains/marketplaces/sync.md#склады-остатки-и-карточки-yandex-market),
 [marketplaces-fulfillment-specification.md](marketplaces-fulfillment-specification.md#аккаунт-yandex-market),
 [marketplaces-returns-specification.md](marketplaces-returns-specification.md#yandex-market) и
 [marketplaces-accruals-specification.md](marketplaces-accruals-specification.md#yandex-market). У Avito сверены
 кабинет, объявления и остатки — [«Аккаунт Avito»](marketplaces-fulfillment-specification.md#аккаунт-avito) и
-[«Остатки и карточки Avito»](marketplaces-specification.md#остатки-и-карточки-avito); заказы ждут кабинета с
+[«Остатки и карточки Avito»](domains/marketplaces/sync.md#остатки-и-карточки-avito); заказы ждут кабинета с
 Авито Доставкой для бизнеса. Wildberries сверен маршрутом целиком, кроме записи; результаты — в
 [«Аккаунт Wildberries»](marketplaces-fulfillment-specification.md#аккаунт-wildberries) и WB-строках того же файла,
-[«Склады, остатки и карточки Wildberries»](marketplaces-specification.md#склады-остатки-и-карточки-wildberries),
+[«Склады, остатки и карточки Wildberries»](domains/marketplaces/sync.md#склады-остатки-и-карточки-wildberries),
 [marketplaces-returns-specification.md](marketplaces-returns-specification.md#wildberries) и
 [marketplaces-accruals-specification.md](marketplaces-accruals-specification.md#wildberries). На том же кабинете
 прогнана синхронизация провайдера WB — склады, карточки, задания, стикеры, возвраты; её итоги — в тех же разделах
