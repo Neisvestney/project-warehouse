@@ -1,6 +1,15 @@
-# Project Warehouse — Documentation
+# Project Warehouse — документация
 
-A warehouse management web app with barcode/QR scanning (PWA), user management, and a role-based permission system.
+Project Warehouse — складское приложение со сканированием штрихкодов и QR-кодов, управлением пользователями и ролевым доступом.
+
+| Что нужно узнать | С чего начать |
+|---|---|
+| Как работает система | [Указатель документации](#docs-index) и [карта 3D-печати](domains/printing/README.md) |
+| Как внести изменение в код | [Рецепты разработки](#recipes) |
+| Что планируется | [Планы](plans/README.md) и [отложенные задачи](backlog.md) |
+| На чём основан выбор алгоритма печати | [Исследование](research/printing/month.md) и [проект решения](architecture/decisions/0001-print-scheduling.md) |
+| Как писать и обновлять документы | [Правила документации](writing.md) |
+| Как запустить проект | [Локальная разработка](#local-dev-setup) |
 
 ## Architecture
 
@@ -27,10 +36,9 @@ tools/
 
 ## Docs Index
 
-**These docs describe only what the code cannot.** Endpoints, DTOs, enums, permission strings and error codes
-are read from the source — the controllers' XML `<remarks>`, `src/projectwarehouse.client/src/api/types.gen.ts`, and
-the Scalar UI at `/scalar`. Nothing derivable is mirrored here, because a mirror rots. What lives in these files
-is rationale, invariants, cross-cutting conventions and decisions.
+Здесь собраны бизнес-правила, ограничения и общие соглашения. Контракты API, DTO, перечисления,
+права и коды ошибок сверяйте по XML-комментариям контроллеров, `src/projectwarehouse.client/src/api/types.gen.ts`
+и Scalar на `/scalar`.
 
 **Conventions and cross-cutting**
 

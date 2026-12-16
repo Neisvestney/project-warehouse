@@ -4,6 +4,18 @@ Work that is understood, measured and deliberately not done yet. Every entry nam
 blocked and the concrete event that unblocks it — an entry without a trigger belongs in an issue, not
 here. When the trigger fires, do the work and delete the entry.
 
+## Clean up obsolete WMS G-code on FlashForge Adventurer 5M printers
+
+**What it buys.** Reclaim printer storage occupied by superseded plate versions. Only consider
+files confirmed as WMS uploads (`pw-<SHA256>.gcode`). Preserve active and queued jobs, unrelated
+files and any file whose ownership or use is uncertain.
+
+**Why it is off.** The seven sampled plate files total about 139 MB. Free space, eviction behavior
+and the response to a full device remain unverified on the deployed firmware.
+
+**Trigger.** A confirmed storage-related upload failure or a low-space warning on a fleet printer.
+Verify file listing, deletion and error reporting on a spare device before enabling cleanup.
+
 ## Drop the `"use no memo"` opt-outs on MobX components
 
 **What it buys.** React Compiler memoizes all of `src` except the `observer` components in
