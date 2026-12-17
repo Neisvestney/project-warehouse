@@ -49,21 +49,36 @@ internal sealed partial class PrintScheduleService
             {
                 var target = new[] { activeShift, shift }.OfType<PrintSchedulePeriod>()
                     .FirstOrDefault(p => PrintSchedulePlanner.LocalDate(p.Start, source.Zone) == change.Date);
-                if (target is null || target == activeShift && (change.Profile is null ||
-                    source.PlanVersions.GetValueOrDefault(change.Date) == 0))
+                if (target is null || target == activeShift && source.PlanVersions.GetValueOrDefault(change.Date) == 0)
                     return null;
-                var profiles = source.ProfileOverrides.ToDictionary();
-                if (change.Profile is { } selected)
-                    profiles[change.Date] = selected;
-                else
-                    profiles.Remove(change.Date);
-                source = source with { ProfileOverrides = profiles };
+                change.PreviousJson = await db.PrintShifts.Where(s => s.WarehouseId == warehouseId && s.Date == change.Date)
+                    .Select(s => s.CurrentPlanJson).SingleOrDefaultAsync(ct);
+                var configured = ConfigureShift(source, change, target, target == activeShift);
+                if (configured is null)
+                {
+                    change.Invalid = true;
+                    return null;
+                }
+                source = configured;
+                shift = NextShift(source);
+                activeShift = ActiveShift(source, shift);
+                change.OpeningEarly = target.Start > source.AsOf && activeShift?.Start == source.AsOf &&
+                    PrintSchedulePlanner.LocalDate(activeShift.Start, source.Zone) == change.Date;
+                if (change.OpeningEarly && change.PreviousJson is null)
+                    return null;
             }
             var (futureQueue, manual, excluded) = MovableQueue(source, shift);
             var activeQueue = source.Inputs.Where(row => !excluded.Contains(row.Run.Id) &&
                 row.Run.AutoPlanShiftStartAt <= source.AsOf && !row.Run.IsSchedulePinned && CanReplanVisit(row.Run))
                 .ToArray();
             var removable = futureQueue.Concat(activeQueue).ToArray();
+            if (change?.OpeningEarly == true)
+            {
+                var opening = futureQueue.Where(row => row.Run.AutoPlanShiftStartAt is { } at &&
+                    PrintSchedulePlanner.LocalDate(at, source.Zone) == change.Date).ToArray();
+                activeQueue = [.. activeQueue, .. opening];
+                futureQueue = futureQueue.Except(opening).ToArray();
+            }
             excluded.UnionWith(activeQueue.Select(row => row.Run.Id));
             var anchored = source.Planner().Build(source.Inputs.Where(row => !excluded.Contains(row.Run.Id)).ToList(),
                 source.External, propose: false, latestReleases: source.LatestReleases, snapshots: source.Assignments);
@@ -102,17 +117,21 @@ internal sealed partial class PrintScheduleService
                 var token = ProfileToken(source, signature, change, proposed);
                 if (change.Token is null)
                 {
-                    var json = JsonSerializer.Serialize(new { Period = period, proposed.Profile, Assignments = proposed });
+                    var json = JsonSerializer.Serialize(new { Period = period, proposed.Profile, Assignments = proposed,
+                        Breaks = ShiftBreaks(source.Periods, period), source.Mix });
                     var preview = ReadShiftPlan(json, source.AsOf)!;
+                    var current = ReadShiftPlan(change.PreviousJson, source.AsOf);
                     var names = await db.CatalogItems.Where(item => source.Demand.Recipes.Keys.ToArray().Contains(item.Id))
                         .ToDictionaryAsync(item => item.Id, item => item.FullName, ct);
                     PrintShiftQuantity Named(PrintShiftQuantity row) => row with
                         { CatalogItemName = names.GetValueOrDefault(row.CatalogItemId) };
-                    change.Preview = new(token, preview with
+                    PrintShiftPlanSummary WithNames(PrintShiftPlanSummary plan) => plan with
                     {
-                        RemovedKits = preview.RemovedKits.Select(Named).ToArray(),
-                        ProjectedKits = preview.ProjectedKits.Select(Named).ToArray()
-                    }, source.Settings.ReserveMinutes);
+                        RemovedKits = plan.RemovedKits.Select(Named).ToArray(),
+                        ProjectedKits = plan.ProjectedKits.Select(Named).ToArray()
+                    };
+                    change.Preview = new(token, WithNames(preview), source.Settings.ReserveMinutes,
+                        current is null ? null : WithNames(current));
                     return null;
                 }
                 if (token != change.Token)
@@ -133,7 +152,7 @@ internal sealed partial class PrintScheduleService
             if (activeShift is not null)
                 await SaveShiftSnapshotAsync(source, activeShift, active!, ct, change);
             if (shift is not null)
-                await SaveShiftSnapshotAsync(source, shift, upcoming!, ct);
+                await SaveShiftSnapshotAsync(source, shift, upcoming!, ct, change);
             await db.SaveChangesAsync(ct);
             var updated = AutoPlanFingerprint(source, shift, inputsFingerprint, anchored, manual, removable, history,
                 prints: prints, manualSlots: manualSlots, activePrints: activePrints);
@@ -160,9 +179,13 @@ internal sealed partial class PrintScheduleService
                 run.PlannedStartAt, run.PlannedReleaseAt, run.DurationMinutes, run.StartedAt, run.BedReleasedAt
             }).ToArrayAsync(ct);
         var profile = assignments.Profile;
+        var breaks = ShiftBreaks(source.Periods, period);
+        var dayBreaks = change?.Date == date ? source.SelectedBreaks :
+            shift?.CurrentPlanJson is { } saved && (shift.Revision > 0 || assignments.ProfileOverride)
+                ? JsonSerializer.Deserialize<WindowSnapshot>(saved)?.DayBreaks : null;
         var json = JsonSerializer.Serialize(new
         {
-            Schema = 2, Period = period, Breaks = ShiftBreaks(source.Periods, period), Zone = source.Zone.Id,
+            Schema = 2, Period = period, Breaks = breaks, DayBreaks = dayBreaks ?? breaks, Zone = source.Zone.Id,
             Assignments = assignments,
             Profile = profile, source.Settings, source.Mix, source.MixRevision,
             Printers = source.LocalPrinters.OrderBy(p => p.Id),
@@ -178,8 +201,19 @@ internal sealed partial class PrintScheduleService
             db.PrintShifts.Add(shift);
         }
         if (upcoming)
-            shift.TrySavePreliminary(period.Start, profile, json, now);
-        else if (shift.Revision == 0)
+        {
+            var previous = shift.Profile;
+            if (shift.TrySavePreliminary(period.Start, profile, json, now) && change?.Date == date)
+            {
+                var last = await db.PrintShiftRevisions.Where(r => r.ShiftId == shift.Id)
+                    .MinAsync(r => (int?)r.Number, ct) ?? 0;
+                shift.RecordPreliminaryChange(last - 1, previous, change.AuthorId);
+            }
+            return;
+        }
+        if (shift.Revision == 0 && change?.Date == date && change.OpeningEarly)
+            shift.TryCaptureInitialPlan(shift.Profile!.Value, change.PreviousJson!, now);
+        if (shift.Revision == 0)
         {
             if (source.AsOf == period.Start)
                 shift.TryCaptureInitialPlan(profile, json, now);
@@ -187,7 +221,8 @@ internal sealed partial class PrintScheduleService
                 shift.TryRecover(period.Start, profile, json, now);
         }
         else if (!JsonNode.DeepEquals(JsonNode.Parse(shift.CurrentPlanJson!), JsonNode.Parse(json)))
-            shift.TryRevise(shift.Revision, profile, json, change?.Date == date ? "ProfileChange" : "Recalculate",
+            shift.TryRevise(shift.Revision, profile, json, change?.Date != date ? "Recalculate" :
+                change.StartVisit ? "StartVisit" : "ShiftSettings",
                 now, change?.Date == date ? change.AuthorId : null);
     }
 

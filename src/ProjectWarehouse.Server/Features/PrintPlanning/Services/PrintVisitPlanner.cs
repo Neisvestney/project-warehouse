@@ -56,6 +56,10 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
         .OrderByDescending(d => d.Priority).ThenBy(d => d.DueDate).ThenBy(d => d.CreatedAt).ThenBy(d => d.Id)
         .ToArray() ?? [];
 
+    internal long Shortfall(PrintVisitPlan plan) => demand?.OpeningCoverage.Sum(row =>
+        Math.Max(0L, row.ShortfallByDue -
+            (plan.DemandCoverage?.HandledInShift.GetValueOrDefault(row.Demand.Id) ?? 0))) ?? 0;
+
     internal PrintVisitPlan Build()
     {
         if (!input.Window.CanClearBeds())
@@ -69,7 +73,8 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
         var window = input.Window;
         if (pending.Count == 0 || now < window.Shift.Start || now >= window.Shift.End ||
             now < window.OperatorFreeAt || pending[0].Cycles.Count == 0 ||
-            pending[0].Cycles.Any(c => !confirmedReady.Contains(c.Job.PrinterId) || c.Job.RunId.HasValue))
+            pending[0].Cycles.Any(c => !confirmedReady.Contains(c.Job.PrinterId) ||
+                !window.ReadyAt.ContainsKey(c.Job.PrinterId)))
             return null;
 
         var jobs = Refresh(pending[0]);
@@ -106,7 +111,8 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
         var simulation = new PrintVisitSimulation(input.Window);
         var first = pending.First();
         var jobs = Refresh(first);
-        if (jobs is null || simulation.TryAppend(jobs, first.NotifyAt) is not { } locked)
+        if (jobs is null || simulation.TryAppend(jobs, first.NotifyAt,
+                alreadyPresent: first.ArrivalAt == first.NotifyAt) is not { } locked)
             return null;
         return Search(simulation.RemainingWindow(), locked, pending.Skip(1).ToArray());
     }

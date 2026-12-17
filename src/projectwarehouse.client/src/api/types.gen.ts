@@ -439,6 +439,9 @@ export type AppFieldError = {
 export type ApplyPrintShiftProfileRequest = {
   profile: null | PrintShiftProfile;
   token: string;
+  start?: null | string;
+  end?: null | string;
+  startVisit: boolean;
 };
 
 export type AppProblemDetails = {
@@ -3482,6 +3485,9 @@ export type PreviewPrintScheduleRequest = {
 
 export type PreviewPrintShiftProfileRequest = {
   profile: null | PrintShiftProfile;
+  start?: null | string;
+  end?: null | string;
+  startVisit: boolean;
 };
 
 export type PrintAssemblyOptionDto = {
@@ -3952,6 +3958,8 @@ export type PrintShiftChange = {
   reason: string;
   createdAt: string;
   authorId: null | string;
+  authorName: null | string;
+  previousProfile: null | PrintShiftProfile;
 };
 
 export type PrintShiftPickup = {
@@ -3969,6 +3977,11 @@ export type PrintShiftPlanSummary = {
   removedKits: Array<PrintShiftQuantity>;
   projectedKits: Array<PrintShiftQuantity>;
   laborMinutes: null | number;
+  breaks: Array<PrintSchedulePeriod>;
+  nightStarts: number;
+  shortfall: null | number;
+  reserveMinutes: null | number;
+  mix: Array<PrintShiftShare>;
 };
 
 export type PrintShiftProfile = "light" | "normal" | "busy" | "rush";
@@ -3977,12 +3990,20 @@ export type PrintShiftProfilePreview = {
   token: string;
   plan: PrintShiftPlanSummary;
   reserveMinutes: number;
+  current: null | PrintShiftPlanSummary;
 };
 
 export type PrintShiftQuantity = {
   catalogItemId: string;
   catalogItemName: null | string;
   quantity: number;
+};
+
+export type PrintShiftShare = {
+  catalogItemId: string;
+  catalogItemName: null | string;
+  percent: number;
+  carry: null | number;
 };
 
 export type PrintShiftSummary = {
@@ -3993,7 +4014,13 @@ export type PrintShiftSummary = {
   current: null | PrintShiftPlanSummary;
   history: Array<PrintShiftChange>;
   actualStarts: number;
+  startsAtRevision: number;
   accepted: Array<PrintShiftQuantity>;
+  assembledAtRevision: Array<PrintShiftQuantity>;
+  forecast: Array<PrintShiftQuantity>;
+  defaultPeriod: null | PrintSchedulePeriod;
+  defaultProfile: PrintShiftProfile;
+  hasOverride: boolean;
 };
 
 export type PrintShiftVisit = {

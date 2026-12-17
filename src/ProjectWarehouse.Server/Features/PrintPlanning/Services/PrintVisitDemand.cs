@@ -12,6 +12,7 @@ internal sealed class PrintVisitDemand
 
     internal IReadOnlyDictionary<Guid, long> FreeParts { get; }
     internal IReadOnlyDictionary<Guid, long> RemainingExpected { get; }
+    internal IReadOnlyList<PrintDemandCoverage> OpeningCoverage { get; }
 
     internal PrintVisitDemand(PrintDemandService.ScheduleSource source, IReadOnlyDictionary<Guid, long> physicalStock,
         IReadOnlyList<PrintPartSupply>? expectedParts = null)
@@ -20,6 +21,7 @@ internal sealed class PrintVisitDemand
         _supply = physicalStock.Select(pair => new PrintPartSupply(pair.Key, pair.Value, source.Today, null))
             .Concat(expectedParts ?? []).ToArray();
         var opening = Calculate([], [], 0);
+        OpeningCoverage = opening.Demands;
         FreeParts = opening.UnallocatedGoodParts;
         RemainingExpected = opening.UnallocatedParts
             .Where(pair => pair.Value > FreeParts.GetValueOrDefault(pair.Key))

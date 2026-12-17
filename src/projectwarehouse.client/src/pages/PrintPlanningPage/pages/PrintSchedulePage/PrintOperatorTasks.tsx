@@ -19,6 +19,7 @@ import type {PrintOperatorTask, PrintOperatorTaskKind, PrintScheduleBoard} from 
 import {formatDateOnly} from "@/utils/dateOnly";
 import {useBackClosable} from "@/hooks/useBackClosable";
 import PrintOperatorGroups from "./PrintOperatorGroups";
+import PrintVisitStart from "./PrintVisitStart";
 import {issueLabels, scheduleDateTime} from "./scheduleTime";
 
 const taskLabels: Record<PrintOperatorTaskKind, string> = {
@@ -190,6 +191,13 @@ export default function PrintOperatorTasks({
         <Typography variant="h6" sx={{flexGrow: 1}}>
           Следующий обход
         </Typography>
+        <PrintVisitStart
+          board={board}
+          warehouseId={warehouseId}
+          now={now}
+          startsPaused={startsPaused}
+          onRefresh={onRefresh}
+        />
         <Button size="small" aria-haspopup="dialog" onClick={() => setShowShiftRounds(true)}>
           Все обходы смены
         </Button>

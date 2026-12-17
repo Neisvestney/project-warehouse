@@ -67,7 +67,9 @@ internal sealed partial class PrintScheduleService
             .Where(v => v.Cycles.Count > 0)
             .OrderBy(v => v.NotifyAt).ToArray();
         var called = pending.Length > 0 && pending[0].NotifyAt <= source.AsOf;
-        var plan = planner.Replan(pending, called)
+        var plan = (source.StartVisit && source.AsOf >= shift.Start && source.AsOf < shift.End
+            ? StartVisit(source, planner, pending)
+            : planner.Replan(pending, called))
             ?? throw new PrintVisitSnapshotException("Cannot preserve the called group or clear occupied beds.");
         var retained = plan.Visits.SelectMany(v => v.Cycles).Select(c => c.Job.RunId).OfType<Guid>().ToHashSet();
         var reusable = queue.Where(row => !retained.Contains(row.Run.Id))
@@ -84,7 +86,8 @@ internal sealed partial class PrintScheduleService
         assignments = assignments with
         {
             Profile = profile, WalkMinutes = window.WalkMinutes, ProfileOverride = source.ProfileOverrides.ContainsKey(date),
-            Metrics = new(plan.RemovedKits, plan.ProjectedKits, labor, carry, snapshot.Input.Profile)
+            Metrics = new(plan.RemovedKits, plan.ProjectedKits, labor, carry, snapshot.Input.Profile,
+                planner.Shortfall(plan))
         };
         if (source.AsOf >= shift.Start)
             return (assignments, []);

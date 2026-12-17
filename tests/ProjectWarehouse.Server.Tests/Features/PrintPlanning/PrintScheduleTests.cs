@@ -89,6 +89,21 @@ public class PrintScheduleTests
     }
 
     [Fact]
+    public void ReopeningAfternoonKeepsLunchAndLeavesTomorrowAlone()
+    {
+        var date = DateOnly.FromDateTime(At(1, 10));
+        var tomorrow = new PrintSchedulePeriod(At(2, 10), At(2, 18));
+        var windows = new List<PrintSchedulePeriod> { new(At(1, 10), At(1, 13)), new(At(1, 14), At(1, 18)), tomorrow };
+        var gaps = PrintScheduleService.ShiftBreaks(windows, new(At(1, 10), At(1, 18)));
+        PrintScheduleService.ReplaceDay(windows, date, TimeZoneInfo.Utc, new(At(1, 10), At(1, 13)), gaps);
+        Assert.Equal(2, windows.Count);
+        PrintScheduleService.ReplaceDay(windows, date, TimeZoneInfo.Utc, new(At(1, 9), At(1, 18, 20)), gaps);
+        Assert.Equal(new PrintSchedulePeriod(At(1, 9), At(1, 13)), windows[0]);
+        Assert.Equal(new PrintSchedulePeriod(At(1, 14), At(1, 18, 20)), windows[1]);
+        Assert.Equal(tomorrow, windows[2]);
+    }
+
+    [Fact]
     public void ContinuousSchedulePlansTheNextLocalCalendarDay()
     {
         var zone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Moscow");

@@ -180,23 +180,36 @@ public class PrintShiftPostgresTests
         Assert.Null(await Plan(entry));
         var upcoming = Assert.Single(shifts, shift => shift.Revision == 0);
         var date = upcoming.Date;
+        var originalWindow = PrintScheduleService.ReadShiftPlan(upcoming.CurrentPlanJson, upcoming.PreliminaryAt)!.Period;
+        var laterStart = originalWindow.Start.AddMinutes(10);
+        var (invalid, invalidError) = await Service(db).PreviewShiftProfileAsync(warehouse, date,
+            new(PrintShiftProfile.Busy, laterStart, originalWindow.Start), CancellationToken.None);
+        Assert.Null(invalid);
+        Assert.Equal(422, invalidError?.Status);
         var (preview, error) = await Service(db).PreviewShiftProfileAsync(warehouse, date,
-            new(PrintShiftProfile.Busy), CancellationToken.None);
+            new(PrintShiftProfile.Busy, laterStart, originalWindow.End), CancellationToken.None);
         Assert.Null(error);
         Assert.NotNull(preview);
         Assert.Equal(PrintShiftProfile.Busy, preview.Plan.Profile);
+        Assert.Equal(laterStart, preview.Plan.Period.Start);
+        Assert.Equal(originalWindow, preview.Current!.Period);
+        Assert.Equal(upcoming.CurrentPlanJson, (await db.PrintShifts.AsNoTracking()
+            .SingleAsync(s => s.Id == upcoming.Id)).CurrentPlanJson);
         Assert.NotNull(await Service(db).ApplyShiftProfileAsync(warehouse, date,
-            new(PrintShiftProfile.Light, preview.Token), null, CancellationToken.None));
+            new(PrintShiftProfile.Light, preview.Token, laterStart, originalWindow.End), null, CancellationToken.None));
         Assert.Null(await Service(db).ApplyShiftProfileAsync(warehouse, date,
-            new(PrintShiftProfile.Busy, preview.Token), null, CancellationToken.None));
+            new(PrintShiftProfile.Busy, preview.Token, laterStart, originalWindow.End), null, CancellationToken.None));
         await using var fresh = new ApplicationDbContext(options);
         Assert.Equal(PrintShiftProfile.Busy, (await fresh.PrintShifts.SingleAsync(s => s.Id == upcoming.Id)).Profile);
         Assert.NotNull(await Service(fresh).ApplyShiftProfileAsync(warehouse, date,
-            new(PrintShiftProfile.Busy, preview.Token), null, CancellationToken.None));
+            new(PrintShiftProfile.Busy, preview.Token, laterStart, originalWindow.End), null, CancellationToken.None));
         var (reset, resetError) = await Service(fresh).PreviewShiftProfileAsync(warehouse, date,
             new(null), CancellationToken.None);
         Assert.Null(resetError);
         Assert.NotNull(reset);
+        Assert.Equal(originalWindow, reset.Plan.Period);
+        Assert.Equal(laterStart, reset.Current!.Period.Start);
+        Assert.Equal("ShiftSettings", (await fresh.PrintShiftRevisions.SingleAsync(r => r.ShiftId == upcoming.Id)).Reason);
         var location = await fresh.Warehouses.SingleAsync(w => w.Id == warehouse);
         var original = location.PrintSettings ?? WarehousePrintSettings.Default(settings.AllowUnattendedPrinting);
         location.PrintSettings = original with { WalkMinutes = original.WalkMinutes == 5 ? 6 : 5 };
@@ -205,6 +218,18 @@ public class PrintShiftPostgresTests
         Assert.NotNull(await Service(changed).ApplyShiftProfileAsync(warehouse, date,
             new(null, reset.Token), null, CancellationToken.None));
         Assert.Equal(PrintShiftProfile.Busy, (await changed.PrintShifts.SingleAsync(s => s.Id == upcoming.Id)).Profile);
+        var (updatedReset, _) = await Service(changed).PreviewShiftProfileAsync(warehouse, date,
+            new(null), CancellationToken.None);
+        Assert.NotNull(updatedReset);
+        Assert.Null(await Service(changed).ApplyShiftProfileAsync(warehouse, date,
+            new(null, updatedReset.Token), null, CancellationToken.None));
+        await using var restored = new ApplicationDbContext(options);
+        var saved = await restored.PrintShifts.Include(s => s.Revisions).SingleAsync(s => s.Id == upcoming.Id);
+        Assert.Equal(0, saved.Revision);
+        Assert.Null(saved.InitialPlanJson);
+        Assert.Equal(2, saved.Revisions.Count);
+        Assert.Equal(original.DefaultProfile, saved.Profile);
+        Assert.Equal(originalWindow, PrintScheduleService.ReadShiftPlan(saved.CurrentPlanJson, saved.PreliminaryAt)!.Period);
     }
 
     private sealed class RunLog : IChangeLogService<PrintRunDto>

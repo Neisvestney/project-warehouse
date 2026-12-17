@@ -5,10 +5,12 @@ using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Models;
 
 public sealed record PreviewPrintShiftProfileRequest(
-    [property: JsonRequired] [param: EnumDataType(typeof(PrintShiftProfile))] PrintShiftProfile? Profile);
+    [property: JsonRequired] [param: EnumDataType(typeof(PrintShiftProfile))] PrintShiftProfile? Profile,
+    DateTime? Start = null, DateTime? End = null, bool StartVisit = false);
 
 public sealed record ApplyPrintShiftProfileRequest(
     [property: JsonRequired] [param: EnumDataType(typeof(PrintShiftProfile))] PrintShiftProfile? Profile,
-    [param: Required] string Token);
+    [param: Required] string Token, DateTime? Start = null, DateTime? End = null, bool StartVisit = false);
 
-public sealed record PrintShiftProfilePreview(string Token, PrintShiftPlanSummary Plan, int ReserveMinutes);
+public sealed record PrintShiftProfilePreview(string Token, PrintShiftPlanSummary Plan, int ReserveMinutes,
+    PrintShiftPlanSummary? Current);

@@ -654,8 +654,14 @@ public class PrintVisitPlannerTests(ITestOutputHelper output)
         Assert.Null(planner.StartReadyGroup(original.Visits, now, new HashSet<Guid>()));
         var busy = window with { Reservations = [new(now, Start)] };
         Assert.Null(new PrintVisitPlanner(input with { Window = busy }).StartReadyGroup(original.Visits, now, ready));
-        var plan = planner.StartReadyGroup(original.Visits, now, ready)!;
+        var assigned = original.Visits.Select(v => v with
+        {
+            Cycles = v.Cycles.Select(c => c with { Job = c.Job with { RunId = Guid.NewGuid() } }).ToArray()
+        }).ToArray();
+        var plan = planner.StartReadyGroup(assigned, now, ready)!;
+        Assert.Equal(assigned[0].Cycles.Select(c => c.Job.RunId), plan.Visits[0].Cycles.Select(c => c.Job.RunId));
         Assert.Equal(now, plan.Visits[0].ArrivalAt);
+        Assert.Equal(now, planner.Replan(plan.Visits, true)!.Visits[0].ArrivalAt);
         Assert.Equal(Start, original.Visits[0].NotifyAt);
         Assert.True(plan.Visits.Count > 1);
         Assert.All(plan.Visits.Skip(1), v => Assert.Equal(v.NotifyAt.AddMinutes(5), v.ArrivalAt));

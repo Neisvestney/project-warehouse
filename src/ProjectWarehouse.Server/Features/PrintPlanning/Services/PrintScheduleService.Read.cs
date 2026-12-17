@@ -161,7 +161,7 @@ internal sealed partial class PrintScheduleService
     {
         var firstDate = startDate.AddDays(-1);
         var days = await warehouseSchedule.GetDaysAsync(warehouseId, firstDate, count + 2, ct);
-        if (days is null || !days[0].IsConfigured)
+        if (days is null)
             return (false, [], []);
         var periods = new List<PrintSchedulePeriod>();
         for (var index = 0; index < days.Count; index++)
@@ -174,14 +174,28 @@ internal sealed partial class PrintScheduleService
                 var end = PrintSchedulePlanner.ToUtc(date, period.End, day.TimeZone, isEnd: true);
                 if (end <= start)
                     continue;
-                if (periods.LastOrDefault() is { } previous && previous.End >= start)
+                if (periods.LastOrDefault() is { } previous && previous.End >= start &&
+                    PrintSchedulePlanner.LocalDate(previous.Start, day.TimeZone) == date)
                     periods[^1] = previous with { End = previous.End > end ? previous.End : end };
                 else
                     periods.Add(new(start, end));
             }
         }
-        var windows = ServiceWindows(periods, days[0].TimeZone, settings, endsAt);
-        return (true, windows, periods);
+        var zone = days[0].TimeZone;
+        var windows = ServiceWindows(periods, zone, settings, endsAt);
+        var until = startDate.AddDays(count);
+        var saved = await db.PrintShifts.Where(s => s.WarehouseId == warehouseId && s.Date >= firstDate &&
+                s.Date < until && s.CurrentPlanJson != null)
+            .Select(s => new { s.Date, s.Revision, s.CurrentPlanJson }).ToArrayAsync(ct);
+        foreach (var row in saved)
+        {
+            var snapshot = JsonSerializer.Deserialize<WindowSnapshot>(row.CurrentPlanJson!);
+            if (snapshot?.Period is { } period && PrintSchedulePlanner.LocalDate(period.Start, zone) == row.Date &&
+                period.End <= PrintSchedulePlanner.ToUtc(row.Date.AddDays(1), TimeSpan.Zero, zone) &&
+                (row.Revision > 0 || snapshot.Assignments?.ProfileOverride == true))
+                ReplaceDay(windows, row.Date, zone, period, snapshot.Breaks ?? []);
+        }
+        return (days[0].IsConfigured || windows.Count > 0, windows, periods);
     }
 
     internal static List<PrintSchedulePeriod> ServiceWindows(IReadOnlyList<PrintSchedulePeriod> periods,
@@ -261,6 +275,8 @@ internal sealed partial class PrintScheduleService
         IReadOnlyDictionary<Guid, DateTime> LatestReleases, IReadOnlyList<PrintScheduleOutcome> Outcomes,
         WarehousePrintMixItem[] Mix, Guid? MixRevision, bool HasMix)
     {
+        internal bool StartVisit { get; init; }
+        internal IReadOnlyList<PrintSchedulePeriod>? SelectedBreaks { get; init; }
         internal IReadOnlyList<PrintVisitAssignments> Assignments { get; init; } = [];
         internal IReadOnlyDictionary<DateOnly, int> PlanVersions { get; init; } = new Dictionary<DateOnly, int>();
         internal IReadOnlyDictionary<DateOnly, PrintShiftProfile> ProfileOverrides { get; init; } =

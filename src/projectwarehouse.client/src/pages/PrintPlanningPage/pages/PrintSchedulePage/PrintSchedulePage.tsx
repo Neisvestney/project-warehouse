@@ -52,7 +52,7 @@ import {useRealtimeEvent} from "@/hooks/useRealtimeEvent";
 import {useSyncedWithQueryState} from "@/hooks/useSyncedWithQueryState";
 import {extractErrorMessage} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
-import PrintAutoPlanSummary from "./PrintAutoPlanSummary";
+import PrintShiftHeader from "./PrintShiftHeader";
 import PrintOperatorTasks from "./PrintOperatorTasks";
 import PrintScheduleDetails, {PrintScheduleImpacts} from "./PrintScheduleDetails";
 import {PrintMoveDialog, PrintTaskDialog} from "./PrintScheduleDialogs";
@@ -127,14 +127,15 @@ export default function PrintSchedulePage() {
               sx={{alignItems: "center", flexWrap: "wrap", gap: 1, "&:empty": {display: "none"}}}
             />
             {document.fullscreenEnabled && (
-              <Button
-                variant="outlined"
-                size="small"
-                startIcon={<FullscreenIcon />}
-                onClick={toggleFullscreen}
-              >
-                Полноэкранный режим
-              </Button>
+              <Tooltip title="Полноэкранный режим">
+                <IconButton
+                  aria-label="Полноэкранный режим"
+                  size="small"
+                  onClick={toggleFullscreen}
+                >
+                  <FullscreenIcon />
+                </IconButton>
+              </Tooltip>
             )}
           </>
         }
@@ -226,7 +227,6 @@ function WarehouseSchedule({
   });
   const [moving, setMoving] = useState<PrintScheduleRun | null>(null);
   const [settings, setSettings] = useState<WarehousePrintSettings | null>(null);
-  const [summaryOpen, setSummaryOpen] = useState(false);
   const [proposal, setProposal] = useState<Proposed | null>(null);
   const [showProposal, setShowProposal] = useState(true);
   const [action, setAction] = useState<CurrentAction | null>(null);
@@ -313,6 +313,7 @@ function WarehouseSchedule({
 
   function invalidateSchedules() {
     const refresh = refreshSchedule();
+    void client.invalidateQueries({queryKey: byOperation("printSchedulesGetShift", {path})});
     void client.invalidateQueries({queryKey: byOperation("printRunsGetAll")});
     void client.invalidateQueries({queryKey: byOperation("printRunsGetById")});
     void client.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")});
@@ -435,31 +436,28 @@ function WarehouseSchedule({
         <Alert severity="info">На складе нет принтеров для расписания</Alert>
       )}
       {scheduleActions &&
+        canEdit &&
         createPortal(
-          <>
-            {canEdit && (
-              <Tooltip title="Настройки 3D-печати склада">
-                <IconButton
-                  aria-label="Настройки 3D-печати склада"
-                  size="small"
-                  onClick={() => setSettings(actual.settings)}
-                >
-                  <SettingsIcon />
-                </IconButton>
-              </Tooltip>
-            )}
-            <Button variant="outlined" size="small" onClick={() => setSummaryOpen(true)}>
-              Сводка смены
-            </Button>
-          </>,
+          <Button
+            variant="outlined"
+            size="small"
+            startIcon={<SettingsIcon />}
+            onClick={() => setSettings(actual.settings)}
+          >
+            Настройки 3D-печати склада
+          </Button>,
           scheduleActions,
         )}
-      <PrintAutoPlanSummary
+      <PrintShiftHeader
+        key={warehouseId}
         warehouseId={warehouseId}
-        open={summaryOpen}
+        canEdit={canEdit}
         board={actual}
-        onClose={() => setSummaryOpen(false)}
-        onSelect={setSelectedId}
+        onSaved={() => {
+          setProposal(null);
+          enqueueSnackbar("Настройки смены сохранены", {variant: "success"});
+          invalidateSchedules();
+        }}
       />
       {preview.error && !moving && (
         <Alert severity="error">{extractErrorMessage(preview.error)}</Alert>

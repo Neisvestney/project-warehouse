@@ -5,7 +5,7 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
 internal sealed record PrintVisitMetrics(IReadOnlyDictionary<Guid, long> RemovedKits,
     IReadOnlyDictionary<Guid, long> ProjectedKits, decimal LaborMinutes, IReadOnlyDictionary<Guid, decimal> Carry,
-    PrintVisitProfile Profile);
+    PrintVisitProfile Profile, long? Shortfall = null);
 
 internal sealed record PrintVisitAssignments(
     IReadOnlyList<PrintVisitForecast> Visits, IReadOnlyList<PrintVisitPickup> ManualPickups,

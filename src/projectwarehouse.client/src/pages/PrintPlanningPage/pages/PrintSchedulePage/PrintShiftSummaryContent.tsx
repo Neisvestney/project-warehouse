@@ -5,80 +5,61 @@ import {
   Alert,
   Button,
   LinearProgress,
-  MenuItem,
+  Paper,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  useMediaQuery,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
-import {useState, type ReactNode} from "react";
-import {
-  printSchedulesGetShiftOptions,
-  printSchedulesApplyShiftProfileMutation,
-  printSchedulesPreviewShiftProfileMutation,
-} from "@/api/@tanstack/react-query.gen";
+import {useQuery} from "@tanstack/react-query";
+import {useState} from "react";
+import {printSchedulesGetShiftOptions} from "@/api/@tanstack/react-query.gen";
 import type {
   PrintScheduleBoard,
+  PrintShiftSummary,
   PrintShiftPlanSummary,
-  PrintShiftProfile,
   PrintShiftQuantity,
 } from "@/api/types.gen";
-import {extractErrorMessage, isAppProblemDetails} from "@/utils/errorUtils";
-import {byOperation} from "@/utils/queryKeys";
-import {
-  printPlanningManage,
-  printPlanningManageAssigned,
-} from "@/features/printPlanning/permissions";
-import {useHasWarehousePermission} from "@/hooks/usePermission";
+import {extractErrorMessage} from "@/utils/errorUtils";
 import {profiles} from "./printShiftProfiles";
 import {scheduleDateTime, warehouseWallTime} from "./scheduleTime";
 
 const reasons: Record<string, string> = {
   ProfileChange: "Изменение загрузки",
+  ShiftSettings: "Настройка смены",
+  StartVisit: "Начало обхода",
   Recovery: "Восстановление плана",
   InitialPlan: "Открытие смены",
   Recalculate: "Пересчёт",
 };
 
-function quantities(items: PrintShiftQuantity[]) {
-  return (
-    items
-      .map(
-        (item) =>
-          `${item.catalogItemName ?? "Товар " + item.catalogItemId.slice(0, 8)} — ${item.quantity}`,
-      )
-      .join(", ") || "нет"
-  );
-}
-
 export default function PrintShiftSummaryContent({
   warehouseId,
   board,
-  children,
+  initialDate,
 }: {
   warehouseId: string;
   board: PrintScheduleBoard;
-  children: ReactNode;
+  initialDate: string;
 }) {
   const localDate = (at: string) => warehouseWallTime(new Date(at), board.timeZoneId).slice(0, 10);
   const today = localDate(board.asOf);
   const next = board.autoPlan?.shiftStartsAt ? localDate(board.autoPlan.shiftStartsAt) : null;
-  const [date, setDate] = useState(today);
-  const canEdit = useHasWarehousePermission(
-    printPlanningManage,
-    printPlanningManageAssigned,
-    warehouseId,
-  );
+  const [date, setDate] = useState(initialDate);
   const {data, error, isLoading, refetch} = useQuery({
     ...printSchedulesGetShiftOptions({path: {warehouseId, date}}),
     enabled: /^\d{4}-\d{2}-\d{2}$/.test(date),
     retry: false,
     refetchInterval: date === today || date === next ? 20000 : false,
-    meta: {suppressGlobalError: true},
+    meta: {suppressGlobalError: true, suppressGlobalNotFound: true},
   });
-  const format = scheduleDateTime(board.timeZoneId);
-  const time = (at: string) => format.format(new Date(at));
   return (
     <Stack spacing={2} sx={{pt: 1}}>
       <Stack direction="row" sx={{alignItems: "center", flexWrap: "wrap", gap: 1}}>
@@ -93,14 +74,12 @@ export default function PrintShiftSummaryContent({
         <Button size="small" onClick={() => setDate(today)}>
           Сегодня
         </Button>
-        {next && (
-          <Button size="small" onClick={() => setDate(next)}>
-            Следующая смена
-          </Button>
-        )}
+        <Button size="small" disabled={!next} onClick={() => next && setDate(next)}>
+          Следующая смена
+        </Button>
       </Stack>
       {isLoading && <LinearProgress />}
-      {error && (
+      {error && !data && (
         <Alert
           severity="error"
           action={
@@ -112,265 +91,279 @@ export default function PrintShiftSummaryContent({
           {extractErrorMessage(error)}
         </Alert>
       )}
-      {data && data.date === date && (
-        <Stack spacing={1} key={date}>
-          <Typography variant="subtitle2">Фактические запуски — {data.actualStarts}</Typography>
-          <Typography variant="body2">
-            Принято комплектов по товарам — {quantities(data.accepted)}
-          </Typography>
-          {!data.current && (
-            <Alert severity="info">На эту дату нет сохранённого плана смены.</Alert>
-          )}
-          {data.current && (
-            <ShiftPlans
-              key={`${date === next}-${data.revision}-${data.current.savedAt}`}
-              board={board}
-              warehouseId={warehouseId}
-              date={date}
-              current={data.current}
-              revision={data.revision}
-              upcoming={date === next}
-              editable={
-                canEdit &&
-                (date === next ||
-                  (date === today && Date.parse(board.asOf) < Date.parse(data.current.period.end)))
-              }
-            />
-          )}
-          {data.initial ? (
-            <Accordion disableGutters>
-              <AccordionSummary expandIcon={<ExpandMoreIcon />}>Исходный план</AccordionSummary>
-              <AccordionDetails>
-                <Plan board={board} plan={data.initial} title="На начало смены" />
-              </AccordionDetails>
-            </Accordion>
-          ) : (
-            data.revision > 0 && <Alert severity="info">Исходный план смены не зафиксирован.</Alert>
-          )}
-          {data.history.length > 0 && (
-            <Accordion disableGutters>
-              <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-                История плана ({data.history.length})
-              </AccordionSummary>
-              <AccordionDetails>
-                <Stack spacing={1}>
-                  {data.history.map((entry) => (
-                    <Typography key={entry.revision} variant="body2">
-                      № {entry.revision} · {time(entry.createdAt)} ·{" "}
-                      {reasons[entry.reason] ?? "Изменение плана"} · {profiles[entry.profile]}
-                    </Typography>
-                  ))}
-                </Stack>
-              </AccordionDetails>
-            </Accordion>
-          )}
-        </Stack>
-      )}
-      {date === next && children}
+      {data && data.date === date && <Report key={date} board={board} data={data} />}
     </Stack>
   );
 }
 
-function ShiftPlans({
-  board,
-  warehouseId,
-  date,
-  current,
-  revision,
-  upcoming,
-  editable,
-}: {
-  board: PrintScheduleBoard;
-  warehouseId: string;
-  date: string;
-  current: PrintShiftPlanSummary;
-  revision: number;
-  upcoming: boolean;
-  editable: boolean;
-}) {
-  const client = useQueryClient();
-  const path = {warehouseId, date};
-  const [profile, setProfile] = useState<PrintShiftProfile | null>(current.profile);
-  const preview = useMutation({
-    ...printSchedulesPreviewShiftProfileMutation(),
-    meta: {suppressGlobalError: true},
-  });
-  const apply = useMutation({
-    ...printSchedulesApplyShiftProfileMutation(),
-    meta: {suppressGlobalError: true},
-    onSuccess: () => {
-      preview.reset();
-      void client.invalidateQueries({
-        queryKey: byOperation("printSchedulesGetShift", {path: {warehouseId}}),
-      });
-      void client.invalidateQueries({
-        queryKey: byOperation("printSchedulesGet", {path: {warehouseId}}),
-      });
-      void client.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")});
-      void client.invalidateQueries({queryKey: byOperation("printRunsGetAll")});
-    },
-    onError: () => {
-      preview.reset();
-      void client.invalidateQueries({queryKey: byOperation("printSchedulesGetShift", {path})});
-    },
-  });
-  const error = apply.error ?? preview.error;
-  const conflict = isAppProblemDetails(error) && error.status === 409;
-  const pending = preview.isPending || apply.isPending;
-  const proposed = editable && (profile !== null || upcoming) ? preview.data : undefined;
-  return (
-    <Stack spacing={1.5}>
-      {editable && (
-        <Stack direction="row" sx={{alignItems: "center", flexWrap: "wrap", gap: 1, pt: 1}}>
-          <TextField
-            select
-            size="small"
-            label="Загрузка смены"
-            value={profile ?? "default"}
-            disabled={pending}
-            sx={{minWidth: 200}}
-            onChange={(event) => {
-              preview.reset();
-              apply.reset();
-              setProfile(
-                event.target.value === "default" ? null : (event.target.value as PrintShiftProfile),
-              );
-            }}
-          >
-            {upcoming && <MenuItem value="default">По настройкам склада</MenuItem>}
-            {Object.entries(profiles).map(([value, label]) => (
-              <MenuItem value={value} key={value}>
-                {label}
-              </MenuItem>
-            ))}
-          </TextField>
-          <Button
-            disabled={pending || (profile === null && !upcoming)}
-            loading={preview.isPending}
-            onClick={() => {
-              apply.reset();
-              preview.mutate({path, body: {profile}});
-            }}
-          >
-            Сравнить планы
-          </Button>
-        </Stack>
-      )}
-      {error && (
-        <Alert severity={conflict ? "warning" : "error"}>
-          {conflict
-            ? "Данные смены изменились. Сравните планы ещё раз."
-            : extractErrorMessage(error)}
-        </Alert>
-      )}
-      {apply.isSuccess && <Alert severity="success">Загрузка смены обновлена.</Alert>}
-      <Stack
-        direction={{xs: "column", sm: "row"}}
-        spacing={2}
-        sx={{"& > *": {flex: 1, minWidth: 0}}}
-      >
-        <Plan
-          board={board}
-          plan={current}
-          title={revision ? `Актуальный план · версия ${revision}` : "Предварительный план"}
-        />
-        {proposed && <Plan board={board} plan={proposed.plan} title="Предлагаемый план" preview />}
-      </Stack>
-      {proposed && (
-        <>
-          <Typography variant="body2">
-            Резерв до конца смены — {proposed.reserveMinutes} мин.
-          </Typography>
-          <Stack direction="row" spacing={1}>
-            <Button
-              variant="contained"
-              loading={apply.isPending}
-              onClick={() => apply.mutate({path, body: {profile, token: proposed.token}})}
-            >
-              Применить
-            </Button>
-            <Button disabled={pending} onClick={() => preview.reset()}>
-              Отмена
-            </Button>
-          </Stack>
-        </>
-      )}
-    </Stack>
-  );
-}
-
-function Plan({
-  board,
-  plan,
-  title,
-  preview,
-}: {
-  board: PrintScheduleBoard;
-  plan: PrintShiftPlanSummary;
-  title: string;
-  preview?: boolean;
-}) {
+function Report({board, data}: {board: PrintScheduleBoard; data: PrintShiftSummary}) {
+  const {current, initial} = data;
   const format = scheduleDateTime(board.timeZoneId);
   const time = (at: string) => format.format(new Date(at));
-  const names = new Map(board.printers.map((p) => [p.id, p.name]));
-  const events = [...plan.visits, ...plan.pickups].sort(
-    (a, b) => Date.parse(a.notifyAt) - Date.parse(b.notifyAt),
+  const now = Date.parse(board.asOf);
+  const period = current?.period ?? data.defaultPeriod;
+  const status = !period
+    ? "Нет рабочего окна"
+    : now < Date.parse(period.start)
+      ? "Предстоит"
+      : now >= Date.parse(period.end)
+        ? "Завершена"
+        : "Идёт смена";
+  const removed = (plan: PrintShiftPlanSummary | null) =>
+    plan?.laborMinutes != null ? plan.removedKits : undefined;
+  const visits = (plan: PrintShiftPlanSummary | null) =>
+    plan?.laborMinutes != null ? plan.visits.length + plan.pickups.length : null;
+  const starts = (plan: PrintShiftPlanSummary | null) =>
+    plan?.laborMinutes != null
+      ? plan.visits.reduce((n, visit) => n + visit.printerIds.length, 0)
+      : null;
+  const first = quantities(removed(initial));
+  const planned = quantities(removed(current));
+  const assembled = quantities(data.assembledAtRevision)!;
+  const accepted = quantities(data.accepted)!;
+  const forecast = quantities(data.forecast)!;
+  const projected = quantities(current?.projectedKits);
+  const products = new Map(
+    [
+      ...(initial?.removedKits ?? []),
+      ...(current?.removedKits ?? []),
+      ...data.accepted,
+      ...data.forecast,
+      ...(current?.projectedKits ?? []),
+      ...(initial?.mix ?? []),
+      ...(current?.mix ?? []),
+    ].map((q) => [q.catalogItemId, q.catalogItemName ?? "Товар " + q.catalogItemId.slice(0, 8)]),
   );
+  const before = new Map(initial?.mix.map((m) => [m.catalogItemId, m]));
+  const after = new Map(current?.mix.map((m) => [m.catalogItemId, m]));
+  const rows = [...products]
+    .map(([id, label]) => ({id, label}))
+    .sort((a, b) => a.label.localeCompare(b.label, "ru"));
+  const night = rows
+    .map((row) => ({...row, values: [(projected?.get(row.id) ?? 0) - (planned?.get(row.id) ?? 0)]}))
+    .filter((row) => row.values[0] > 0);
   return (
-    <Stack spacing={1}>
-      <Typography variant="subtitle1">{title}</Typography>
-      <Typography variant="body2">
-        {time(plan.period.start)} — {time(plan.period.end)} · {profiles[plan.profile]}
-      </Typography>
-      <Typography variant="caption" color="text.secondary">
-        {preview ? "Рассчитан" : "Сохранён"} {time(plan.savedAt)} · {board.timeZoneId}
-      </Typography>
-      <Typography variant="body2">
-        Обходы с запуском — {plan.visits.length} · Отдельные снятия — {plan.pickups.length}
-      </Typography>
-      <Typography variant="body2">
-        План снятия, комплектов — {quantities(plan.removedKits)}
-      </Typography>
-      <Typography variant="body2">
-        Прогноз с ночной печатью — {quantities(plan.projectedKits)}
-      </Typography>
-      {plan.laborMinutes != null && (
-        <Typography variant="body2">
-          Трудозатраты — {plan.laborMinutes.toLocaleString("ru-RU")} чел.-мин.
+    <Stack spacing={1.5}>
+      <Stack>
+        <Typography variant="subtitle1">
+          {status}
+          {period && ` · ${time(period.start)} — ${time(period.end)}`}
+          {period && ` · ${profiles[current?.profile ?? data.defaultProfile]}`}
         </Typography>
-      )}
-      {events.length > 0 && (
-        <Accordion disableGutters>
-          <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-            Обходы и снятия ({events.length})
-          </AccordionSummary>
-          <AccordionDetails>
-            <Stack spacing={1.5}>
-              {events.map((event) => (
-                <Stack
-                  key={
-                    event.notifyAt +
-                    event.printerIds.join(",") +
-                    ("arrivalAt" in event ? "visit" : "pickup")
-                  }
-                >
-                  <Typography variant="body2">
-                    {"arrivalAt" in event ? "Запуск" : "Снятие"} ·{" "}
-                    {event.printerIds.map((id) => names.get(id) ?? id.slice(0, 8)).join(", ")}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Вызов {time(event.notifyAt)}
-                    {"arrivalAt" in event &&
-                      typeof event.arrivalAt === "string" &&
-                      ` · подход ${time(event.arrivalAt)}`}{" "}
-                    · окончание {time(event.serviceEnd)}
-                  </Typography>
-                </Stack>
-              ))}
-            </Stack>
-          </AccordionDetails>
-        </Accordion>
-      )}
+        {current?.breaks.map((b) => (
+          <Typography variant="body2" key={b.start}>
+            Перерыв {time(b.start)} — {time(b.end)}
+          </Typography>
+        ))}
+        <Typography variant="caption" color="text.secondary">
+          {board.timeZoneId} · Исходный план {initial ? time(initial.savedAt) : "не зафиксирован"}
+          {current &&
+            ` · ${data.revision ? "Актуальный план № " + data.revision : "Предварительный план"} · ${time(current.savedAt)}`}
+        </Typography>
+      </Stack>
+      {!current && <Alert severity="info">На эту дату нет сохранённого плана смены.</Alert>}
+      <Comparison
+        title="Показатель"
+        columns={["Исходный план", "Актуальный план", "Факт", "Изменение плана", "Факт минус план"]}
+        rows={[
+          {
+            id: "kits",
+            label: "Комплекты",
+            values: comparison(
+              total(removed(initial)),
+              planned ? total(removed(current))! + total(data.assembledAtRevision)! : null,
+              total(data.accepted)!,
+            ),
+          },
+          {
+            id: "starts",
+            label: "Запуски",
+            values: comparison(
+              starts(initial),
+              planned ? starts(current)! + data.startsAtRevision : null,
+              data.actualStarts,
+            ),
+          },
+          {
+            id: "visits",
+            label: "Обходы со снятиями",
+            values: comparison(visits(initial), visits(current), null),
+          },
+          {
+            id: "labor",
+            label: "Оператор, чел.-мин",
+            values: comparison(initial?.laborMinutes, current?.laborMinutes, null),
+          },
+        ]}
+      />
+      <Typography variant="caption" color="text.secondary">
+        Обходы и время оператора показаны на оставшуюся часть смены. Фактическое число обходов и
+        время оператора не фиксируются.
+      </Typography>
+      <Typography variant="subtitle2">Выпуск за смену, комплектов</Typography>
+      <Comparison
+        title="Товар"
+        columns={["Исходный план", "Актуальный план", "Принято", "Прогноз к закрытию"]}
+        rows={rows.map((row) => ({
+          ...row,
+          values: [
+            first ? (first.get(row.id) ?? 0) : null,
+            planned ? (planned.get(row.id) ?? 0) + (assembled.get(row.id) ?? 0) : null,
+            accepted.get(row.id) ?? 0,
+            planned ? (forecast.get(row.id) ?? 0) : null,
+          ],
+        }))}
+      />
+      <Typography variant="caption" color="text.secondary">
+        Актуальный план включает собранные к пересчёту комплекты и план снятий. Прогноз учитывает
+        также сборку сверх плана. Принято — размещено на складе.
+      </Typography>
+      <Accordion disableGutters>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>Пропорции выпуска</AccordionSummary>
+        <AccordionDetails>
+          <Comparison
+            title="Товар"
+            columns={["Исходная доля, %", "Текущая доля, %", "Компенсация, компл."]}
+            rows={rows
+              .filter((row) => before.has(row.id) || after.has(row.id))
+              .map((row) => ({
+                ...row,
+                values: [
+                  before.get(row.id)?.percent,
+                  after.get(row.id)?.percent,
+                  after.get(row.id)?.carry,
+                ],
+              }))}
+          />
+        </AccordionDetails>
+      </Accordion>
+      <Accordion disableGutters>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>Ночная печать</AccordionSummary>
+        <AccordionDetails>
+          {planned && (
+            <Typography variant="body2">
+              Запуски со снятием после смены — {current?.nightStarts}
+            </Typography>
+          )}
+          <Comparison
+            title="Товар"
+            columns={["Дополнительные комплекты после снятия"]}
+            rows={night}
+          />
+        </AccordionDetails>
+      </Accordion>
+      <Accordion disableGutters>
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          История изменений ({data.history.length})
+        </AccordionSummary>
+        <AccordionDetails>
+          <Stack spacing={1}>
+            {!data.history.length && <Typography variant="body2">Нет записей</Typography>}
+            {data.history.map((entry) => (
+              <Typography key={entry.revision} variant="body2">
+                {entry.revision < 0
+                  ? "Предварительный план № " + Math.abs(entry.revision)
+                  : "№ " + entry.revision}{" "}
+                · {time(entry.createdAt)} ·{" "}
+                {entry.authorName ||
+                  (entry.authorId ? "Пользователь " + entry.authorId.slice(0, 8) : "Система")}{" "}
+                · {reasons[entry.reason] ?? "Изменение плана"} ·{" "}
+                {entry.previousProfile &&
+                  entry.previousProfile !== entry.profile &&
+                  profiles[entry.previousProfile] + " → "}
+                {profiles[entry.profile]}
+              </Typography>
+            ))}
+          </Stack>
+        </AccordionDetails>
+      </Accordion>
     </Stack>
   );
+}
+
+type ComparisonRow = {id: string; label: string; values: (number | null | undefined)[]};
+
+function Comparison({
+  title,
+  columns,
+  rows,
+}: {
+  title: string;
+  columns: string[];
+  rows: ComparisonRow[];
+}) {
+  const phone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
+  const value = (n: number | null | undefined) =>
+    n?.toLocaleString("ru-RU", {maximumFractionDigits: 2}) ?? "—";
+  if (!rows.length) return <Typography variant="body2">Нет данных</Typography>;
+  if (phone)
+    return (
+      <Stack spacing={1}>
+        {rows.map((row) => (
+          <Paper variant="outlined" key={row.id} sx={{p: 1.5}}>
+            <Typography variant="subtitle2">{row.label}</Typography>
+            {columns.map((column, i) => (
+              <Stack key={column} direction="row" sx={{justifyContent: "space-between"}}>
+                <Typography variant="caption" color="text.secondary">
+                  {column}
+                </Typography>
+                <Typography variant="caption">{value(row.values[i])}</Typography>
+              </Stack>
+            ))}
+          </Paper>
+        ))}
+      </Stack>
+    );
+  return (
+    <TableContainer>
+      <Table size="small" sx={{"& th, & td": {px: 1}}}>
+        <TableHead>
+          <TableRow>
+            <TableCell>{title}</TableCell>
+            {columns.map((column) => (
+              <TableCell key={column} align="right">
+                {column}
+              </TableCell>
+            ))}
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.map((row) => (
+            <TableRow key={row.id}>
+              <TableCell component="th" scope="row" sx={{overflowWrap: "anywhere"}}>
+                {row.label}
+              </TableCell>
+              {columns.map((column, i) => (
+                <TableCell key={column} align="right">
+                  {value(row.values[i])}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </TableContainer>
+  );
+}
+
+function quantities(items: PrintShiftQuantity[] | undefined) {
+  return items && new Map(items.map((item) => [item.catalogItemId, item.quantity]));
+}
+
+function total(items: PrintShiftQuantity[] | undefined) {
+  return items?.reduce((sum, item) => sum + item.quantity, 0);
+}
+
+function comparison(
+  initial: number | undefined | null,
+  current: number | undefined | null,
+  actual: number | null,
+) {
+  return [
+    initial,
+    current,
+    actual,
+    initial != null && current != null ? current - initial : null,
+    actual != null && current != null ? actual - current : null,
+  ];
 }

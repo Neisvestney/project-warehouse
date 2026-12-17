@@ -1638,6 +1638,7 @@ export type {
   PrintShiftProfile,
   PrintShiftProfilePreview,
   PrintShiftQuantity,
+  PrintShiftShare,
   PrintShiftSummary,
   PrintShiftVisit,
   PrintSlotReason,
