@@ -411,12 +411,8 @@ function VersionRow({
     ? "Все принтеры"
     : version.compatiblePrinters.map((printer) => printer.name).join(", ");
   return (
-    <Stack
-      direction={{xs: "column", md: "row"}}
-      sx={{alignItems: {md: "center"}, justifyContent: "space-between"}}
-      spacing={1}
-    >
-      <Stack spacing={0.5} sx={{overflowWrap: "anywhere"}}>
+    <Stack spacing={1.5} sx={{minWidth: 0, overflowWrap: "anywhere"}}>
+      <Stack spacing={0.5}>
         <Stack direction="row" useFlexGap sx={{flexWrap: "wrap", alignItems: "center"}} spacing={1}>
           <Typography sx={{fontWeight: 600}}>Версия {version.number}</Typography>
           <Chip
@@ -434,38 +430,47 @@ function VersionRow({
             }
           />
         </Stack>
-        <Typography variant="body2" color="text.secondary">
-          {version.fileName}
-          {version.durationMinutes !== null && ` · ${version.durationMinutes} мин печати`}
-        </Typography>
-        <PrintGCodeMetadata
-          metadata={version.gCodeMetadata}
-          durationMinutes={version.durationMinutes}
-          outputCount={version.outputs.reduce((sum, part) => sum + part.quantity, 0)}
-        />
-        {!!version.outputs.length && (
-          <Typography variant="body2">
-            {version.outputs.map((part) => `${part.partName} × ${part.quantity}`).join(", ")}
-          </Typography>
-        )}
-        {compatibility && (
-          <Typography variant="caption" color="text.secondary">
-            {compatibility}
-          </Typography>
-        )}
       </Stack>
-      <Stack direction="row" sx={{flexWrap: "wrap"}} useFlexGap spacing={0.5}>
+      <PrintGCodeMetadata
+        layout="grid"
+        fileName={version.fileName}
+        metadata={version.gCodeMetadata}
+        durationMinutes={version.durationMinutes}
+        outputCount={version.outputs.reduce((sum, part) => sum + part.quantity, 0)}
+      />
+      {(version.outputs.length > 0 || compatibility) && (
+        <Stack spacing={0.5}>
+          {!!version.outputs.length && (
+            <Typography variant="body2">
+              {version.outputs.map((part) => `${part.partName} × ${part.quantity}`).join(", ")}
+            </Typography>
+          )}
+          {compatibility && (
+            <Typography variant="caption" color="text.secondary">
+              {compatibility}
+            </Typography>
+          )}
+        </Stack>
+      )}
+      <Stack direction="row" sx={{flexWrap: "wrap"}} useFlexGap spacing={1}>
+        {canEdit && !version.publishedAt && (
+          <Button
+            size="small"
+            variant="contained"
+            disabled={!canPublish}
+            onClick={() => onAction("publish")}
+          >
+            Опубликовать
+          </Button>
+        )}
+        {canEdit && (
+          <Button size="small" variant="outlined" onClick={onEdit}>
+            {version.publishedAt ? "Править через копию" : "Параметры"}
+          </Button>
+        )}
         <PrintGCodeButton versionId={version.id} fileName={version.fileName} />
         {canEdit && (
           <>
-            <Button size="small" onClick={onEdit}>
-              {version.publishedAt ? "Править через копию" : "Параметры"}
-            </Button>
-            {!version.publishedAt && (
-              <Button size="small" disabled={!canPublish} onClick={() => onAction("publish")}>
-                Опубликовать
-              </Button>
-            )}
             {version.retiredAt && hasNoActiveVersion && (
               <Button size="small" onClick={() => onAction("reactivate")}>
                 Включить версию

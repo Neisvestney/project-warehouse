@@ -259,7 +259,7 @@ function TaskForm({
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
-      <DialogActions sx={{flexWrap: "wrap"}}>
+      <DialogActions disableSpacing sx={{flexWrap: "wrap", gap: 1, px: 3, pb: 2}}>
         <Button disabled={busy} onClick={onClose}>
           Отмена
         </Button>
@@ -276,7 +276,7 @@ function TaskForm({
           onClick={() => outcome && onConfirm(action, outcome)}
         >
           {action.task.kind === "start"
-            ? "Занять стол для ручного запуска"
+            ? "Занять стол"
             : isReview
               ? "Зафиксировать исход"
               : "Подтвердить"}

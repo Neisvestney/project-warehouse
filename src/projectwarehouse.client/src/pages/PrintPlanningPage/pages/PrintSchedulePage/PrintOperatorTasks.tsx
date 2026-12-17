@@ -260,7 +260,8 @@ export default function PrintOperatorTasks({
                               sm: "minmax(10rem, 2fr) minmax(0, 3fr)",
                             },
                             columnGap: 1,
-                            py: 0.5,
+                            py: 0.75,
+                            "& + &": {borderTop: 1, borderColor: "divider"},
                           }}
                         >
                           <Typography variant="body2" color="text.secondary">

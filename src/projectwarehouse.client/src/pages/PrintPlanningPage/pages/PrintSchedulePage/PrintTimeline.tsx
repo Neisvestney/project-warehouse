@@ -1,11 +1,15 @@
 import {Box, Button, ButtonGroup, Chip, Stack, Tooltip, Typography} from "@mui/material";
-import {alpha} from "@mui/material/styles";
+import {alpha, keyframes} from "@mui/material/styles";
 import WavesIcon from "@mui/icons-material/Waves";
 import {useState} from "react";
 import type {PrintScheduleBoard, PrintScheduleRun} from "@/api/types.gen";
 import {printerTypeLabels} from "@/features/printPlanning/printerTypes";
 import {printRunLabel} from "@/features/printPlanning/runLabel";
 import {issueLabels, reasonLabels, scheduleAxis, scheduleDateTime} from "./scheduleTime";
+
+const printStripeMotion = keyframes({
+  to: {backgroundPositionX: "16px"},
+});
 
 const HOUR = 3600000;
 
@@ -367,6 +371,12 @@ function Row({
           if (begin >= end || release <= start) return null;
           const unconfirmed = run.remoteStartUnconfirmed || run.remoteNeedsReview;
           const active = !unconfirmed && run.startedAt !== null && run.outcome === null;
+          const printing =
+            active &&
+            !run.remotePrinterError &&
+            now >= printStart &&
+            now < printEnd &&
+            (!run.tracksPrinterTelemetry || Boolean(run.observedPrintingAt));
           const status = run.remotePrinterError
             ? "Ошибка принтера · требуется сверка"
             : run.remoteNeedsReview
@@ -402,7 +412,7 @@ function Row({
           return (
             <Tooltip
               key={run.id}
-              title={`${printRunLabel(run)} · ${formatter.format(begin)}. ${status ?? (issues.map((issue) => issueLabels[issue]).join(". ") || reasonLabels[slot.reason])}`}
+              title={`${printing ? "Печатается · " : ""}${printRunLabel(run)} · ${formatter.format(begin)}. ${status ?? (issues.map((issue) => issueLabels[issue]).join(". ") || reasonLabels[slot.reason])}`}
             >
               <Box
                 component="button"
@@ -458,12 +468,33 @@ function Row({
                     }}
                   />
                 )}
+                {printing && (
+                  <Box
+                    component="span"
+                    aria-hidden="true"
+                    sx={(theme) => ({
+                      position: "absolute",
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      height: 4,
+                      pointerEvents: "none",
+                      bgcolor: alpha(theme.palette.primary.main, 0.3),
+                      backgroundImage: `linear-gradient(135deg, ${theme.palette.primary.main} 25%, transparent 25%, transparent 50%, ${theme.palette.primary.main} 50%, ${theme.palette.primary.main} 75%, transparent 75%)`,
+                      backgroundSize: "16px 16px",
+                      "@media (prefers-reduced-motion: no-preference)": {
+                        animation: `${printStripeMotion} 2s linear infinite`,
+                      },
+                    })}
+                  />
+                )}
                 <Typography
                   component="span"
                   variant="caption"
                   noWrap
                   sx={{position: "relative", display: "block"}}
                 >
+                  {printing && "Печатается · "}
                   {printRunLabel(run)}
                   {status && ` · ${status}`}
                   {isPinned ? " · закреплён" : ""}
