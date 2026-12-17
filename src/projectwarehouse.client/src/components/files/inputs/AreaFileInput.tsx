@@ -4,6 +4,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import Typography from "@mui/material/Typography";
 import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
 import type {FileInputProps} from "./AddFileInput";
+import FileUploadProgress from "../FileUploadProgress";
 
 /**
  * Drop zone on native drag events — there is no dropzone library in the project, and @dnd-kit is
@@ -12,6 +13,7 @@ import type {FileInputProps} from "./AddFileInput";
 export default function AreaFileInput({
   onChange,
   loading,
+  progress,
   disabled,
   accept,
   multiple,
@@ -40,6 +42,8 @@ export default function AreaFileInput({
       }}
       onClick={() => !disabled && !loading && inputRef.current?.click()}
       sx={{
+        position: "relative",
+        overflow: "hidden",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
@@ -55,10 +59,20 @@ export default function AreaFileInput({
         transition: "border-color 120ms, background-color 120ms",
       }}
     >
-      {loading ? <CircularProgress size={24} /> : <CloudUploadOutlinedIcon color="action" />}
-      <Typography variant="body2" color="text.secondary" align="center">
+      {loading ? (
+        <CircularProgress size={24} sx={{visibility: progress ? "hidden" : undefined}} />
+      ) : (
+        <CloudUploadOutlinedIcon color="action" />
+      )}
+      <Typography
+        variant="body2"
+        color="text.secondary"
+        align="center"
+        sx={{visibility: progress ? "hidden" : undefined}}
+      >
         {label}
       </Typography>
+      {progress && <FileUploadProgress {...progress} />}
       <input
         ref={inputRef}
         type="file"

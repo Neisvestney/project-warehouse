@@ -1,44 +1,56 @@
-import {useRef} from "react";
-import Button from "@mui/material/Button";
-import CircularProgress from "@mui/material/CircularProgress";
+import {useRef, type ReactNode} from "react";
+import Button, {type ButtonProps} from "@mui/material/Button";
 import AddPhotoAlternateOutlinedIcon from "@mui/icons-material/AddPhotoAlternateOutlined";
+import FileUploadProgress, {type UploadProgress} from "../FileUploadProgress";
 
 export interface FileInputProps {
   onChange: (files: File[]) => void;
   loading?: boolean;
+  progress?: UploadProgress | null;
   disabled?: boolean;
   accept?: string;
   multiple?: boolean;
   label?: string;
 }
 
-/** Plain "add a file" button. Knows nothing about the API — the control layer does the uploading. */
+interface AddFileInputProps extends FileInputProps {
+  size?: ButtonProps["size"];
+  startIcon?: ReactNode;
+}
+
 export default function AddFileInput({
   onChange,
   loading,
+  progress,
   disabled,
   accept,
   multiple,
   label = "Добавить файл",
-}: FileInputProps) {
+  size = "small",
+  startIcon = <AddPhotoAlternateOutlinedIcon fontSize="small" />,
+}: AddFileInputProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   return (
     <>
       <Button
         variant="outlined"
-        size="small"
+        size={size}
         disabled={disabled || loading}
-        startIcon={
-          loading ? (
-            <CircularProgress size={16} />
-          ) : (
-            <AddPhotoAlternateOutlinedIcon fontSize="small" />
-          )
-        }
+        startIcon={startIcon}
+        loading={!!loading && !progress}
+        loadingPosition="start"
+        aria-label={label}
+        aria-busy={loading}
+        sx={{
+          position: "relative",
+          overflow: "hidden",
+          ...(progress && {"& .MuiButton-startIcon": {visibility: "hidden"}}),
+        }}
         onClick={() => inputRef.current?.click()}
       >
-        {label}
+        <span style={{visibility: progress ? "hidden" : undefined}}>{label}</span>
+        {progress && <FileUploadProgress {...progress} />}
       </Button>
       <input
         ref={inputRef}

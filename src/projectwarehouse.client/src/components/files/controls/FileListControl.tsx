@@ -57,7 +57,7 @@ export default function FileListControl({
   inlineInput,
 }: FileListControlProps) {
   const {showModal} = useModal();
-  const {upload, isUploading} = useFileUpload();
+  const {upload, isUploading, progress} = useFileUpload();
   // distance keeps a tap from becoming a drag, so click-to-open still works on the same tile
   const sensors = useSensors(
     useSensor(PointerSensor, {activationConstraint: {distance: 5}}),
@@ -117,6 +117,7 @@ export default function FileListControl({
     <Input
       onChange={pick}
       loading={isUploading}
+      progress={progress}
       disabled={disabled}
       accept={accept}
       multiple

@@ -4,6 +4,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import Typography from "@mui/material/Typography";
 import AddIcon from "@mui/icons-material/Add";
 import type {FileInputProps} from "./AddFileInput";
+import FileUploadProgress from "../FileUploadProgress";
 
 const SIZE = 120;
 
@@ -15,6 +16,7 @@ const SIZE = 120;
 export default function AddFileDropTile({
   onChange,
   loading,
+  progress,
   disabled,
   accept,
   multiple,
@@ -44,6 +46,8 @@ export default function AddFileDropTile({
         pick(Array.from(e.dataTransfer.files));
       }}
       sx={{
+        position: "relative",
+        overflow: "hidden",
         width: SIZE,
         height: SIZE,
         borderRadius: 1,
@@ -61,7 +65,9 @@ export default function AddFileDropTile({
         "&:hover": interactive ? {borderColor: "primary.main"} : undefined,
       }}
     >
-      {loading ? (
+      {progress ? (
+        <FileUploadProgress {...progress} />
+      ) : loading ? (
         <CircularProgress size={22} />
       ) : (
         <>

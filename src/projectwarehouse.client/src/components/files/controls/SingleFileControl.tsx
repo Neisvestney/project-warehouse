@@ -34,7 +34,7 @@ export default function SingleFileControl({
   inputLabel,
 }: SingleFileControlProps) {
   const {showModal} = useModal();
-  const {upload, isUploading, error} = useFileUpload();
+  const {upload, isUploading, error, progress} = useFileUpload();
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
 
   const pick = async (files: File[]) => {
@@ -50,7 +50,8 @@ export default function SingleFileControl({
           <View
             file={value}
             loading={isUploading}
-            disabled={disabled}
+            progress={progress}
+            disabled={disabled || isUploading}
             onDelete={() => onChange(null)}
             onReplace={() => replaceInputRef.current?.click()}
             onOpen={() => showModal(FileViewerModal, {files: [viewable(value)]})}
@@ -72,6 +73,7 @@ export default function SingleFileControl({
         <Input
           onChange={pick}
           loading={isUploading}
+          progress={progress}
           disabled={disabled}
           accept={accept}
           label={inputLabel}

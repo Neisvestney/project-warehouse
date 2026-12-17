@@ -143,7 +143,7 @@ export function setupApiClient() {
 
   // On 401: try refreshing tokens and replay the request once with the new token.
   // Only an explicit rejection of the refresh token ends the session.
-  client.interceptors.response.use(async (response, request) => {
+  client.interceptors.response.use(async (response, request, options) => {
     if (response.status !== 401) return response;
     if (!localStorage.getItem("accessToken")) return response;
 
@@ -166,7 +166,8 @@ export function setupApiClient() {
     const headers = new Headers(replay.headers);
     if (newToken) headers.set("Authorization", `Bearer ${newToken}`);
 
-    return fetch(new Request(replay, {headers}));
+    const send = options.fetch ?? globalThis.fetch;
+    return send(new Request(replay, {headers}));
   });
 
   // Normalize non-AppProblemDetails HTTP errors (e.g. 502 {} body) to the status code string

@@ -39,6 +39,13 @@ dragged by the photo; `PointerSensor` with `activationConstraint: {distance: 5}`
 instead of starting a drag. Listeners live on a wrapper inside the control, never in `FileViewProps` — the views
 stay pure. The wrapper is rendered only while `sortable` is on, so a plain list has no extra DOM layer at all.
 
+### Прогресс загрузки
+
+В `SingleFileControl` и `FileListControl` полоса появляется внутри кнопки или зоны загрузки через секунду
+после начала отправки текущего файла. При замене изображения полоса отображается на карточке. Процент
+показывает долю отправленных данных. Если размер передачи неизвестен, полоса отображается без процента.
+После отправки всех данных рядом со 100% появляется подпись «Обработка…» до ответа сервера.
+
 ## `FileImage`
 
 Behaves like an `<img>` but takes a file instead of a `src` and handles authorization, preview size and object

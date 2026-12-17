@@ -24,6 +24,8 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import NotFound from "@/components/NotFound";
 import PageGenericHeader from "@/components/PageGenericHeader";
 import QueryError from "@/components/QueryError";
+import {useUploadProgress} from "@/components/files/hooks/useUploadProgress";
+import AddFileInput from "@/components/files/inputs/AddFileInput";
 import PrintFormDialog from "@/features/printPlanning/PrintFormDialog";
 import PrintGCodeButton from "@/features/printPlanning/PrintGCodeButton";
 import PrintList from "@/features/printPlanning/PrintList";
@@ -61,7 +63,7 @@ function PlatePage({id}: {id: string}) {
   } | null>(null);
   const [shownPlate, releasePlate] = useRetainedValue(plateTarget);
   const [shownVersion, releaseVersion] = useRetainedValue(versionTarget);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const {progress, trackUpload} = useUploadProgress();
   const pageAfterConfirmation = useRef<number | null>(null);
   const queryClient = useQueryClient();
   const {enqueueSnackbar} = useSnackbar();
@@ -231,23 +233,19 @@ function PlatePage({id}: {id: string}) {
               >
                 {currentPlate.isDisabled ? "Включить нарезку" : "Отключить нарезку"}
               </Button>
-              <Button
-                variant="outlined"
+              <AddFileInput
+                size="medium"
                 loading={upload.isPending}
+                progress={progress}
                 startIcon={<UploadFileIcon />}
-                onClick={() => fileInput.current?.click()}
-              >
-                Загрузить версию G-code
-              </Button>
-              <input
-                ref={fileInput}
-                hidden
-                type="file"
+                label="Загрузить версию G-code"
                 accept=".gcode,.gco"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (file) upload.mutate({path: {id}, body: {file}});
+                onChange={async ([file]) => {
+                  if (file) {
+                    await trackUpload(file, (fetch) =>
+                      upload.mutateAsync({path: {id}, body: {file}, fetch}),
+                    ).catch(() => undefined);
+                  }
                 }}
               />
             </>

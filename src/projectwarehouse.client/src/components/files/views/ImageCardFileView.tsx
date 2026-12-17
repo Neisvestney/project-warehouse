@@ -5,6 +5,7 @@ import CircularProgress from "@mui/material/CircularProgress";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutlined";
 import SwapHorizIcon from "@mui/icons-material/SwapHoriz";
 import FileImage from "../FileImage";
+import FileUploadProgress from "../FileUploadProgress";
 import FileTypeIcon from "./FileTypeIcon";
 import type {FileViewProps} from "./fileViewProps";
 
@@ -14,6 +15,7 @@ const SIZE = 160;
 export default function ImageCardFileView({
   file,
   loading,
+  progress,
   disabled,
   onDelete,
   onReplace,
@@ -62,10 +64,15 @@ export default function ImageCardFileView({
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            bgcolor: "rgba(0,0,0,0.35)",
+            bgcolor: "rgba(0,0,0,0.55)",
+            color: "common.white",
           }}
         >
-          <CircularProgress size={24} sx={{color: "common.white"}} />
+          {progress ? (
+            <FileUploadProgress {...progress} />
+          ) : (
+            <CircularProgress size={24} color="inherit" />
+          )}
         </Box>
       )}
 
