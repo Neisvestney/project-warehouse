@@ -697,6 +697,54 @@ public class PrintVisitPlannerTests(ITestOutputHelper output)
                 string.Join(" ", visit.Cycles.Select(c => $"{Convert.ToInt32(c.Job.PrinterId.ToString()[..8], 16)}:{c.Job.Sha256}")));
     }
 
+    [Fact]
+    public void ReplanCompactsOpeningVisitsByNaturalPrinterName()
+    {
+        var fixture = Fixture(4);
+        string[] names = ["A-1L", "A-2L", "A-1R", "A-10L"];
+        var version = fixture.Versions[0] with
+        {
+            DurationMinutes = 180,
+            Printers = fixture.Versions[0].Printers.Select((p, index) => p with { Name = names[index] }).ToArray()
+        };
+        var ids = version.Printers.Select(p => p.Id).ToArray();
+        var window = fixture.Window with
+        {
+            Shift = fixture.Window.Shift with { End = Start.AddHours(2) },
+            OccupiedBeds = ids,
+            BetweenRunsMinutes = 5
+        };
+        var product = Products[0];
+        var input = fixture with
+        {
+            Window = window,
+            Versions = [version],
+            Mix = [new(product, 100)],
+            Recipes = new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> { [product] = version.Output },
+            Profile = new(0, 0, 0),
+            OnBeds = ids.ToDictionary(id => id, _ => version.Output)
+        };
+        var file = input.Files[version.Id];
+        var simulation = new PrintVisitSimulation(window);
+        var pending = ids.Chunk(2).Select(group => simulation.TryAppend(group.Select(id =>
+            new PrintVisitJob(id, file.Sha256, file.Bytes, input.PreparationMinutes[id],
+                version.DurationMinutes, version.Id, RunId: Guid.NewGuid(), MixCatalogItemId: product)).ToArray())!).ToArray();
+        var planner = new PrintVisitPlanner(input);
+        var original = planner.Evaluate(pending);
+        var revised = planner.Replan(pending, false)!;
+
+        Assert.Equal(2, revised.Visits.Count);
+        var groups = revised.Visits.Select(v => v.Cycles.Select(c => c.Job.PrinterId).ToHashSet()).ToArray();
+        Assert.Contains(groups, group => group.SetEquals([ids[0], ids[2]]));
+        Assert.Contains(groups, group => group.SetEquals([ids[1], ids[3]]));
+        Assert.Equal(original.Score, revised.Score);
+        Assert.Equal(pending.Select(v => v.ServiceEnd), revised.Visits.Select(v => v.ServiceEnd));
+        Assert.Equal(pending.SelectMany(v => v.Cycles).Select(c => c.Job.RunId),
+            revised.Visits.SelectMany(v => v.Cycles).Select(c => c.Job.RunId));
+        var called = planner.Replan(pending, true)!;
+        Assert.Equal(pending[0].Cycles.Select(c => c.Job), called.Visits[0].Cycles.Select(c => c.Job));
+    }
+
     internal static PrintVisitInput Fixture(int n)
     {
         string[] names = ["Accord-L", "Accord-R", "BMW-L", "BMW-R", "Hyundai", "UAZ"];

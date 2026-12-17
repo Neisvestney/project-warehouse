@@ -88,8 +88,11 @@ public class PrintVisitLiveTests(ITestOutputHelper output)
                 $"transferSeconds={cycles.Sum(c => c.Transfer.TotalSeconds):F1} projectedAfterClose={cycles.Count(c => c.FinishedAt > input.Window.Shift.End)}");
             output.WriteLine($"Removed kits={plan.RemovedKits.Values.Sum()} projected={plan.ProjectedKits.Values.Sum()} leftover={plan.LeftoverParts.Values.Sum()}");
             output.WriteLine($"Demands={input.DemandSource?.Demands.Count} handled={plan.DemandCoverage?.HandledInShift.Values.Sum()} projected={plan.DemandCoverage?.Projected.Values.Sum()}");
+            var printerNames = await db.PrintPrinters.Where(p => p.WarehouseId == warehouse.Id)
+                .ToDictionaryAsync(p => p.Id, p => p.Name);
             foreach (var visit in plan.Visits)
             {
+                output.WriteLine($"Printers in visit: {string.Join(", ", visit.Cycles.Select(c => printerNames[c.Job.PrinterId]).Order())}");
                 output.WriteLine($"UTC ready={visit.ReadyAt:HH:mm} notify={visit.NotifyAt:HH:mm} service={visit.ArrivalAt:HH:mm}-{visit.ServiceEnd:HH:mm} runs={visit.Cycles.Count}");
                 Assert.True(visit.NotifyAt >= visit.ReadyAt);
                 Assert.True(visit.ServiceEnd <= input.Window.Shift.End);

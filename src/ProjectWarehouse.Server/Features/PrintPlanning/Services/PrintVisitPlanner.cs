@@ -1,5 +1,6 @@
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
+using ProjectWarehouse.Server.Infrastructure;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
@@ -214,7 +215,100 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
             if (candidate is not null && (Better(candidate, best) || best.Visits.Count == 0 && best.Pickup is null))
                 best = candidate;
         }
-        return best;
+        return CompactOpeningVisits(window, locked, best);
+    }
+
+    private PrintVisitPlan CompactOpeningVisits(PrintVisitWindow window, PrintVisitForecast? locked, PrintVisitPlan plan)
+    {
+        var ranks = versions.Values.SelectMany(v => v.Printers)
+            .DistinctBy(p => p.Id).OrderBy(p => p.Name, SortExtensions.InventoryNumberComparer).ThenBy(p => p.Id)
+            .Select((printer, rank) => (printer.Id, rank)).ToDictionary(p => p.Id, p => p.rank);
+        var opening = window.OperatorFreeAt > window.Shift.Start ? window.OperatorFreeAt : window.Shift.Start;
+        var prefix = locked is null ? 0 : 1;
+        var seen = new HashSet<Guid>();
+        var openingVisits = plan.Visits.Skip(prefix).TakeWhile(visit => visit.BeforeBreak is null &&
+            visit.Cycles.All(c => window.ReadyAt[c.Job.PrinterId] <= opening && seen.Add(c.Job.PrinterId))).Count();
+        if (openingVisits == 0)
+            return plan;
+
+        var occupied = window.OccupiedBeds.Concat(input.OnBeds.Keys).ToHashSet();
+        var fixedPrinters = plan.Visits.Take(prefix).SelectMany(v => v.Cycles)
+            .Select(c => c.Job.PrinterId).ToHashSet();
+        var movable = ranks.Keys.Where(id => window.ReadyAt[id] <= opening && !fixedPrinters.Contains(id)).ToArray();
+        var cost = Spread(plan.Visits);
+        while (cost != (0L, 0L))
+        {
+            PrintVisitPlan? improvement = null;
+            for (var i = 0; i < movable.Length; i++)
+                for (var j = i + 1; j < movable.Length; j++)
+                {
+                    var left = movable[i];
+                    var right = movable[j];
+                    if (occupied.Contains(left) != occupied.Contains(right))
+                        continue;
+                    var next = Spread(plan.Visits, left, right);
+                    if (next.CompareTo(cost) >= 0 || Swap(left, right) is not { } candidate)
+                        continue;
+                    improvement = candidate;
+                    cost = next;
+                }
+            if (improvement is null)
+                break;
+            plan = improvement;
+        }
+        return plan;
+
+        (long Gaps, long Distance) Spread(IReadOnlyList<PrintVisitForecast> visits, Guid? left = null, Guid? right = null)
+        {
+            long gaps = 0;
+            long distance = 0;
+            foreach (var visit in visits.Skip(prefix).Take(openingVisits))
+            {
+                var indices = visit.Cycles.Select(c => ranks[Target(c.Job.PrinterId, left, right)]).Order().ToArray();
+                gaps += indices[^1] - indices[0] + 1 - indices.Length;
+                for (var i = 1; i < indices.Length; i++)
+                    distance += (long)(indices[i] - indices[i - 1] - 1) * i * (indices.Length - i);
+            }
+            return (gaps, distance);
+        }
+
+        PrintVisitPlan? Swap(Guid left, Guid right)
+        {
+            var simulation = new PrintVisitSimulation(window);
+            var visits = plan.Visits.Take(prefix).ToList();
+            foreach (var visit in plan.Visits.Skip(prefix))
+            {
+                var jobs = new List<PrintVisitJob>(visit.Cycles.Count);
+                foreach (var cycle in visit.Cycles)
+                {
+                    var job = cycle.Job;
+                    var id = Target(job.PrinterId, left, right);
+                    if (id != job.PrinterId && !versions[job.VersionId].Printers.Any(p => p.Id == id))
+                        return null;
+                    jobs.Add(job with { PrinterId = id, PreparationMinutes = input.PreparationMinutes[id] });
+                }
+                if (simulation.TryAppend(jobs) is not { } next || next.NotifyAt != visit.NotifyAt ||
+                    next.ServiceEnd != visit.ServiceEnd || !SamePickup(next.BeforeBreak, visit.BeforeBreak) ||
+                    !next.Cycles.Zip(visit.Cycles).All(pair => pair.First == pair.Second with { Job = pair.First.Job }))
+                    return null;
+                visits.Add(next);
+            }
+            var candidate = Evaluate(visits);
+            return candidate.Score == plan.Score && candidate.LaborMinutes == plan.LaborMinutes &&
+                SamePickup(candidate.Pickup, plan.Pickup) &&
+                SameCounts(candidate.RemovedKits, plan.RemovedKits) && SameCounts(candidate.ProjectedKits, plan.ProjectedKits) &&
+                SameCounts(candidate.RemovedParts, plan.RemovedParts) && SameCounts(candidate.LeftoverParts, plan.LeftoverParts) &&
+                !Better(plan, candidate) ? candidate : null;
+        }
+
+        static Guid Target(Guid id, Guid? left, Guid? right) => id == left ? right!.Value : id == right ? left!.Value : id;
+
+        static bool SamePickup(PrintVisitPickup? left, PrintVisitPickup? right) => left is null ? right is null :
+            right is not null && left.NotifyAt == right.NotifyAt && left.ServiceEnd == right.ServiceEnd &&
+            left.Printers.Count == right.Printers.Count;
+
+        static bool SameCounts(IReadOnlyDictionary<Guid, long> left, IReadOnlyDictionary<Guid, long> right) =>
+            left.Count == right.Count && left.All(row => right.TryGetValue(row.Key, out var value) && row.Value == value);
     }
 
     private bool Better(PrintVisitPlan candidate, PrintVisitPlan current)
