@@ -3044,6 +3044,81 @@ namespace ProjectWarehouse.Server.Migrations
                         });
                 });
 
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintShift", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CapturedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CurrentPlanJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<string>("InitialPlanJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTime?>("PreliminaryAt")
+                        .IsConcurrencyToken()
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("Profile")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("WarehouseId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WarehouseId", "Date")
+                        .IsUnique();
+
+                    b.ToTable("PrintShifts");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintShiftRevision", b =>
+                {
+                    b.Property<Guid>("ShiftId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("AuthorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PlanJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int?>("PreviousProfile")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Profile")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("ShiftId", "Number");
+
+                    b.HasIndex("AuthorId");
+
+                    b.ToTable("PrintShiftRevisions");
+                });
+
             modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.Printer", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4622,6 +4697,29 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Navigation("Part");
                 });
 
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintShift", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Domain.Warehouse", null)
+                        .WithMany()
+                        .HasForeignKey("WarehouseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintShiftRevision", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Domain.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("AuthorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintShift", null)
+                        .WithMany("Revisions")
+                        .HasForeignKey("ShiftId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.Printer", b =>
                 {
                     b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.WarehouseGateway", "Gateway")
@@ -4895,6 +4993,11 @@ namespace ProjectWarehouse.Server.Migrations
             modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintRun", b =>
                 {
                     b.Navigation("ActualOutputs");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrintShift", b =>
+                {
+                    b.Navigation("Revisions");
                 });
 #pragma warning restore 612, 618
         }

@@ -6,6 +6,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  MenuItem,
   Stack,
   Switch,
 } from "@mui/material";
@@ -17,9 +18,12 @@ import {FormTextField} from "@/components/form/FormTextField";
 import {useBackClosable} from "@/hooks/useBackClosable";
 import {useRetainedValue} from "@/hooks/useRetainedValue";
 import {useRhfApiErrors} from "@/hooks/useRhfApiErrors";
+import {profiles} from "./printShiftProfiles";
 
 const numberFields = [
   ["operatorCount", "Количество операторов в смене", 1, 100],
+  ["walkMinutes", "Подход к принтерам, мин", 0, 1440],
+  ["reserveMinutes", "Резерв до конца смены, мин", 0, 1440],
   ["removalMinutes", "Обслуживание одного стола, мин", 0, 1440],
   ["preparationMinutes", "Подготовка принтера после запуска, мин", 0, 1440],
   ["betweenRunsMinutes", "Пауза после обслуживания стола, мин", 0, 1440],
@@ -90,6 +94,9 @@ function SettingsForm({
       betweenRunsMinutes: String(settings.betweenRunsMinutes),
       removalMinutes: String(settings.removalMinutes),
       operatorCount: String(settings.operatorCount ?? 1),
+      walkMinutes: String(settings.walkMinutes ?? 5),
+      reserveMinutes: String(settings.reserveMinutes ?? 15),
+      defaultProfile: settings.defaultProfile ?? "normal",
       allowUnattendedPrinting: settings.allowUnattendedPrinting,
     },
   });
@@ -106,6 +113,9 @@ function SettingsForm({
             betweenRunsMinutes: Number(value.betweenRunsMinutes),
             removalMinutes: Number(value.removalMinutes),
             operatorCount: Number(value.operatorCount),
+            walkMinutes: Number(value.walkMinutes),
+            reserveMinutes: Number(value.reserveMinutes),
+            defaultProfile: value.defaultProfile,
             allowUnattendedPrinting: value.allowUnattendedPrinting,
           },
           setApiError,
@@ -118,6 +128,19 @@ function SettingsForm({
           {form.formState.errors.root && (
             <Alert severity="error">{form.formState.errors.root.message}</Alert>
           )}
+          <FormTextField
+            control={form.control}
+            name="defaultProfile"
+            label="Профиль новых смен"
+            select
+            disabled={busy}
+          >
+            {Object.entries(profiles).map(([key, label]) => (
+              <MenuItem key={key} value={key}>
+                {label}
+              </MenuItem>
+            ))}
+          </FormTextField>
           {numberFields.map(([name, label, min, max]) => (
             <FormTextField
               key={name}

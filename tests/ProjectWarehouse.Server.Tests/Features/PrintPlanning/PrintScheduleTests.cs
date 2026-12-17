@@ -12,6 +12,37 @@ public class PrintScheduleTests
     private static readonly Guid Warehouse = Guid.NewGuid();
 
     [Fact]
+    public void GroupReadinessRequiresActualOutcomeAndClearBedBeforeStart()
+    {
+        var outgoing = Input(Printer, duration: 30, startedAt: At(1, 8)).Run;
+        var started = Input(Alternative, duration: 30, startedAt: At(1, 9)).Run;
+        var groupStarts = new HashSet<Guid> { started.Id };
+
+        Assert.Equal((false, false), PrintScheduleService.EvaluateGroupReadiness(false,
+            [outgoing, started], groupStarts));
+        Assert.Equal((true, false), PrintScheduleService.EvaluateGroupReadiness(false,
+            [outgoing with { Outcome = PrintRunOutcome.Completed }, started], groupStarts));
+        Assert.Equal((true, true), PrintScheduleService.EvaluateGroupReadiness(false, [started], groupStarts));
+        Assert.Equal((false, false), PrintScheduleService.EvaluateGroupReadiness(true, [started], groupStarts));
+    }
+
+    [Fact]
+    public void LunchDoesNotStartANewShiftOrRepeatOffsets()
+    {
+        var settings = WarehousePrintSettings.Default(true) with
+        {
+            ShiftStartOffsetMinutes = 10, ShiftEndOffsetMinutes = 15
+        };
+        var windows = PrintScheduleService.ServiceWindows([new(At(1, 10), At(1, 13)),
+            new(At(1, 14), At(1, 18)), new(At(2, 10), At(2, 18))], TimeZoneInfo.Utc, settings, At(3, 0));
+        var today = new PrintSchedulePeriod(At(1, 10, 10), At(1, 17, 45));
+        Assert.Equal(today, PrintScheduleService.NextShift(windows, At(1, 9), At(3, 0), TimeZoneInfo.Utc));
+        Assert.Equal(windows[2], PrintScheduleService.NextShift(windows, At(1, 13, 30), At(3, 0), TimeZoneInfo.Utc));
+        Assert.Equal(new PrintSchedulePeriod(At(1, 13), At(1, 14)),
+            Assert.Single(PrintScheduleService.ShiftBreaks(windows, today)));
+    }
+
+    [Fact]
     public void ShiftBeginningRetainsItsAutoRunsAndAdvancesPlanningWindow()
     {
         var first = new PrintSchedulePeriod(At(1, 9), At(1, 17));
@@ -897,6 +928,59 @@ public class PrintScheduleTests
     private static PrintSchedulePlanner Planner(DateTime now, bool unattended, params PrintSchedulePeriod[] periods) =>
         new(periods, TimeZoneInfo.Utc, now, At(10, 0), WarehousePrintSettings.Default(unattended) with { PreparationMinutes = 0 },
             new Dictionary<Guid, int>());
+
+    [Fact]
+    public void VisitSnapshotPreservesTransfersPickupAndOvernightBed()
+    {
+        var input = PrintVisitPlannerTests.Fixture(2);
+        var window = input.Window;
+        var ids = window.ReadyAt.Keys.ToArray();
+        var version = input.Files.Keys.First();
+        var mix = Guid.NewGuid();
+        var visit = new PrintVisitSimulation(window).TryAppend(
+            [new(ids[0], "a", 16000000, 5, 60, version),
+             new(ids[1], "a", 16000000, 5, 60, version, MixCatalogItemId: mix)])!;
+        var empty = new Dictionary<Guid, long>();
+        var end = visit.Cycles.Last().FinishedAt.AddMinutes(10);
+        var plan = new PrintVisitPlan([visit], empty, empty, empty, empty, default, 0, null)
+        {
+            Pickup = new(end.AddMinutes(-9), end, [ids[0]])
+        };
+        var saved = PrintVisitAssignments.Create(new(input, new HashSet<Guid>()), plan,
+            new Dictionary<Guid, Guid>(), _ => Guid.NewGuid());
+        var json = System.Text.Json.JsonSerializer.Serialize(saved);
+        var loaded = System.Text.Json.JsonSerializer.Deserialize<PrintVisitAssignments>(json)!;
+        var rows = saved.Prints.Select(pair =>
+        {
+            var slot = pair.Value.Slot;
+            var row = Input(slot.PrinterId, 60, plannedAt: slot.StartAt);
+            return row with
+            {
+                Run = row.Run with { Id = pair.Key, PlateVersionId = version },
+                PlannedReleaseAt = slot.ReleaseAt
+            };
+        }).ToArray();
+        var planner = new PrintSchedulePlanner([window.Shift], TimeZoneInfo.Utc, window.Shift.Start,
+            window.Shift.End, WarehousePrintSettings.Default(true), new Dictionary<Guid, int>());
+        var placements = planner.Build(rows, [], false, assignments: loaded);
+        foreach (var placement in placements)
+            Assert.Equal(saved.Prints[placement.Input.Run.Id].Slot, placement.Slot);
+        var cycles = loaded.Visits.Single().Cycles;
+        Assert.Equal(visit.Cycles[1].GatewayWait, cycles[1].GatewayWait);
+        Assert.Equal(window.HandledAt(end), placements.Single(p => p.Input.Run.PrinterId == ids[0]).Slot!.AvailableAt);
+        var overnight = loaded.Prints[cycles[1].Job.RunId!.Value];
+        Assert.Equal(mix, overnight.MixCatalogItemId);
+        Assert.Null(overnight.Slot.ReleaseAt);
+        var next = new PrintVisitSnapshot(input, new HashSet<Guid>()).CarryForward(loaded, [], TimeZoneInfo.Utc);
+        Assert.Equal(cycles[1].Job.RunId, next.Input.BedRunIds[ids[1]]);
+        Assert.Equal(cycles[1].FinishedAt, next.Input.Window.ReadyAt[ids[1]]);
+        Assert.Equal(cycles[0].Job.RunId, Assert.Single(next.Input.ExpectedParts).RunId);
+        var release = end.AddDays(1);
+        var linked = loaded.WithReleases(new Dictionary<Guid, DateTime> { [cycles[1].Job.RunId!.Value] = release }, []);
+        Assert.Equal(window.HandledAt(release), linked.Prints[cycles[1].Job.RunId!.Value].Slot.AvailableAt);
+        var partial = Assert.Single(planner.Build([rows[0]], [], false, assignments: loaded));
+        Assert.NotEqual(saved.Prints[rows[0].Run.Id].Slot, partial.Slot);
+    }
 
     private static PrintScheduleRunInput Input(Guid id, int duration, DateTime? startedAt = null,
         DateTime? plannedAt = null, bool pinned = false, PrintDemandPriority priority = PrintDemandPriority.Normal,

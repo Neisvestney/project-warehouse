@@ -10,7 +10,10 @@ internal sealed record PrintPartSupply(
 internal sealed record PrintDemandPrinter(Guid Id, string Name, int CycleMinutes);
 internal sealed record PrintVersionCandidate(
     Guid Id, string PlateName, int Number, int DurationMinutes,
-    IReadOnlyList<PrintPartQuantityDto> Output, IReadOnlyList<PrintDemandPrinter> Printers);
+    IReadOnlyList<PrintPartQuantityDto> Output, IReadOnlyList<PrintDemandPrinter> Printers)
+{
+    internal Guid? MixCatalogItemId { get; init; }
+}
 internal sealed record PrintDemandRunAllocation(Guid RunId, Guid DemandId, Guid PartId, long Quantity);
 internal sealed record PrintDemandCalculation(
     IReadOnlyList<PrintDemandCoverage> Demands, IReadOnlyList<PrintProposedBatch> Batches,

@@ -75,7 +75,7 @@ internal sealed partial class PrintScheduleService(
         var current = source.Build(false);
         var calculation = source.Demand.Calculate(current.Availability, includeUnscheduled: true);
         if (lockedPrinters is null)
-            calculation = AddDemandForecast(source, current, calculation);
+            calculation = await AddDemandForecastAsync(source, current, calculation, ct);
         return PrintDemandService.ToPlan(calculation, source.Demand.ActiveRunIds);
     }
 
@@ -203,11 +203,11 @@ internal sealed partial class PrintScheduleService(
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             source.AsOf, source.Settings, source.Periods, source.External, source.Inputs, source.LocalPrinters,
-            source.LatestReleases,
+            source.LatestReleases, source.Assignments,
             Before = before.Demands, After = after.Demands, after.Runs,
         })));
 
-    private static DateTime Minute(DateTime value) =>
+    internal static DateTime Minute(DateTime value) =>
         value.AddTicks(-(value.Ticks % TimeSpan.TicksPerMinute));
 
     private static AppProblemDetails Changed() =>

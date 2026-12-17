@@ -33,6 +33,7 @@ services:
       Features__PrintPlanning__Enabled:
       Features__PrintPlanning__ReceiptTag:
       Features__PrintPlanning__AllowUnattendedPrinting:
+      Features__PrintPlanning__GCodeTransferBytesPerMinute:
     volumes:
       - dataprotection_keys:/keys
       - datafiles_storage:/data/files

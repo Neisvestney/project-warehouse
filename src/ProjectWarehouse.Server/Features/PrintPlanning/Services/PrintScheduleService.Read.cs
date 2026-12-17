@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
@@ -24,8 +25,9 @@ internal sealed partial class PrintScheduleService
             : null;
     }
 
-    private async Task<ScheduleSource?> LoadAsync(Guid warehouseId, DateTime asOf, CancellationToken ct,
-        IReadOnlyCollection<Guid>? lockedPrinters = null, bool forForecast = false, bool includeMix = false)
+    internal async Task<ScheduleSource?> LoadAsync(Guid warehouseId, DateTime asOf, CancellationToken ct,
+        IReadOnlyCollection<Guid>? lockedPrinters = null, bool forForecast = false, bool includeMix = false,
+        bool loadAssignments = true)
     {
         var warehouse = await db.Warehouses.Where(row => row.Id == warehouseId)
             .Select(row => new { row.TimeZoneId, row.PrintSettings, row.PrintMix, row.PrintMixRevision }).SingleOrDefaultAsync(ct);
@@ -114,9 +116,43 @@ internal sealed partial class PrintScheduleService
                 demandForRun?.DueDate, schedule?.ScheduleUpdatedAt, run.ObservedPrintingAt, schedule?.PlannedReleaseAt);
         }).ToList();
 
-        return new ScheduleSource(warehouseId, zone, startsAt, endsAt, asOf, configured, periods, warehousePeriods, printers, inputs,
+        var source = new ScheduleSource(warehouseId, zone, startsAt, endsAt, asOf, configured, periods, warehousePeriods, printers, inputs,
             external, demand, settings, latestReleases, outcomes, mix, warehouse.PrintMixRevision, warehouse.PrintMix is not null);
+        if (!loadAssignments)
+            return source;
+
+        var next = NextShift(source);
+        var shifts = new[] { ActiveShift(source, next), next }.OfType<PrintSchedulePeriod>()
+            .ToDictionary(period => PrintSchedulePlanner.LocalDate(period.Start, zone));
+        if (shifts.Count == 0)
+            return source;
+        var dates = shifts.Keys.ToArray();
+        var plans = await db.PrintShifts.Where(s => s.WarehouseId == warehouseId && dates.Contains(s.Date) &&
+                s.CurrentPlanJson != null)
+            .OrderBy(s => s.Date).Select(s => new { s.Date, s.CurrentPlanJson, s.Revision, s.Profile }).ToListAsync(ct);
+        var assignments = new List<PrintVisitAssignments>();
+        var overrides = new Dictionary<DateOnly, PrintShiftProfile>();
+        foreach (var plan in plans)
+        {
+            var snapshot = JsonSerializer.Deserialize<ScheduleSnapshot>(plan.CurrentPlanJson!);
+            if (snapshot?.Assignments is { } saved && snapshot.Period == shifts[plan.Date])
+            {
+                assignments.Add(saved);
+                if (saved.ProfileOverride)
+                    overrides[plan.Date] = saved.Profile;
+            }
+        }
+        return source with
+        {
+            Assignments = assignments,
+            ProfileOverrides = overrides,
+            PlanVersions = plans.ToDictionary(p => p.Date, p => p.Revision),
+            OpenProfiles = plans.Where(p => p.Revision > 0 && p.Profile.HasValue)
+                .ToDictionary(p => p.Date, p => p.Profile!.Value)
+        };
     }
+
+    private sealed record ScheduleSnapshot(PrintSchedulePeriod? Period, PrintVisitAssignments? Assignments);
 
     private async Task<(bool Configured, IReadOnlyList<PrintSchedulePeriod> Periods,
         IReadOnlyList<PrintSchedulePeriod> WarehousePeriods)> LoadPeriodsAsync(
@@ -144,13 +180,29 @@ internal sealed partial class PrintScheduleService
                     periods.Add(new(start, end));
             }
         }
-        var windows = periods.Select(period => new PrintSchedulePeriod(
-                period.Start.AddMinutes(settings.ShiftStartOffsetMinutes),
-                Earlier(endsAt, period.End.AddMinutes(-settings.ShiftEndOffsetMinutes))))
-            .Where(period => period.Start < period.End).ToList();
+        var windows = ServiceWindows(periods, days[0].TimeZone, settings, endsAt);
         return (true, windows, periods);
+    }
 
-        static DateTime Earlier(DateTime left, DateTime right) => left < right ? left : right;
+    internal static List<PrintSchedulePeriod> ServiceWindows(IReadOnlyList<PrintSchedulePeriod> periods,
+        TimeZoneInfo zone, WarehousePrintSettings settings, DateTime endsAt)
+    {
+        var windows = new List<PrintSchedulePeriod>();
+        foreach (var day in periods.GroupBy(period => PrintSchedulePlanner.LocalDate(period.Start, zone)))
+        {
+            var start = day.First().Start.AddMinutes(settings.ShiftStartOffsetMinutes);
+            var end = day.Last().End.AddMinutes(-settings.ShiftEndOffsetMinutes);
+            if (end > endsAt)
+                end = endsAt;
+            foreach (var period in day)
+            {
+                var from = period.Start > start ? period.Start : start;
+                var to = period.End < end ? period.End : end;
+                if (from < to)
+                    windows.Add(new(from, to));
+            }
+        }
+        return windows;
     }
 
     private async Task<PrintScheduleBoard> BoardAsync(
@@ -198,9 +250,9 @@ internal sealed partial class PrintScheduleService
         };
     }
 
-    private sealed record PrintScheduleOutcome(Guid Id, PrintRunOutcome Outcome, DateTime? EndedAt, DateTime? InspectedAt);
+    internal sealed record PrintScheduleOutcome(Guid Id, PrintRunOutcome Outcome, DateTime? EndedAt, DateTime? InspectedAt);
 
-    private sealed record ScheduleSource(
+    internal sealed record ScheduleSource(
         Guid WarehouseId, TimeZoneInfo Zone, DateTime StartsAt, DateTime EndsAt, DateTime AsOf, bool Configured,
         IReadOnlyList<PrintSchedulePeriod> Periods, IReadOnlyList<PrintSchedulePeriod> WarehousePeriods,
         IReadOnlyList<PrintSchedulePrinter> LocalPrinters,
@@ -209,13 +261,20 @@ internal sealed partial class PrintScheduleService
         IReadOnlyDictionary<Guid, DateTime> LatestReleases, IReadOnlyList<PrintScheduleOutcome> Outcomes,
         WarehousePrintMixItem[] Mix, Guid? MixRevision, bool HasMix)
     {
+        internal IReadOnlyList<PrintVisitAssignments> Assignments { get; init; } = [];
+        internal IReadOnlyDictionary<DateOnly, int> PlanVersions { get; init; } = new Dictionary<DateOnly, int>();
+        internal IReadOnlyDictionary<DateOnly, PrintShiftProfile> ProfileOverrides { get; init; } =
+            new Dictionary<DateOnly, PrintShiftProfile>();
+        internal IReadOnlyDictionary<DateOnly, PrintShiftProfile> OpenProfiles { get; init; } =
+            new Dictionary<DateOnly, PrintShiftProfile>();
+
         internal PrintSchedulePlanner Planner() => new(Periods, Zone, AsOf, EndsAt, Settings,
             LocalPrinters.Where(printer => printer.PreparationMinutes.HasValue)
                 .ToDictionary(printer => printer.Id, printer => printer.PreparationMinutes!.Value));
 
         internal SchedulePlan Build(bool propose, MovePrintScheduleRunRequest? move = null)
         {
-            var placements = Planner().Build(Inputs, External, propose, move, LatestReleases);
+            var placements = Planner().Build(Inputs, External, propose, move, LatestReleases, snapshots: Assignments);
             var readyByRun = placements.Where(row => row.Slot?.AvailableAt is not null)
                 .ToDictionary(row => row.Input.Run.Id, row => row.Slot!.AvailableAt!.Value);
             foreach (var part in Demand.EstimatedParts.Where(part => part.IsUnconfirmed))
@@ -245,7 +304,7 @@ internal sealed partial class PrintScheduleService
         }
     }
 
-    private sealed record SchedulePlan(
+    internal sealed record SchedulePlan(
         IReadOnlyList<PrintSchedulePlacement> Placements, IReadOnlyList<PrintScheduleDemand> Demands,
         IReadOnlyList<PrintScheduleRun> Runs, IReadOnlyDictionary<Guid, DateTime> Availability,
         PrintDemandCalculation Coverage);

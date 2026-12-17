@@ -9,6 +9,18 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
 internal sealed partial class PrintScheduleService
 {
+    public async Task<bool> IsGroupMemberAsync(PrintRun run, string groupId, bool start, CancellationToken ct)
+    {
+        var source = await LoadAsync(run.WarehouseId, Minute(DateTime.UtcNow), ct);
+        if (source is null)
+            return false;
+        var groups = OperatorGroups(source.Assignments).Where(group => group.Id == groupId);
+        if (start)
+            return groups.Any(group => group.Starts.Contains(run.Id));
+        var releases = PlannedGroupReleases(source.Assignments)[run.Id];
+        return groups.Any(group => group.Printers.Contains(run.PrinterId) && releases.Contains(group.ServiceEnd));
+    }
+
     private async Task<IReadOnlyList<PrintOperatorTask>> TasksAsync(
         ScheduleSource source, SchedulePlan plan, ClaimsPrincipal user, CancellationToken ct)
     {
@@ -26,34 +38,73 @@ internal sealed partial class PrintScheduleService
         var outsideWarehouseHours = !source.WarehousePeriods.Any(period =>
             period.Start <= source.AsOf && source.AsOf < period.End);
         var tasks = new List<PrintOperatorTask>();
+        var groups = OperatorGroups(source.Assignments);
+        var starts = groups.SelectMany(group => group.Starts.Select(id => (id, group)))
+            .ToLookup(pair => pair.id, pair => pair.group);
+        var calls = groups.SelectMany(group => group.Printers.Select(id => (id, group)))
+            .ToLookup(pair => (pair.id, pair.group.ServiceEnd), pair => pair.group);
+        var plannedReleases = PlannedGroupReleases(source.Assignments);
+        var occupants = plan.Runs.Where(row => row.Run.StartedAt is not null && row.Run.BedReleasedAt is null)
+            .ToLookup(row => row.Run.PrinterId, row => row.Run);
+        var external = source.External.Select(row => row.PrinterId).ToHashSet();
+        var readiness = groups.ToDictionary(group => group, group => EvaluateGroupReadiness(
+            group.Printers.Any(external.Contains), group.Printers.SelectMany(id => occupants[id]), group.Starts));
         foreach (var row in plan.Runs)
         {
             var (run, slot) = (row.Run, row.Slot);
             var removalStartsAt = slot?.ReleaseAt?.AddMinutes(-source.Settings.RemovalMinutes);
+            var removalGroup = plannedReleases[run.Id].Select(time => (DateTime?)time).Append(slot?.ReleaseAt)
+                .OfType<DateTime>().SelectMany(release => calls[(slot?.PrinterId ?? run.PrinterId, release)])
+                .OrderBy(group => group.NotifyAt).FirstOrDefault();
+            if (removalGroup is not null)
+                removalStartsAt = removalGroup.NotifyAt;
             var printer = slot is null ? run.PrinterName : source.LocalPrinters
                 .FirstOrDefault(printer => printer.Id == slot.PrinterId)?.Name ?? run.PrinterName;
             if (run.StartedAt is null)
             {
                 if (BuildStartTask(row, printer, source.AsOf, occupied, canManage,
                         earlyStarts.Contains(run.Id), outsideWarehouseHours) is { } startTask)
-                    tasks.Add(startTask);
+                {
+                    var group = starts[run.Id].FirstOrDefault(v => v.NotifyAt == slot?.StartAt);
+                    var state = group is null ? default : readiness[group];
+                    tasks.Add(startTask with
+                    {
+                        IsReady = startTask.IsReady,
+                        GroupId = group?.Id,
+                        IsGroupReady = state.OutcomesKnown,
+                        CanGroupStart = state.BedsClear && startTask.IsReady && canManage && run.CanStartRemotely,
+                    });
+                }
                 if (slot is null || row.Issues.Count != 0)
                     continue;
-                tasks.Add(new(PrintOperatorTaskKind.ReleaseBed, run.Id, printer, removalStartsAt, false, canManage));
-                tasks.Add(new(PrintOperatorTaskKind.Inspect, run.Id, run.PlateName, slot.ReleaseAt, false, canConfirm));
+                tasks.Add(RemovalTask(PrintOperatorTaskKind.ReleaseBed, printer, removalStartsAt, false, canManage));
+                tasks.Add(RemovalTask(PrintOperatorTaskKind.Inspect, run.PlateName, slot.ReleaseAt, false, canConfirm));
                 continue;
             }
             if (run.RemoteNeedsReview)
-                tasks.Add(new(PrintOperatorTaskKind.ReconcileRun, run.Id, printer, null, true, canManage));
+                tasks.Add(RemovalTask(PrintOperatorTaskKind.ReconcileRun, printer, null, true, canManage));
             else if (run.Outcome is null && !run.RemoteStartPending)
-                tasks.Add(new(PrintOperatorTaskKind.RecordOutcome, run.Id, printer, removalStartsAt ?? slot?.PrintEndAt,
+                tasks.Add(RemovalTask(PrintOperatorTaskKind.RecordOutcome, printer, removalStartsAt ?? slot?.PrintEndAt,
                     !run.TracksPrinterTelemetry || slot?.PrintEndAt <= source.AsOf, canManage));
             if (run.BedReleasedAt is null)
-                tasks.Add(new(PrintOperatorTaskKind.ReleaseBed, run.Id, printer, removalStartsAt,
+                tasks.Add(RemovalTask(PrintOperatorTaskKind.ReleaseBed, printer, removalStartsAt,
                     run.Outcome is not null, canManage));
             if (run.InspectedAt is null)
-                tasks.Add(new(PrintOperatorTaskKind.Inspect, run.Id, run.PlateName, slot?.ReleaseAt,
+                tasks.Add(RemovalTask(PrintOperatorTaskKind.Inspect, run.PlateName, slot?.ReleaseAt,
                     run.BedReleasedAt is not null, canConfirm));
+
+            PrintOperatorTask RemovalTask(PrintOperatorTaskKind kind, string subject, DateTime? time,
+                bool ready, bool canAct) =>
+                new(kind, run.Id, subject, time, ready, canAct)
+                {
+                    GroupId = removalGroup?.Id,
+                    IsGroupReady = removalGroup is not null && readiness[removalGroup].OutcomesKnown,
+                    CanGroupConfirm = removalGroup is not null && readiness[removalGroup].OutcomesKnown &&
+                        run.StartedAt is not null &&
+                        run.Outcome == PrintRunOutcome.Completed && run.InspectedAt is null &&
+                        (kind == PrintOperatorTaskKind.ReleaseBed || kind == PrintOperatorTaskKind.Inspect && ready) &&
+                        (run.BedReleasedAt is not null || canManage) && (run.PlateVersionId is null || canConfirm),
+                };
         }
 
         var assembly = await output.QueryAssemblyOptions(warehouseId, onlyAvailable: true).ToListAsync(ct);
@@ -73,6 +124,37 @@ internal sealed partial class PrintScheduleService
             .ThenBy(task => task.Kind).ThenBy(task => task.Kind == PrintOperatorTaskKind.Assemble ? null : (Guid?)task.Id)
             .ToList();
     }
+
+    private static ILookup<Guid, DateTime> PlannedGroupReleases(IReadOnlyList<PrintVisitAssignments> assignments) =>
+        assignments.SelectMany(a => a.ExistingReleases
+                .Concat(a.Prints.Where(pair => pair.Value.Slot.ReleaseAt.HasValue)
+                    .Select(pair => KeyValuePair.Create(pair.Key, pair.Value.Slot.ReleaseAt!.Value)))
+                .Concat(a.ManualSlots.Where(pair => pair.Value?.ReleaseAt is not null)
+                    .Select(pair => KeyValuePair.Create(pair.Key, pair.Value!.ReleaseAt!.Value))))
+            .ToLookup(pair => pair.Key, pair => pair.Value);
+
+    internal static (bool OutcomesKnown, bool BedsClear) EvaluateGroupReadiness(bool externallyOccupied,
+        IEnumerable<PrintRunDto> occupants, IReadOnlySet<Guid> groupStarts)
+    {
+        if (externallyOccupied)
+            return (false, false);
+
+        var outgoing = occupants.Where(run => !groupStarts.Contains(run.Id)).ToArray();
+        return (outgoing.All(run => run.Outcome is not null), outgoing.Length == 0);
+    }
+
+    private static PrintOperatorGroup[] OperatorGroups(IReadOnlyList<PrintVisitAssignments> assignments) =>
+        assignments.SelectMany(a => a.Visits.Select(v => new PrintOperatorGroup(
+                FormattableString.Invariant($"visit-{v.NotifyAt.Ticks}"), v.NotifyAt, v.ServiceEnd,
+                v.Cycles.Select(c => c.Job.PrinterId).ToArray(),
+                v.Cycles.Select(c => c.Job.RunId).OfType<Guid>().ToHashSet()))
+            .Concat(a.ManualPickups.Concat(a.Visits.Select(v => v.BeforeBreak).Append(a.Pickup)
+                .OfType<PrintVisitPickup>()).Select(p => new PrintOperatorGroup(
+                    FormattableString.Invariant($"pickup-{p.NotifyAt.Ticks}"), p.NotifyAt, p.ServiceEnd,
+                    p.Printers, new HashSet<Guid>())))).ToArray();
+
+    private sealed record PrintOperatorGroup(string Id, DateTime NotifyAt, DateTime ServiceEnd,
+        IReadOnlyList<Guid> Printers, IReadOnlySet<Guid> Starts);
 
     internal static IReadOnlyList<PrintOperatorTask> BuildAssemblyTasks(
         PrintDemandCalculation coverage, IEnumerable<PrintAssemblyOptionDto> options, bool canConfirm)

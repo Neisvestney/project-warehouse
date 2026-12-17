@@ -4,6 +4,7 @@ import {Link} from "react-router";
 import {useSnackbar} from "notistack";
 import type {PrintOperatorTask, PrintOperatorTaskKind, PrintScheduleBoard} from "@/api/types.gen";
 import {formatDateOnly} from "@/utils/dateOnly";
+import PrintOperatorGroups from "./PrintOperatorGroups";
 import {issueLabels, scheduleDateTime} from "./scheduleTime";
 
 const taskLabels: Record<PrintOperatorTaskKind, string> = {
@@ -29,6 +30,7 @@ type Props = {
   warehouseId: string;
   startsPaused: boolean;
   onAction: (task: PrintOperatorTask) => void;
+  onRefresh: () => Promise<unknown>;
 };
 
 type RoundAction = {time: number; kind: PrintOperatorTaskKind; tasks: PrintOperatorTask[]};
@@ -39,7 +41,13 @@ const roundDelay = new Intl.NumberFormat("ru-RU", {
   unitDisplay: "short",
 });
 
-export default function PrintOperatorTasks({board, warehouseId, startsPaused, onAction}: Props) {
+export default function PrintOperatorTasks({
+  board,
+  warehouseId,
+  startsPaused,
+  onAction,
+  onRefresh,
+}: Props) {
   const [now, setNow] = useState(Date.now);
   const [sound, setSound] = useState(false);
   const [desktop, setDesktop] = useState(false);
@@ -48,6 +56,7 @@ export default function PrintOperatorTasks({board, warehouseId, startsPaused, on
   const audio = useRef<AudioContext | null>(null);
   const checkedAt = useRef(now);
   const readyReleases = useRef<Set<string> | null>(null);
+  const readyGroups = useRef<Set<string> | null>(null);
   const {enqueueSnackbar} = useSnackbar();
 
   useEffect(() => {
@@ -60,8 +69,27 @@ export default function PrintOperatorTasks({board, warehouseId, startsPaused, on
     checkedAt.current = now;
     const previousReadyReleases = readyReleases.current;
     const nextReadyReleases = new Set<string>();
+    const groups = new Map<string, Set<string>>();
+    for (const task of board.tasks) {
+      if (
+        !task.groupId ||
+        !task.isGroupReady ||
+        !task.canAct ||
+        !task.isReady ||
+        task.kind !== "releaseBed"
+      )
+        continue;
+      const subjects = groups.get(task.groupId) ?? new Set<string>();
+      subjects.add(task.subject);
+      groups.set(task.groupId, subjects);
+    }
+    const newlyReady = [...groups].flatMap(([id, subjects]) =>
+      readyGroups.current && !readyGroups.current.has(id) ? [...subjects] : [],
+    );
+    readyGroups.current = new Set(groups.keys());
     const due = board.tasks.filter((task) => {
       if (!task.canAct || !isRoundTask(task)) return false;
+      if (task.groupId && task.kind === "releaseBed") return false;
       const time = task.expectedAt ? Date.parse(task.expectedAt) : null;
       const scheduledNow = time !== null && time > old && time <= now;
       if (task.kind === "releaseBed") {
@@ -77,8 +105,11 @@ export default function PrintOperatorTasks({board, warehouseId, startsPaused, on
       return scheduledNow;
     });
     readyReleases.current = nextReadyReleases;
-    if (due.length === 0) return;
-    const message = due.map((task) => `${taskLabels[task.kind]}: ${task.subject}`).join(" · ");
+    const messages = due.map((task) => `${taskLabels[task.kind]}: ${task.subject}`);
+    if (newlyReady.length > 0)
+      messages.push(`Готовы к обходу: ${[...new Set(newlyReady)].join(", ")}`);
+    if (messages.length === 0) return;
+    const message = messages.join(" · ");
     enqueueSnackbar(`Обход: ${message}`, {variant: "info"});
     if (desktop && Notification.permission === "granted") {
       try {
@@ -253,6 +284,13 @@ export default function PrintOperatorTasks({board, warehouseId, startsPaused, on
         )}
       </Stack>
       <Typography variant="h6">Задачи оператора</Typography>
+      <PrintOperatorGroups
+        board={board}
+        warehouseId={warehouseId}
+        startsPaused={startsPaused}
+        onRefresh={onRefresh}
+        onAction={onAction}
+      />
       {board.tasks.length === 0 && <Typography color="text.secondary">Задач пока нет</Typography>}
       {operatorTasks.map((task) => {
         const issues = task.kind === "start" ? issuesByRun.get(task.id) : undefined;

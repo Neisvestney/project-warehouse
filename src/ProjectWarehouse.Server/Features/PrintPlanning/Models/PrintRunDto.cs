@@ -137,3 +137,20 @@ public sealed class CancelPrintRunsRequest
     [JsonRequired, MinLength(1)]
     public Guid[] Ids { get; init; } = [];
 }
+
+public sealed record ConfirmPrintRunGroupRequest(
+    [property: JsonRequired] Guid WarehouseId,
+    [property: JsonRequired, Required] string GroupId,
+    [property: JsonRequired, MinLength(1)] Guid[] RunIds);
+
+public sealed record StartPrintRunGroupItem(
+    [property: JsonRequired] Guid RunId,
+    [property: JsonRequired, Required] StartPrintRunRequest Request);
+
+public sealed record StartPrintRunGroupRequest(
+    [property: JsonRequired] Guid WarehouseId,
+    [property: JsonRequired, Required] string GroupId,
+    [property: JsonRequired, MinLength(1)] StartPrintRunGroupItem[] Items);
+
+public sealed record PrintRunGroupItemResult(Guid RunId, AppProblemDetails? Problem);
+public sealed record PrintRunGroupResult(IReadOnlyList<PrintRunGroupItemResult> Items);

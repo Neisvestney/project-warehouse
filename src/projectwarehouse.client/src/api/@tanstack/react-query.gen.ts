@@ -182,6 +182,7 @@ import {
   printProductRecipesGetById,
   printProductRecipesSave,
   printRunsBatchCancel,
+  printRunsConfirmGroup,
   printRunsConfirmNotStarted,
   printRunsCreate,
   printRunsCreateWithGCode,
@@ -193,12 +194,16 @@ import {
   printRunsReleaseBed,
   printRunsSetOutcome,
   printRunsStart,
+  printRunsStartGroup,
   printRunsStartRemote,
   printRunsUpdateAssignment,
   printRunsUpdateWithGCode,
   printSchedulesAccept,
+  printSchedulesApplyShiftProfile,
   printSchedulesGet,
+  printSchedulesGetShift,
   printSchedulesPreview,
+  printSchedulesPreviewShiftProfile,
   printSchedulesUpdateSettings,
   realtimeAcquireLock,
   realtimeHeartbeat,
@@ -831,6 +836,9 @@ import type {
   PrintRunsBatchCancelData,
   PrintRunsBatchCancelError,
   PrintRunsBatchCancelResponse,
+  PrintRunsConfirmGroupData,
+  PrintRunsConfirmGroupError,
+  PrintRunsConfirmGroupResponse,
   PrintRunsConfirmNotStartedData,
   PrintRunsConfirmNotStartedError,
   PrintRunsConfirmNotStartedResponse,
@@ -862,6 +870,9 @@ import type {
   PrintRunsSetOutcomeResponse,
   PrintRunsStartData,
   PrintRunsStartError,
+  PrintRunsStartGroupData,
+  PrintRunsStartGroupError,
+  PrintRunsStartGroupResponse,
   PrintRunsStartRemoteData,
   PrintRunsStartRemoteError,
   PrintRunsStartRemoteResponse,
@@ -875,12 +886,21 @@ import type {
   PrintSchedulesAcceptData,
   PrintSchedulesAcceptError,
   PrintSchedulesAcceptResponse,
+  PrintSchedulesApplyShiftProfileData,
+  PrintSchedulesApplyShiftProfileError,
+  PrintSchedulesApplyShiftProfileResponse,
   PrintSchedulesGetData,
   PrintSchedulesGetError,
   PrintSchedulesGetResponse,
+  PrintSchedulesGetShiftData,
+  PrintSchedulesGetShiftError,
+  PrintSchedulesGetShiftResponse,
   PrintSchedulesPreviewData,
   PrintSchedulesPreviewError,
   PrintSchedulesPreviewResponse,
+  PrintSchedulesPreviewShiftProfileData,
+  PrintSchedulesPreviewShiftProfileError,
+  PrintSchedulesPreviewShiftProfileResponse,
   PrintSchedulesUpdateSettingsData,
   PrintSchedulesUpdateSettingsError,
   PrintSchedulesUpdateSettingsResponse,
@@ -3775,6 +3795,60 @@ export const printRunsInspectMutation = (
   return mutationOptions;
 };
 
+/**
+ * Release completed group members' beds and confirm their expected good output.
+ */
+export const printRunsConfirmGroupMutation = (
+  options?: Partial<Options<PrintRunsConfirmGroupData>>,
+): UseMutationOptions<
+  PrintRunsConfirmGroupResponse,
+  PrintRunsConfirmGroupError,
+  Options<PrintRunsConfirmGroupData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsConfirmGroupResponse,
+    PrintRunsConfirmGroupError,
+    Options<PrintRunsConfirmGroupData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsConfirmGroup({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Queue prepared members of a planned visit on connected printers.
+ */
+export const printRunsStartGroupMutation = (
+  options?: Partial<Options<PrintRunsStartGroupData>>,
+): UseMutationOptions<
+  PrintRunsStartGroupResponse,
+  PrintRunsStartGroupError,
+  Options<PrintRunsStartGroupData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsStartGroupResponse,
+    PrintRunsStartGroupError,
+    Options<PrintRunsStartGroupData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsStartGroup({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
 export const printSchedulesGetQueryKey = (options: Options<PrintSchedulesGetData>) =>
   createQueryKey("printSchedulesGet", options);
 
@@ -3799,6 +3873,85 @@ export const printSchedulesGetOptions = (options: Options<PrintSchedulesGetData>
     },
     queryKey: printSchedulesGetQueryKey(options),
   });
+
+export const printSchedulesGetShiftQueryKey = (options: Options<PrintSchedulesGetShiftData>) =>
+  createQueryKey("printSchedulesGetShift", options);
+
+/**
+ * Compare the initial and current plans with starts and placed output for a warehouse date.
+ */
+export const printSchedulesGetShiftOptions = (options: Options<PrintSchedulesGetShiftData>) =>
+  queryOptions<
+    PrintSchedulesGetShiftResponse,
+    PrintSchedulesGetShiftError,
+    PrintSchedulesGetShiftResponse,
+    ReturnType<typeof printSchedulesGetShiftQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printSchedulesGetShift({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printSchedulesGetShiftQueryKey(options),
+  });
+
+/**
+ * Preview the remaining visits under a different shift profile.
+ */
+export const printSchedulesPreviewShiftProfileMutation = (
+  options?: Partial<Options<PrintSchedulesPreviewShiftProfileData>>,
+): UseMutationOptions<
+  PrintSchedulesPreviewShiftProfileResponse,
+  PrintSchedulesPreviewShiftProfileError,
+  Options<PrintSchedulesPreviewShiftProfileData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintSchedulesPreviewShiftProfileResponse,
+    PrintSchedulesPreviewShiftProfileError,
+    Options<PrintSchedulesPreviewShiftProfileData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printSchedulesPreviewShiftProfile({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Apply a shift profile if the preview still matches the warehouse.
+ */
+export const printSchedulesApplyShiftProfileMutation = (
+  options?: Partial<Options<PrintSchedulesApplyShiftProfileData>>,
+): UseMutationOptions<
+  PrintSchedulesApplyShiftProfileResponse,
+  PrintSchedulesApplyShiftProfileError,
+  Options<PrintSchedulesApplyShiftProfileData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintSchedulesApplyShiftProfileResponse,
+    PrintSchedulesApplyShiftProfileError,
+    Options<PrintSchedulesApplyShiftProfileData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printSchedulesApplyShiftProfile({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
 
 /**
  * Set preparation, operator hours, turnaround and unattended printing for the warehouse.

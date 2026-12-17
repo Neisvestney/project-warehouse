@@ -6,9 +6,10 @@ internal sealed partial class PrintScheduleService
 {
     private const int MinimumReassignmentGainMinutes = 30;
 
-    private static PrintSchedulePeriod? ActiveShift(ScheduleSource source, PrintSchedulePeriod? upcoming)
+    internal static PrintSchedulePeriod? ActiveShift(ScheduleSource source, PrintSchedulePeriod? upcoming)
     {
-        var period = source.Periods.FirstOrDefault(period => period.Start <= source.AsOf && source.AsOf < period.End);
+        var period = DailyShifts(source.Periods, source.Zone)
+            .FirstOrDefault(period => period.Start <= source.AsOf && source.AsOf < period.End);
         if (period is not null && upcoming is not null && upcoming.Start < period.End)
             return new(source.StartsAt, upcoming.Start);
         return period;

@@ -436,6 +436,11 @@ export type AppFieldError = {
   };
 };
 
+export type ApplyPrintShiftProfileRequest = {
+  profile: null | PrintShiftProfile;
+  token: string;
+};
+
 export type AppProblemDetails = {
   type?: null | string;
   title?: null | string;
@@ -1249,6 +1254,12 @@ export type ConfirmPrintAssemblyRequest = {
   requestId: string;
   catalogItemId: string;
   quantity: number;
+};
+
+export type ConfirmPrintRunGroupRequest = {
+  warehouseId: string;
+  groupId: string;
+  runIds: Array<string>;
 };
 
 export type ConfirmPrintRunNotStartedRequest = {
@@ -3468,6 +3479,10 @@ export type PreviewPrintScheduleRequest = {
   move?: null | MovePrintScheduleRunRequest;
 };
 
+export type PreviewPrintShiftProfileRequest = {
+  profile: null | PrintShiftProfile;
+};
+
 export type PrintAssemblyOptionDto = {
   id: string;
   catalogItemName: string;
@@ -3633,6 +3648,10 @@ export type PrintOperatorTask = {
   quantity?: null | number;
   demandId?: null | string;
   isOutsideWarehouseHours: boolean;
+  groupId?: null | string;
+  isGroupReady: boolean;
+  canGroupConfirm: boolean;
+  canGroupStart: boolean;
 };
 
 export type PrintOperatorTaskKind =
@@ -3773,6 +3792,15 @@ export type PrintRunDto = {
   autoPlanMixCatalogItemId?: null | string;
 };
 
+export type PrintRunGroupItemResult = {
+  runId: string;
+  problem: null | AppProblemDetails;
+};
+
+export type PrintRunGroupResult = {
+  items: Array<PrintRunGroupItemResult>;
+};
+
 export type PrintRunListMeta = {
   printers: Array<PrintRunPrinterOption>;
   assignedCount: number;
@@ -3902,6 +3930,63 @@ export type PrintScheduleSlot = {
   reason: PrintSlotReason;
   printStartAt?: null | string;
   operatorStartEndsAt?: null | string;
+};
+
+export type PrintShiftChange = {
+  revision: number;
+  profile: PrintShiftProfile;
+  reason: string;
+  createdAt: string;
+  authorId: null | string;
+};
+
+export type PrintShiftPickup = {
+  notifyAt: string;
+  serviceEnd: string;
+  printerIds: Array<string>;
+};
+
+export type PrintShiftPlanSummary = {
+  savedAt: string;
+  profile: PrintShiftProfile;
+  period: PrintSchedulePeriod;
+  visits: Array<PrintShiftVisit>;
+  pickups: Array<PrintShiftPickup>;
+  removedKits: Array<PrintShiftQuantity>;
+  projectedKits: Array<PrintShiftQuantity>;
+  laborMinutes: null | number;
+};
+
+export type PrintShiftProfile = "light" | "normal" | "busy" | "rush";
+
+export type PrintShiftProfilePreview = {
+  token: string;
+  plan: PrintShiftPlanSummary;
+  reserveMinutes: number;
+};
+
+export type PrintShiftQuantity = {
+  catalogItemId: string;
+  catalogItemName: null | string;
+  quantity: number;
+};
+
+export type PrintShiftSummary = {
+  warehouseId: string;
+  date: string;
+  revision: number;
+  initial: null | PrintShiftPlanSummary;
+  current: null | PrintShiftPlanSummary;
+  history: Array<PrintShiftChange>;
+  actualStarts: number;
+  accepted: Array<PrintShiftQuantity>;
+};
+
+export type PrintShiftVisit = {
+  notifyAt: string;
+  arrivalAt: string;
+  serviceEnd: string;
+  printerIds: Array<string>;
 };
 
 export type PrintSlotReason =
@@ -4511,6 +4596,17 @@ export type SkippedOrderInfo = {
 };
 
 export type SortOrder = "asc" | "desc";
+
+export type StartPrintRunGroupItem = {
+  runId: string;
+  request: StartPrintRunRequest;
+};
+
+export type StartPrintRunGroupRequest = {
+  warehouseId: string;
+  groupId: string;
+  items: Array<StartPrintRunGroupItem>;
+};
 
 export type StartPrintRunRequest = {
   expectedPrinterId: string;
@@ -5803,6 +5899,9 @@ export type WarehousePrintSettings = {
   removalMinutes: number;
   allowUnattendedPrinting: boolean;
   operatorCount: number;
+  walkMinutes: number;
+  reserveMinutes: number;
+  defaultProfile: PrintShiftProfile;
 };
 
 export type WarehouseSummaryDto = {
@@ -8528,6 +8627,67 @@ export type PrintRunsInspectResponses = {
 
 export type PrintRunsInspectResponse = PrintRunsInspectResponses[keyof PrintRunsInspectResponses];
 
+export type PrintRunsConfirmGroupData = {
+  body: ConfirmPrintRunGroupRequest;
+  path?: never;
+  query?: never;
+  url: "/api/print-planning/runs/group-confirm";
+};
+
+export type PrintRunsConfirmGroupErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintRunsConfirmGroupError =
+  PrintRunsConfirmGroupErrors[keyof PrintRunsConfirmGroupErrors];
+
+export type PrintRunsConfirmGroupResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunGroupResult;
+};
+
+export type PrintRunsConfirmGroupResponse =
+  PrintRunsConfirmGroupResponses[keyof PrintRunsConfirmGroupResponses];
+
+export type PrintRunsStartGroupData = {
+  body: StartPrintRunGroupRequest;
+  path?: never;
+  query?: never;
+  url: "/api/print-planning/runs/group-start";
+};
+
+export type PrintRunsStartGroupErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintRunsStartGroupError = PrintRunsStartGroupErrors[keyof PrintRunsStartGroupErrors];
+
+export type PrintRunsStartGroupResponses = {
+  /**
+   * OK
+   */
+  200: PrintRunGroupResult;
+};
+
+export type PrintRunsStartGroupResponse =
+  PrintRunsStartGroupResponses[keyof PrintRunsStartGroupResponses];
+
 export type PrintSchedulesGetData = {
   body?: never;
   path: {
@@ -8563,6 +8723,120 @@ export type PrintSchedulesGetResponses = {
 
 export type PrintSchedulesGetResponse =
   PrintSchedulesGetResponses[keyof PrintSchedulesGetResponses];
+
+export type PrintSchedulesGetShiftData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+    date: string;
+  };
+  query?: never;
+  url: "/api/print-planning/schedule/{warehouseId}/shifts/{date}";
+};
+
+export type PrintSchedulesGetShiftErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+};
+
+export type PrintSchedulesGetShiftError =
+  PrintSchedulesGetShiftErrors[keyof PrintSchedulesGetShiftErrors];
+
+export type PrintSchedulesGetShiftResponses = {
+  /**
+   * OK
+   */
+  200: PrintShiftSummary;
+};
+
+export type PrintSchedulesGetShiftResponse =
+  PrintSchedulesGetShiftResponses[keyof PrintSchedulesGetShiftResponses];
+
+export type PrintSchedulesPreviewShiftProfileData = {
+  body: PreviewPrintShiftProfileRequest;
+  path: {
+    warehouseId: string;
+    date: string;
+  };
+  query?: never;
+  url: "/api/print-planning/schedule/{warehouseId}/shifts/{date}/profile/preview";
+};
+
+export type PrintSchedulesPreviewShiftProfileErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintSchedulesPreviewShiftProfileError =
+  PrintSchedulesPreviewShiftProfileErrors[keyof PrintSchedulesPreviewShiftProfileErrors];
+
+export type PrintSchedulesPreviewShiftProfileResponses = {
+  /**
+   * OK
+   */
+  200: PrintShiftProfilePreview;
+};
+
+export type PrintSchedulesPreviewShiftProfileResponse =
+  PrintSchedulesPreviewShiftProfileResponses[keyof PrintSchedulesPreviewShiftProfileResponses];
+
+export type PrintSchedulesApplyShiftProfileData = {
+  body: ApplyPrintShiftProfileRequest;
+  path: {
+    warehouseId: string;
+    date: string;
+  };
+  query?: never;
+  url: "/api/print-planning/schedule/{warehouseId}/shifts/{date}/profile/apply";
+};
+
+export type PrintSchedulesApplyShiftProfileErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintSchedulesApplyShiftProfileError =
+  PrintSchedulesApplyShiftProfileErrors[keyof PrintSchedulesApplyShiftProfileErrors];
+
+export type PrintSchedulesApplyShiftProfileResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type PrintSchedulesApplyShiftProfileResponse =
+  PrintSchedulesApplyShiftProfileResponses[keyof PrintSchedulesApplyShiftProfileResponses];
 
 export type PrintSchedulesUpdateSettingsData = {
   body: WarehousePrintSettings;

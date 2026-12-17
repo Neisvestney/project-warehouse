@@ -24,9 +24,13 @@ internal sealed class PrintSchedulePlanner(
     internal IReadOnlyList<PrintSchedulePlacement> Build(
         IReadOnlyList<PrintScheduleRunInput> inputs, IReadOnlyList<PrintScheduleOccupancy> external,
         bool propose, MovePrintScheduleRunRequest? move = null,
-        IReadOnlyDictionary<Guid, DateTime>? latestReleases = null)
+        IReadOnlyDictionary<Guid, DateTime>? latestReleases = null,
+        PrintVisitAssignments? assignments = null, IReadOnlyList<PrintVisitAssignments>? snapshots = null)
     {
         var placements = new Dictionary<Guid, PrintSchedulePlacement>();
+        var savedPlans = !propose && move is null ? snapshots ?? (assignments is null ? [] : [assignments]) : [];
+        var groupReleases = savedPlans.SelectMany(plan => plan.ExistingReleases)
+            .Select(pair => (pair.Key, pair.Value)).ToHashSet();
         var calendar = new BookingCalendar(this);
         var overduePins = new List<PrintSchedulePlacement>();
         var overdueReservations = new HashSet<PrintSchedulePeriod>(ReferenceEqualityComparer.Instance);
@@ -62,7 +66,10 @@ internal sealed class PrintSchedulePlanner(
                     LocalDate(ready, zone) <= input.DueDate) &&
                 (!upcomingPins.TryGetValue(run.PrinterId, out var nextPin) || WithPause(saved) <= nextPin)
                     ? saved : (DateTime?)null;
-            var release = unconfirmed ? null : run.BedReleasedAt ?? calendar.FindRemoval(Later(end, now), preferredRelease);
+            var grouped = preferredRelease is { } timeAtBed && timeAtBed >= Later(end, now) &&
+                groupReleases.Contains((run.Id, timeAtBed));
+            var release = unconfirmed ? null : run.BedReleasedAt ??
+                (grouped ? preferredRelease : calendar.FindRemoval(Later(end, now), preferredRelease));
             var availability = release is { } time && (run.Outcome is null or PrintRunOutcome.Completed)
                 ? WorkEnd(Later(time, now), PrintCycleTiming.HandlingMinutes)
                 : null;
@@ -75,6 +82,36 @@ internal sealed class PrintSchedulePlanner(
         }
 
         var pending = inputs.Where(input => input.Run.StartedAt is null && input.Run.Outcome is null).ToList();
+        if (savedPlans.Count > 0)
+        {
+            var candidates = pending.Where(row => !row.Run.IsSchedulePinned).ToDictionary(row => row.Run.Id);
+            foreach (var snapshot in savedPlans)
+            {
+                foreach (var visit in snapshot.Visits)
+                {
+                    if (visit.ServiceEnd < now || !visit.Cycles.All(Matches))
+                        continue;
+                    foreach (var cycle in visit.Cycles)
+                    {
+                        var id = cycle.Job.RunId!.Value;
+                        var saved = SavedSlot(id)!;
+                        placements.Add(id, new(candidates[id], saved, false, []));
+                        calendar.Reserve(saved);
+                    }
+                }
+
+                PrintScheduleSlot? SavedSlot(Guid id) =>
+                    snapshot.Prints.GetValueOrDefault(id)?.Slot ?? snapshot.ManualSlots.GetValueOrDefault(id);
+
+                bool Matches(PrintVisitCycle cycle) =>
+                    cycle.Job.RunId is { } id && !placements.ContainsKey(id) && candidates.TryGetValue(id, out var input) &&
+                    SavedSlot(id) is { } saved && saved.PrinterId == input.Run.PrinterId &&
+                    saved.StartAt == input.Run.PlannedStartAt && saved.ReleaseAt == input.PlannedReleaseAt &&
+                    cycle.Job.VersionId == (input.Run.PlateVersionId ?? input.Run.GCodeFileId) &&
+                    cycle.Job.DurationMinutes == input.Run.DurationMinutes &&
+                    input.CompatiblePrinterIds.Contains(saved.PrinterId);
+            }
+        }
         foreach (var input in pending.Where(input => input.Run.IsSchedulePinned &&
                      input.Run.PlannedStartAt.HasValue && input.Run.Id != move?.RunId)
                      .OrderBy(input => input.Run.PlannedStartAt).ThenBy(input => input.Run.Id))

@@ -18,7 +18,9 @@ public static class PrintPlanningExtensions
     {
         services.AddOptions<PrintPlanningOptions>().Bind(configuration.GetSection(PrintPlanningOptions.SectionName))
             .Validate(options => !options.Enabled || options.ReceiptTag?.Trim() is { Length: > 0 and <= 100 },
-                "The production receipt tag must contain between 1 and 100 characters.");
+                "The production receipt tag must contain between 1 and 100 characters.")
+            .Validate(options => options.GCodeTransferBytesPerMinute > 0,
+                "The G-code transfer rate in bytes per minute must be positive.");
         services.AddScoped<IChangeLogService<PrinterDto>, PrinterChangelogService>();
         services.AddScoped<IChangeLogService<WarehouseGatewayDto>, WarehouseGatewayChangelogService>();
         services.AddSingleton<GatewaySessions>();

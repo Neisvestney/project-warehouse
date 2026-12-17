@@ -523,6 +523,9 @@ import type {
   PrintRunsBatchCancelData,
   PrintRunsBatchCancelErrors,
   PrintRunsBatchCancelResponses,
+  PrintRunsConfirmGroupData,
+  PrintRunsConfirmGroupErrors,
+  PrintRunsConfirmGroupResponses,
   PrintRunsConfirmNotStartedData,
   PrintRunsConfirmNotStartedErrors,
   PrintRunsConfirmNotStartedResponses,
@@ -555,6 +558,9 @@ import type {
   PrintRunsSetOutcomeResponses,
   PrintRunsStartData,
   PrintRunsStartErrors,
+  PrintRunsStartGroupData,
+  PrintRunsStartGroupErrors,
+  PrintRunsStartGroupResponses,
   PrintRunsStartRemoteData,
   PrintRunsStartRemoteErrors,
   PrintRunsStartRemoteResponses,
@@ -568,12 +574,21 @@ import type {
   PrintSchedulesAcceptData,
   PrintSchedulesAcceptErrors,
   PrintSchedulesAcceptResponses,
+  PrintSchedulesApplyShiftProfileData,
+  PrintSchedulesApplyShiftProfileErrors,
+  PrintSchedulesApplyShiftProfileResponses,
   PrintSchedulesGetData,
   PrintSchedulesGetErrors,
   PrintSchedulesGetResponses,
+  PrintSchedulesGetShiftData,
+  PrintSchedulesGetShiftErrors,
+  PrintSchedulesGetShiftResponses,
   PrintSchedulesPreviewData,
   PrintSchedulesPreviewErrors,
   PrintSchedulesPreviewResponses,
+  PrintSchedulesPreviewShiftProfileData,
+  PrintSchedulesPreviewShiftProfileErrors,
+  PrintSchedulesPreviewShiftProfileResponses,
   PrintSchedulesUpdateSettingsData,
   PrintSchedulesUpdateSettingsErrors,
   PrintSchedulesUpdateSettingsResponses,
@@ -2156,6 +2171,44 @@ export const printRunsInspect = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * Release completed group members' beds and confirm their expected good output.
+ */
+export const printRunsConfirmGroup = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsConfirmGroupData, ThrowOnError>,
+): RequestResult<PrintRunsConfirmGroupResponses, PrintRunsConfirmGroupErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintRunsConfirmGroupResponses,
+    PrintRunsConfirmGroupErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/runs/group-confirm",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Queue prepared members of a planned visit on connected printers.
+ */
+export const printRunsStartGroup = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsStartGroupData, ThrowOnError>,
+): RequestResult<PrintRunsStartGroupResponses, PrintRunsStartGroupErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintRunsStartGroupResponses,
+    PrintRunsStartGroupErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/runs/group-start",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * Show the warehouse's accepted schedule, current bed occupancy and operator tasks.
  */
 export const printSchedulesGet = <ThrowOnError extends boolean = false>(
@@ -2164,6 +2217,64 @@ export const printSchedulesGet = <ThrowOnError extends boolean = false>(
   (options.client ?? client).get<PrintSchedulesGetResponses, PrintSchedulesGetErrors, ThrowOnError>(
     {url: "/api/print-planning/schedule/{warehouseId}", ...options},
   );
+
+/**
+ * Compare the initial and current plans with starts and placed output for a warehouse date.
+ */
+export const printSchedulesGetShift = <ThrowOnError extends boolean = false>(
+  options: Options<PrintSchedulesGetShiftData, ThrowOnError>,
+): RequestResult<PrintSchedulesGetShiftResponses, PrintSchedulesGetShiftErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    PrintSchedulesGetShiftResponses,
+    PrintSchedulesGetShiftErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/schedule/{warehouseId}/shifts/{date}", ...options});
+
+/**
+ * Preview the remaining visits under a different shift profile.
+ */
+export const printSchedulesPreviewShiftProfile = <ThrowOnError extends boolean = false>(
+  options: Options<PrintSchedulesPreviewShiftProfileData, ThrowOnError>,
+): RequestResult<
+  PrintSchedulesPreviewShiftProfileResponses,
+  PrintSchedulesPreviewShiftProfileErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PrintSchedulesPreviewShiftProfileResponses,
+    PrintSchedulesPreviewShiftProfileErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/schedule/{warehouseId}/shifts/{date}/profile/preview",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Apply a shift profile if the preview still matches the warehouse.
+ */
+export const printSchedulesApplyShiftProfile = <ThrowOnError extends boolean = false>(
+  options: Options<PrintSchedulesApplyShiftProfileData, ThrowOnError>,
+): RequestResult<
+  PrintSchedulesApplyShiftProfileResponses,
+  PrintSchedulesApplyShiftProfileErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PrintSchedulesApplyShiftProfileResponses,
+    PrintSchedulesApplyShiftProfileErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/schedule/{warehouseId}/shifts/{date}/profile/apply",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * Set preparation, operator hours, turnaround and unattended printing for the warehouse.

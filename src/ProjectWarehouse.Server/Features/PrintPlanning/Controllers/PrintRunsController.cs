@@ -34,6 +34,7 @@ public sealed class PrintRunsController(
     IDataFileContentService fileContent,
     IEntityLockService locks,
     IRealtimeNotifier notifier,
+    ILogger<PrintRunsController> logger,
     IChangeLogService<PrintRunDto> changeLog) : AppControllerBase
 {
     private EntityAccessRule<PrintRun> Rule => access.For<PrintRun>();
@@ -446,6 +447,117 @@ public sealed class PrintRunsController(
     public Task<IActionResult> Inspect(Guid id, InspectPrintRunRequest request, CancellationToken ct) =>
         MutateAsync(id, run => output.InspectAsync(run, request, ct), ct, confirmsOutput: true);
 
+    /// <summary>Release completed group members' beds and confirm their expected good output.</summary>
+    [HttpPost("group-confirm")]
+    [ProducesResponseType<PrintRunGroupResult>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> ConfirmGroup(ConfirmPrintRunGroupRequest request, CancellationToken ct) =>
+        Ok(await RunGroupAsync(request.WarehouseId, request.GroupId,
+            request.RunIds.Distinct().Select(id => (id, (StartPrintRunRequest?)null)), ct));
+
+    /// <summary>Queue prepared members of a planned visit on connected printers.</summary>
+    [HttpPost("group-start")]
+    [ProducesResponseType<PrintRunGroupResult>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> StartGroup(StartPrintRunGroupRequest request, CancellationToken ct)
+    {
+        if (request.Items.Any(item => item is null || item.Request is null) ||
+            request.Items.Select(item => item.RunId).Distinct().Count() != request.Items.Length)
+            return UnprocessableEntity("items", ErrorCode.ValidationError, "Provide one assignment per print run.");
+
+        return Ok(await RunGroupAsync(request.WarehouseId, request.GroupId,
+            request.Items.Select(item => (item.RunId, (StartPrintRunRequest?)item.Request)), ct));
+    }
+
+    private async Task<PrintRunGroupResult> RunGroupAsync(Guid warehouseId, string groupId,
+        IEnumerable<(Guid Id, StartPrintRunRequest? Start)> items, CancellationToken ct)
+    {
+        var outputRule = access.For<PrintPartStock>();
+        var edit = await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct);
+        var confirm = await outputRule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct);
+        var results = new List<PrintRunGroupItemResult>();
+        foreach (var (id, start) in items)
+        {
+            try
+            {
+                var problem = await db.Database.ExecuteInTransactionAsync("print.operator_group", async () =>
+                {
+                    if (!edit.Allowed && (start is not null || !confirm.Allowed))
+                        return GroupAccessProblem(edit);
+                    await locks.LockAsync<PrintRun>(id, ct);
+                    var run = await db.PrintRuns.FindAsync([id], ct);
+                    if (run?.WarehouseId != warehouseId)
+                        return AppProblems.NotFound(ErrorCode.PrintRunNotFound, "Print run not found.");
+                    if ((start is not null || run.BedReleasedAt is null) && !edit.Allowed)
+                        return GroupAccessProblem(edit);
+                    if (start is null && run.PlateVersionId is not null && !confirm.Allowed)
+                        return GroupAccessProblem(confirm);
+
+                    await locks.LockAsync<Printer>(run.PrinterId, ct);
+                    await locks.LockAsync<Warehouse>(warehouseId, ct);
+
+                    if (start is not null && run.StartedAt is not null)
+                        return await schedule.IsGroupMemberAsync(run, groupId, true, ct)
+                            ? (await flashForge.QueueStartAsync(run, start, ct)).Error
+                            : GroupStateProblem();
+                    if (start is null && run.BedReleasedAt is not null && run.InspectedAt is not null &&
+                        run.Outcome == PrintRunOutcome.Completed)
+                    {
+                        if (!await schedule.IsGroupMemberAsync(run, groupId, false, ct))
+                            return GroupStateProblem();
+                        return run.PlateVersionId is null ? null :
+                            await output.InspectAsync(run, new InspectPrintRunRequest { AllGood = true }, ct);
+                    }
+
+                    var board = await schedule.GetAsync(warehouseId, User, ct);
+                    var tasks = board?.Tasks.Where(task => task.Id == id && task.GroupId == groupId) ?? [];
+                    if (start is not null)
+                    {
+                        if (!tasks.Any(task => task.CanGroupStart))
+                            return GroupStateProblem();
+                        if (await CheckStartDuringReplanAsync(run, ct) is { } blocked)
+                            return blocked;
+                        return (await flashForge.QueueStartAsync(run, start, ct)).Error;
+                    }
+
+                    return tasks.Any(task => task.CanGroupConfirm)
+                        ? await ConfirmGroupRunAsync(run, ct)
+                        : GroupStateProblem();
+                }, ct);
+                results.Add(new(id, problem));
+            }
+            catch (Exception error) when (error is not OperationCanceledException && !ct.IsCancellationRequested)
+            {
+                logger.LogError(error, "Print group action failed for run {PrintRunId}", id);
+                results.Add(new(id, new AppProblemDetails
+                {
+                    Status = StatusCodes.Status500InternalServerError,
+                    Title = "The print run action could not be completed.",
+                }));
+            }
+            finally
+            {
+                db.ChangeTracker.Clear();
+            }
+        }
+        return new(results);
+    }
+
+    private async Task<AppProblemDetails?> ConfirmGroupRunAsync(PrintRun run, CancellationToken ct)
+    {
+        var before = await FindSnapshotAsync(run.Id, ct);
+        var problem = await service.ReleaseBedAsync(run, ct);
+        if (problem is null && run.PlateVersionId is not null)
+            problem = await output.InspectAsync(run, new InspectPrintRunRequest { AllGood = true }, ct);
+        if (problem is null)
+            await SaveMutationAsync(run, before, ct);
+        return problem;
+    }
+
+    private static AppProblemDetails GroupStateProblem() =>
+        AppProblems.Conflict(ErrorCode.PrintRunInvalidState, "The print run is no longer ready for this group action.");
+
+    private static AppProblemDetails GroupAccessProblem(AccessVerdict verdict) =>
+        AppProblems.Root(verdict.Denial == AccessDenial.TokenInvalid ? 401 : 403, verdict.Code, verdict.Message);
+
     private async Task<AppProblemDetails?> CheckStartDuringReplanAsync(PrintRun run, CancellationToken ct)
     {
         if (run.StartedAt is not null || run.Outcome is not null)
@@ -478,11 +590,16 @@ public sealed class PrintRunsController(
         var before = await FindSnapshotAsync(id, ct);
         if (await mutate(run) is { } mutationError)
             return Problem(mutationError);
+        return Ok(await SaveMutationAsync(run, before, ct));
+    }
+
+    private async Task<PrintRunDto?> SaveMutationAsync(PrintRun run, PrintRunDto? before, CancellationToken ct)
+    {
         await locks.LockAsync<Warehouse>(run.WarehouseId, ct);
         if (await db.SaveChangesAsync(ct) == 0)
-            return Ok(before);
+            return before;
 
-        var dto = await FindSnapshotAsync(id, ct);
+        var dto = await FindSnapshotAsync(run.Id, ct);
         await changeLog.CompareAndSaveToChangelog(before, dto);
         if (before is not null && dto is not null &&
             (before.Outcome != dto.Outcome || before.BedReleasedAt != dto.BedReleasedAt ||
@@ -492,7 +609,7 @@ public sealed class PrintRunsController(
                      .Where(snapshot => snapshot is { StartedAt: not null, BedReleasedAt: null })
                      .Select(snapshot => snapshot!.PrinterId).Distinct())
             await notifier.PublishEntityChangedAsync(AppEntityType.Printer, printerId, HttpContext, ct);
-        return Ok(dto);
+        return dto;
     }
 
     private Task<PrintRunDto?> FindSnapshotAsync(Guid id, CancellationToken ct) =>

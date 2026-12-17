@@ -4,8 +4,6 @@ using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
-internal sealed record PlannedPrint(Guid VersionId, Guid? MixCatalogItemId, PrintScheduleSlot Slot);
-
 internal sealed partial class PrintShiftPlanner(
     PrintSchedulePlanner planner, PrintSchedulePeriod range, PrintDemandService.ScheduleSource demand,
     IReadOnlyList<PrintSchedulePlacement> reserved, IReadOnlyList<PrintScheduleOccupancy> external,
@@ -264,7 +262,7 @@ internal sealed partial class PrintShiftPlanner(
         carry.GetValueOrDefault(product.Row.CatalogItemId);
 
     internal static int CountKits(IReadOnlyList<PrintPartQuantityDto> recipe, IReadOnlyDictionary<Guid, long> parts) =>
-        (int)Math.Min(int.MaxValue, recipe.Min(part => parts.GetValueOrDefault(part.PartId) / part.Quantity));
+        PrintVisitMix.CountKits(recipe, parts);
 
     private static int AddKits(int existing, int added) => (int)Math.Min(int.MaxValue, (long)existing + added);
 

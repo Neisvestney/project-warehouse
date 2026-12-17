@@ -20,6 +20,7 @@ import {useBackClosable} from "@/hooks/useBackClosable";
 import {useRetainedValue} from "@/hooks/useRetainedValue";
 import {useId} from "react";
 import {scheduleDateTime} from "./scheduleTime";
+import PrintShiftSummaryContent from "./PrintShiftSummaryContent";
 
 type Props = {board: PrintScheduleBoard; onSelect: (id: string) => void};
 
@@ -35,11 +36,12 @@ const mixLimitLabels: Record<PrintMixLimit, string> = {
 };
 
 export default function PrintAutoPlanSummary({
+  warehouseId,
   open,
   board,
   onSelect,
   onClose,
-}: Props & {open: boolean; onClose: () => void}) {
+}: Props & {warehouseId: string; open: boolean; onClose: () => void}) {
   const titleId = useId();
   const [shown, release] = useRetainedValue(open ? true : null);
   useBackClosable(open, onClose);
@@ -56,16 +58,18 @@ export default function PrintAutoPlanSummary({
         paper: {sx: {pointerEvents: open ? undefined : "none"}},
       }}
     >
-      <DialogTitle id={titleId}>Следующая смена</DialogTitle>
+      <DialogTitle id={titleId}>Сводка смены</DialogTitle>
       <DialogContent>
         {shown && (
-          <SummaryContent
-            board={board}
-            onSelect={(id) => {
-              onSelect(id);
-              onClose();
-            }}
-          />
+          <PrintShiftSummaryContent warehouseId={warehouseId} board={board}>
+            <SummaryContent
+              board={board}
+              onSelect={(id) => {
+                onSelect(id);
+                onClose();
+              }}
+            />
+          </PrintShiftSummaryContent>
         )}
       </DialogContent>
       <DialogActions>

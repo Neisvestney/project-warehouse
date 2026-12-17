@@ -17,6 +17,8 @@
 
 Модуль работает внутри `ProjectWarehouse.Server`. Сервер читает переключатель `Features:PrintPlanning:Enabled` при запуске и считает модуль выключенным, если настройка отсутствует. Для конкретной среды параметры можно задать в `appsettings.<Environment>.json` или переменными окружения `Features__PrintPlanning__Enabled` и `Features__PrintPlanning__ReceiptTag`. Docker Compose передаёт эти переменные в окружение контейнера. Изменения применяются после перезапуска сервера.
 
+Норматив передачи G-code задаёт `Features:PrintPlanning:GCodeTransferBytesPerMinute`. Значение по умолчанию — 12 000 000 байт в минуту. Допустимо положительное целое число. В Docker Compose параметр можно переопределить переменной `Features__PrintPlanning__GCodeTransferBytesPerMinute`.
+
 ```json
 {
   "Features": {

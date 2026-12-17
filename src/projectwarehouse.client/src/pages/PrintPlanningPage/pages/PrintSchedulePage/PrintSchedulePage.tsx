@@ -308,14 +308,15 @@ function WarehouseSchedule({
   });
 
   function refreshSchedule() {
-    void client.invalidateQueries({queryKey: byOperation("printSchedulesGet", {path})});
+    return client.invalidateQueries({queryKey: byOperation("printSchedulesGet", {path})});
   }
 
   function invalidateSchedules() {
-    refreshSchedule();
+    const refresh = refreshSchedule();
     void client.invalidateQueries({queryKey: byOperation("printRunsGetAll")});
     void client.invalidateQueries({queryKey: byOperation("printRunsGetById")});
     void client.invalidateQueries({queryKey: byOperation("printDemandsGetPlan")});
+    return refresh;
   }
 
   function buildPreview(move: MovePrintScheduleRunRequest) {
@@ -395,10 +396,11 @@ function WarehouseSchedule({
   );
   const operatorTasks = (
     <PrintOperatorTasks
-      key="operatorTasks"
+      key={`operatorTasks:${warehouseId}`}
       warehouseId={warehouseId}
       board={actual}
       startsPaused={startsPaused}
+      onRefresh={invalidateSchedules}
       onAction={(task) => {
         if (task.kind === "start" && startsPaused) return;
         const row = actual.runs.find((row) => row.run.id === task.id);
@@ -447,12 +449,13 @@ function WarehouseSchedule({
               </Tooltip>
             )}
             <Button variant="outlined" size="small" onClick={() => setSummaryOpen(true)}>
-              Сводка след. смены
+              Сводка смены
             </Button>
           </>,
           scheduleActions,
         )}
       <PrintAutoPlanSummary
+        warehouseId={warehouseId}
         open={summaryOpen}
         board={actual}
         onClose={() => setSummaryOpen(false)}

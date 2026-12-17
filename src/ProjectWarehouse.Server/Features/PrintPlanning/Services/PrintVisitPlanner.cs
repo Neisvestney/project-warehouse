@@ -1,0 +1,589 @@
+using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Models;
+
+namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
+
+internal sealed record PrintVisitFile(string Sha256, long Bytes);
+internal sealed record PrintVisitProfile(int ReserveMinutes, int VisitCost, int MixDeviationCost,
+    int OperatorMinuteCost = 0);
+
+internal sealed record PrintVisitInput(PrintVisitWindow Window,
+    IReadOnlyDictionary<Guid, int> PreparationMinutes,
+    IReadOnlyDictionary<Guid, PrintVisitFile> Files,
+    IReadOnlyList<PrintVersionCandidate> Versions,
+    IReadOnlyDictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> Recipes,
+    IReadOnlyDictionary<Guid, long> Stock, IReadOnlyList<WarehousePrintMixItem> Mix,
+    IReadOnlyDictionary<Guid, decimal> Carry, PrintVisitProfile Profile)
+{
+    internal IReadOnlyDictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> OnBeds { get; init; } =
+        new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>>();
+    internal PrintDemandService.ScheduleSource? DemandSource { get; init; }
+    internal IReadOnlyList<PrintPartSupply> ExpectedParts { get; init; } = [];
+    internal IReadOnlyDictionary<Guid, Guid> BedRunIds { get; init; } = new Dictionary<Guid, Guid>();
+    internal IReadOnlySet<Guid> ShiftMixRuns { get; init; } = new HashSet<Guid>();
+}
+
+internal sealed record PrintVisitCoverage(IReadOnlyDictionary<Guid, int> HandledInShift,
+    IReadOnlyDictionary<Guid, int> Projected, long AllocatedUnits);
+
+internal sealed record PrintVisitPlan(IReadOnlyList<PrintVisitForecast> Visits,
+    IReadOnlyDictionary<Guid, long> RemovedKits, IReadOnlyDictionary<Guid, long> ProjectedKits,
+    IReadOnlyDictionary<Guid, long> LeftoverParts, IReadOnlyDictionary<Guid, long> RemovedParts,
+    TimeSpan Slack, decimal Score, PrintVisitCoverage? DemandCoverage)
+{
+    internal PrintVisitPickup? Pickup { get; init; }
+    internal decimal LaborMinutes { get; init; }
+}
+
+internal sealed class PrintVisitPlanner(PrintVisitInput input)
+{
+    internal IReadOnlyDictionary<Guid, long> OpeningKits { get; } = PrintVisitMix.OpeningKits(input);
+    private readonly Dictionary<Guid, PrintVersionCandidate> versions = input.Versions
+        .Where(v => input.Files.ContainsKey(v.Id))
+        .Select(v => v with { Printers = v.Printers.Where(p => input.Window.ReadyAt.ContainsKey(p.Id))
+            .OrderBy(p => p.Id).ToArray() })
+        .Where(v => v.Printers.Count > 0).ToDictionary(v => v.Id);
+    private readonly WarehousePrintMixItem[] products = input.Mix
+        .Where(row => row.Percent > 0 && input.Recipes.GetValueOrDefault(row.CatalogItemId)?.Count > 0)
+        .OrderBy(row => row.CatalogItemId).ToArray();
+    private readonly PrintVisitDemand? demand = input.DemandSource is { Demands.Count: > 0 } source
+        ? new(source, input.Stock, input.ExpectedParts) : null;
+    private readonly Dictionary<Guid, long> expectedParts = input.ExpectedParts
+        .Where(p => !p.IsUnconfirmed && p.AvailableOn != DateOnly.MaxValue)
+        .GroupBy(p => p.PartId).ToDictionary(g => g.Key, g => g.Sum(p => p.Quantity));
+    private readonly PrintDemandDto[] priorities = input.DemandSource?.Demands.Select(d => d.Demand)
+        .OrderByDescending(d => d.Priority).ThenBy(d => d.DueDate).ThenBy(d => d.CreatedAt).ThenBy(d => d.Id)
+        .ToArray() ?? [];
+
+    internal PrintVisitPlan Build()
+    {
+        if (!input.Window.CanClearBeds())
+            throw new PrintVisitSnapshotException("Occupied beds cannot be cleared within the attended shift.");
+        return Search(input.Window, null, []);
+    }
+
+    internal PrintVisitPlan? StartReadyGroup(IReadOnlyList<PrintVisitForecast> pending, DateTime now,
+        IReadOnlySet<Guid> confirmedReady)
+    {
+        var window = input.Window;
+        if (pending.Count == 0 || now < window.Shift.Start || now >= window.Shift.End ||
+            now < window.OperatorFreeAt || pending[0].Cycles.Count == 0 ||
+            pending[0].Cycles.Any(c => !confirmedReady.Contains(c.Job.PrinterId) || c.Job.RunId.HasValue))
+            return null;
+
+        var jobs = Refresh(pending[0]);
+        var simulation = new PrintVisitSimulation(window with { OperatorFreeAt = now });
+        if (jobs is null || simulation.TryAppend(jobs, now, alreadyPresent: true) is not { } started)
+            return null;
+        return Search(simulation.RemainingWindow(), started, pending.Skip(1).ToArray());
+    }
+
+    internal PrintVisitPlan? ChangeEnd(IReadOnlyList<PrintVisitForecast> pending, bool firstCalled,
+        DateTime now, DateTime end)
+    {
+        var window = input.Window;
+        if (end <= now || end <= window.Shift.Start || end < window.OperatorFreeAt ||
+            end < window.GatewayFreeAt || window.Reservations.Any(r => r.End > end))
+            return null;
+        var updated = window with
+        {
+            Shift = window.Shift with { End = end },
+            OperatorFreeAt = now > window.OperatorFreeAt ? now : window.OperatorFreeAt
+        };
+        return new PrintVisitPlanner(input with { Window = updated }).Replan(pending, firstCalled);
+    }
+
+    internal PrintVisitPlan? Replan(IReadOnlyList<PrintVisitForecast> pending, bool firstCalled)
+    {
+        if (!input.Window.CanClearBeds())
+            return null;
+        if (!firstCalled)
+            return Search(input.Window, null, pending);
+        if (pending.Count == 0)
+            return null;
+
+        var simulation = new PrintVisitSimulation(input.Window);
+        var first = pending.First();
+        var jobs = Refresh(first);
+        if (jobs is null || simulation.TryAppend(jobs, first.NotifyAt) is not { } locked)
+            return null;
+        return Search(simulation.RemainingWindow(), locked, pending.Skip(1).ToArray());
+    }
+
+    private PrintVisitJob[]? Refresh(PrintVisitForecast visit)
+    {
+        var jobs = new List<PrintVisitJob>();
+        foreach (var cycle in visit.Cycles)
+        {
+            var job = cycle.Job;
+            if (!versions.TryGetValue(job.VersionId, out var version) ||
+                !version.Printers.Any(printer => printer.Id == job.PrinterId))
+                return null;
+            var file = input.Files[version.Id];
+            jobs.Add(new(job.PrinterId, file.Sha256, file.Bytes, input.PreparationMinutes[job.PrinterId],
+                version.DurationMinutes, version.Id, job.RunId, job.MixCatalogItemId));
+        }
+        return jobs.ToArray();
+    }
+
+    private PrintVisitPlan Search(PrintVisitWindow window, PrintVisitForecast? locked,
+        IReadOnlyList<PrintVisitForecast> pending)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(window.ServiceMinutes);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(window.OperatorCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(input.Profile.ReserveMinutes);
+        ArgumentOutOfRangeException.ThrowIfNegative(input.Profile.VisitCost);
+        ArgumentOutOfRangeException.ThrowIfNegative(input.Profile.MixDeviationCost);
+        ArgumentOutOfRangeException.ThrowIfNegative(input.Profile.OperatorMinuteCost);
+        var best = Evaluate(locked is null ? [] : [locked]);
+        if (versions.Count == 0 || products.Length == 0 && demand is null)
+            return best;
+
+        var candidates = versions.Values.Select(v => v with
+        {
+            Printers = v.Printers.Where(p => CanStart(window, v, p.Id)).ToArray()
+        }).Where(v => v.Printers.Count > 0).ToArray();
+        if (candidates.Length == 0)
+            return best;
+        var printers = candidates.SelectMany(v => v.Printers).Select(p => p.Id).Distinct().Count();
+        var minutes = (window.Shift.End - (window.OperatorFreeAt > window.Shift.Start
+            ? window.OperatorFreeAt : window.Shift.Start)).TotalMinutes;
+        if (minutes <= 0)
+            return best;
+        var serviceCapacity = window.ServiceMinutes == 0 ? double.PositiveInfinity :
+            Math.Floor(minutes / window.ServiceMinutes) * Math.Min(window.OperatorCount, printers);
+        var limit = (int)Math.Min(serviceCapacity,
+            printers * (1 + minutes / candidates.Min(v => v.DurationMinutes)));
+        var committed = best.ProjectedKits.Values.Sum() - OpeningKits.Values.Sum();
+        var carry = products.ToDictionary(p => p.CatalogItemId, p =>
+            input.Carry.GetValueOrDefault(p.CatalogItemId) + committed * (decimal)p.Percent / 100
+            - best.ProjectedKits[p.CatalogItemId] + OpeningKits.GetValueOrDefault(p.CatalogItemId));
+        var fixedJobs = locked?.Cycles.Select(c => versions[c.Job.VersionId]).ToArray() ?? [];
+        var expected = input.OnBeds.Values.Concat(fixedJobs.Select(v => v.Output)).SelectMany(parts => parts).ToArray();
+        var priority = demand?.Propose(candidates, expected, limit) ?? [];
+        var stock = best.LeftoverParts.ToDictionary();
+        if (priority.Count > 0)
+        {
+            var ledger = demand!.CreateLedger();
+            var incoming = expected.GroupBy(p => p.PartId).ToDictionary(g => g.Key, g => g.Sum(p => (long)p.Quantity));
+            ledger.Allocate(incoming);
+            var output = priority.SelectMany(v => v.Output).GroupBy(p => p.PartId)
+                .ToDictionary(g => g.Key, g => g.Sum(p => (long)p.Quantity));
+            ledger.Allocate(output);
+            foreach (var (id, value) in output)
+                stock[id] = stock.GetValueOrDefault(id) + value;
+            var extra = products.ToDictionary(p => p.CatalogItemId,
+                p => PrintVisitMix.ConsumeKits(input.Recipes[p.CatalogItemId], stock));
+            var total = extra.Values.Sum();
+            foreach (var product in products)
+                carry[product.CatalogItemId] += total * (decimal)product.Percent / 100 - extra[product.CatalogItemId];
+        }
+        var pool = priority.Concat(PrintVisitMix.Build(candidates, input.Recipes, stock, products,
+            carry, limit - priority.Count)).ToList();
+        if (pending.Count > 0)
+        {
+            var replay = new PrintVisitSimulation(window);
+            var kept = best.Visits.ToList();
+            var allowed = pool.CountBy(v => (v.Id, v.MixCatalogItemId)).ToDictionary();
+            foreach (var visit in pending)
+            {
+                var jobs = Refresh(visit);
+                if (jobs is null || jobs.Any(job => !allowed.ContainsKey((job.VersionId, job.MixCatalogItemId)) ||
+                        --allowed[(job.VersionId, job.MixCatalogItemId)] < 0)
+                    || replay.TryAppend(jobs) is not { } next)
+                    break;
+                kept.Add(next);
+            }
+            var existing = Evaluate(kept);
+            if (Better(existing, best))
+                best = existing;
+        }
+        for (var count = pool.Count; count > 0; count--)
+        {
+            var sorted = pool.Take(count).OrderBy(v => v.DurationMinutes).ToArray();
+            var day = Math.Max(0, count - printers);
+            if (sorted.Take(day).Sum(v => (long)v.DurationMinutes) > minutes * printers)
+                continue;
+            if (demand is null && UpperBound([.. sorted, .. fixedJobs]) <= best.Score)
+                break;
+            if (priority.Count > 0)
+                sorted = pool.Take(count).ToArray();
+            else
+                Array.Reverse(sorted, day, count - day);
+            var candidate = Optimize(window, locked, sorted, printers);
+            if (candidate is not null && (Better(candidate, best) || best.Visits.Count == 0 && best.Pickup is null))
+                best = candidate;
+        }
+        return best;
+    }
+
+    private bool Better(PrintVisitPlan candidate, PrintVisitPlan current)
+    {
+        if (candidate.DemandCoverage is { } next && current.DemandCoverage is { } previous)
+        {
+            var date = PrintSchedulePlanner.LocalDate(input.Window.Shift.End, input.DemandSource!.Zone);
+            foreach (var row in priorities)
+            {
+                if (row.DueDate <= date)
+                {
+                    var ready = next.HandledInShift.GetValueOrDefault(row.Id)
+                        .CompareTo(previous.HandledInShift.GetValueOrDefault(row.Id));
+                    if (ready != 0)
+                        return ready > 0;
+                }
+                var projected = next.Projected.GetValueOrDefault(row.Id)
+                    .CompareTo(previous.Projected.GetValueOrDefault(row.Id));
+                if (projected != 0)
+                    return projected > 0;
+            }
+            if (next.AllocatedUnits != previous.AllocatedUnits)
+                return next.AllocatedUnits > previous.AllocatedUnits;
+        }
+        return candidate.Score > current.Score;
+    }
+
+    private PrintVisitPlan? Optimize(PrintVisitWindow window, PrintVisitForecast? locked,
+        PrintVersionCandidate[] sorted, int printers)
+    {
+        var count = sorted.Length;
+        var random = new Random(count);
+        PrintVisitPlan? local = null;
+        var order = sorted;
+        int[] sizes = [];
+        for (var width = Math.Min(printers, count); width > 0; width--)
+        {
+            var groups = Enumerable.Range(0, (count + width - 1) / width)
+                .Select(i => Math.Min(width, count - i * width)).ToArray();
+            TryCandidate(sorted, groups);
+            if (count > printers && printers % width != 0)
+            {
+                var waves = new List<int>();
+                for (var left = count; left > 0; left -= printers)
+                {
+                    var wave = Math.Min(printers, left);
+                    while (wave > width)
+                    {
+                        waves.Add(width);
+                        wave -= width;
+                    }
+                    waves.Add(wave);
+                }
+                TryCandidate(sorted, waves.ToArray());
+            }
+        }
+
+        if (local is null)
+            return null;
+        for (var i = sizes.Length - 1; i > 0; i--)
+        {
+            if (sizes[i - 1] + sizes[i] > printers)
+                continue;
+            var merged = sizes.ToList();
+            merged[i - 1] += merged[i];
+            merged.RemoveAt(i);
+            TryCandidate(order, merged.ToArray());
+        }
+        for (var step = 0; step < 96; step++)
+        {
+            var jobs = order.ToArray();
+            var groups = sizes.ToList();
+            var index = random.Next(groups.Count);
+            if (step % 3 == 0 && groups.Count > 1)
+            {
+                index = Math.Min(index, groups.Count - 2);
+                var total = groups[index] + groups[index + 1];
+                var first = random.Next(Math.Max(1, total - printers), Math.Min(printers, total) + 1);
+                groups[index] = first;
+                if (first == total)
+                    groups.RemoveAt(index + 1);
+                else
+                    groups[index + 1] = total - first;
+            }
+            else if (step % 3 == 1 && groups[index] > 1)
+            {
+                var split = random.Next(1, groups[index]);
+                groups[index] -= split;
+                groups.Insert(index, split);
+            }
+            else
+            {
+                var a = random.Next(count);
+                var b = random.Next(count);
+                (jobs[a], jobs[b]) = (jobs[b], jobs[a]);
+            }
+            TryCandidate(jobs, groups.ToArray());
+        }
+        for (var i = 1; i < sizes.Length; i++)
+        {
+            var pair = sizes[i - 1] + sizes[i];
+            for (var left = Math.Max(1, pair - printers); left < pair && left <= printers; left++)
+            {
+                if (left == sizes[i - 1])
+                    continue;
+                var adjusted = sizes.ToArray();
+                adjusted[i - 1] = left;
+                adjusted[i] = pair - left;
+                TryCandidate(order, adjusted);
+            }
+            if (pair <= printers)
+            {
+                var merged = sizes.ToList();
+                merged[i - 1] = pair;
+                merged.RemoveAt(i);
+                TryCandidate(order, merged.ToArray());
+            }
+        }
+
+        void TryCandidate(PrintVersionCandidate[] jobs, int[] groups)
+        {
+            var visits = Schedule(window, jobs, groups);
+            if (visits is null)
+                return;
+            if (locked is not null)
+                visits.Insert(0, locked);
+            var plan = Evaluate(visits);
+            if (local is not null && !Better(plan, local))
+                return;
+            local = plan;
+            order = jobs;
+            sizes = groups;
+        }
+        return local;
+    }
+
+    private bool CanStart(PrintVisitWindow window, PrintVersionCandidate version, Guid printerId)
+    {
+        var file = input.Files[version.Id];
+        var job = new PrintVisitJob(printerId, file.Sha256, file.Bytes,
+            input.PreparationMinutes[printerId], version.DurationMinutes, version.Id);
+        return new PrintVisitSimulation(window).TryAppend([job]) is not null;
+    }
+
+    private decimal UpperBound(PrintVersionCandidate[] jobs)
+    {
+        var parts = input.Stock.ToDictionary();
+        foreach (var (id, quantity) in expectedParts)
+            parts[id] = parts.GetValueOrDefault(id) + quantity;
+        foreach (var output in jobs.Select(job => job.Output).Concat(input.OnBeds.Values))
+            foreach (var part in output)
+                parts[part.PartId] = parts.GetValueOrDefault(part.PartId) + part.Quantity;
+        var kits = products.Sum(p => (decimal)PrintVisitMix.CountKits(input.Recipes[p.CatalogItemId], parts));
+        return kits * 120 + jobs.Length * 5m + jobs.Sum(job => (decimal)job.DurationMinutes) / 100;
+    }
+
+    private List<PrintVisitForecast>? Schedule(PrintVisitWindow window, PrintVersionCandidate[] jobs, int[] sizes)
+    {
+        var simulation = new PrintVisitSimulation(window);
+        var visits = new List<PrintVisitForecast>(sizes.Length);
+        var offset = 0;
+        var used = new HashSet<Guid>();
+        foreach (var size in sizes)
+        {
+            used.Clear();
+            var group = new PrintVisitJob[size];
+            for (var i = 0; i < size; i++)
+            {
+                var version = jobs[offset++];
+                var file = input.Files[version.Id];
+                Guid? selected = null;
+                foreach (var printer in version.Printers)
+                {
+                    if (used.Contains(printer.Id))
+                        continue;
+                    if (selected is not { } current || simulation.ReadyAt(printer.Id) < simulation.ReadyAt(current) ||
+                        simulation.ReadyAt(printer.Id) == simulation.ReadyAt(current) &&
+                        simulation.Cached(printer.Id, file.Sha256) && !simulation.Cached(current, file.Sha256))
+                        selected = printer.Id;
+                }
+                if (selected is not { } id)
+                    return null;
+                used.Add(id);
+                group[i] = new(id, file.Sha256, file.Bytes, input.PreparationMinutes[id],
+                    version.DurationMinutes, version.Id, MixCatalogItemId: version.MixCatalogItemId);
+            }
+            if (simulation.TryAppend(group) is not { } visit)
+                return null;
+            visits.Add(visit);
+        }
+        return visits;
+    }
+
+    private PrintVisitPickup? FindPickup(IReadOnlyList<PrintVisitForecast> visits,
+        Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> beds, Dictionary<Guid, long> missing)
+    {
+        if (missing.Count == 0 || beds.Count == 0)
+            return null;
+        var window = input.Window;
+        var ready = window.ReadyAt.ToDictionary();
+        foreach (var visit in visits)
+            foreach (var cycle in visit.Cycles)
+                ready[cycle.Job.PrinterId] = cycle.FinishedAt;
+        var selected = new List<Guid>();
+        var notify = visits.Count == 0 ? window.OperatorFreeAt : visits[^1].ServiceEnd;
+        var end = notify;
+        foreach (var id in beds.Keys.OrderBy(id => ready[id]).ThenBy(id => id))
+        {
+            if (!beds[id].Any(p => missing.GetValueOrDefault(p.PartId) > 0))
+                continue;
+            var call = ready[id] > notify ? ready[id] : notify;
+            var duration = window.WalkMinutes + window.GroupMinutes(selected.Count + 1);
+            foreach (var reservation in window.Unavailable)
+                if (reservation.End > call && reservation.Start < call.AddMinutes(duration))
+                    call = reservation.End;
+            var finish = call.AddMinutes(duration);
+            var handled = window.HandledAt(finish);
+            if (handled > window.Shift.End)
+                break;
+            if (selected.Count > 0 && PrintSchedulePlanner.LocalDate(handled, input.DemandSource!.Zone) >
+                PrintSchedulePlanner.LocalDate(window.HandledAt(end), input.DemandSource.Zone))
+                break;
+            selected.Add(id);
+            foreach (var part in beds[id])
+                if (missing.ContainsKey(part.PartId))
+                    missing[part.PartId] -= part.Quantity;
+            notify = call;
+            end = finish;
+        }
+        return selected.Count == 0 ? null : new(notify, end, selected);
+    }
+
+    internal PrintVisitPlan Evaluate(IReadOnlyList<PrintVisitForecast> visits)
+    {
+        var parts = (demand?.FreeParts ?? input.Stock).ToDictionary();
+        var ledger = demand?.CreateLedger();
+        var handled = ledger?.Covered();
+        var beds = input.OnBeds.ToDictionary();
+        var finalDurations = new Dictionary<Guid, int>();
+        var kits = products.ToDictionary(p => p.CatalogItemId, _ => 0L);
+        Assemble();
+        foreach (var product in products)
+            kits[product.CatalogItemId] = 0;
+        var runs = 0;
+        var extraVisits = 0;
+        var extraLabor = 0m;
+        foreach (var visit in visits)
+        {
+            if (visit.BeforeBreak is { } removal)
+            {
+                Collect(removal);
+                extraVisits++;
+                extraLabor += input.Window.LaborMinutes(removal.Printers.Count, input.Window.WalkMinutes);
+            }
+            foreach (var cycle in visit.Cycles)
+            {
+                if (beds.TryGetValue(cycle.Job.PrinterId, out var previous))
+                    Add(previous);
+                beds[cycle.Job.PrinterId] = versions[cycle.Job.VersionId].Output;
+                finalDurations[cycle.Job.PrinterId] = cycle.Job.DurationMinutes;
+                runs++;
+            }
+            Assemble();
+            RecordHandled(visit.ServiceEnd);
+        }
+        PrintVisitPickup? pickup;
+        if (input.Window.AllowUnattendedPrinting)
+            pickup = ledger is null ? null : FindPickup(visits, beds, ledger.Missing());
+        else
+        {
+            var window = input.Window;
+            var ready = window.OccupiedBeds.Where(window.ReadyAt.ContainsKey)
+                .ToDictionary(id => id, id => window.ReadyAt[id]);
+            foreach (var visit in visits)
+            {
+                if (visit.BeforeBreak is not null)
+                    ready.Clear();
+                foreach (var cycle in visit.Cycles)
+                    ready[cycle.Job.PrinterId] = cycle.FinishedAt;
+            }
+            pickup = window.FinalRemoval(ready, visits.Count == 0 ? window.OperatorFreeAt : visits[^1].ServiceEnd);
+        }
+        if (pickup is not null)
+            Collect(pickup);
+
+        void Collect(PrintVisitPickup removal)
+        {
+            foreach (var id in removal.Printers)
+            {
+                if (beds.Remove(id, out var output))
+                    Add(output);
+                finalDurations.Remove(id);
+            }
+            Assemble();
+            RecordHandled(removal.ServiceEnd);
+        }
+        var removed = kits.ToDictionary();
+        var removedParts = parts.ToDictionary();
+        foreach (var job in beds.Values)
+            Add(job);
+        Assemble(includeExpected: true);
+        var total = kits.Values.Sum();
+        var shiftTotal = total - OpeningKits.Values.Sum();
+        var deviation = products.Sum(p => Math.Abs(kits[p.CatalogItemId] - OpeningKits.GetValueOrDefault(p.CatalogItemId) -
+            shiftTotal * (decimal)p.Percent / 100 - input.Carry.GetValueOrDefault(p.CatalogItemId)));
+        var end = visits.Count == 0 ? input.Window.OperatorFreeAt : visits[^1].Cycles[^1].PreparationAt;
+        if (end < input.Window.Shift.Start)
+            end = input.Window.Shift.Start;
+        if (end < input.Window.GatewayFreeAt)
+            end = input.Window.GatewayFreeAt;
+        foreach (var reservation in input.Window.Reservations)
+            if (reservation.End > end)
+                end = reservation.End;
+        if (pickup is not null && pickup.ServiceEnd > end)
+            end = pickup.ServiceEnd;
+        var slack = input.Window.Shift.End - end;
+        foreach (var gap in input.Window.Breaks)
+            if (end < gap.End && gap.Start < input.Window.Shift.End)
+                slack -= (gap.End < input.Window.Shift.End ? gap.End : input.Window.Shift.End) -
+                    (gap.Start > end ? gap.Start : end);
+        var reserveUsed = Math.Max(0, input.Profile.ReserveMinutes - (decimal)slack.TotalMinutes);
+        var count = extraVisits + visits.Count + (pickup is null ? 0 : 1);
+        var labor = extraLabor + visits.Sum(v => input.Window.LaborMinutes(v.Cycles.Count, (decimal)(v.ArrivalAt - v.NotifyAt).TotalMinutes))
+            + (pickup is null ? 0 : input.Window.LaborMinutes(pickup.Printers.Count, input.Window.WalkMinutes));
+        var score = total * 100m + removed.Values.Sum() * 20m + runs * 5m
+            + finalDurations.Values.Sum(minutes => (decimal)minutes) / 100
+            - count * (decimal)input.Profile.VisitCost - deviation * input.Profile.MixDeviationCost
+            - reserveUsed * 10m - labor * input.Profile.OperatorMinuteCost;
+        var coverage = ledger is null ? null : new PrintVisitCoverage(handled!, ledger.Covered(), ledger.AllocatedUnits);
+        return new(visits, removed, kits, parts, removedParts, slack, score, coverage)
+        {
+            Pickup = pickup, LaborMinutes = labor
+        };
+
+        void RecordHandled(DateTime endAt)
+        {
+            if (ledger is null)
+                return;
+            var at = input.Window.HandledAt(endAt);
+            if (at > input.Window.Shift.End)
+                return;
+            var date = PrintSchedulePlanner.LocalDate(at, input.DemandSource!.Zone);
+            var covered = ledger.Covered();
+            handled = priorities.ToDictionary(d => d.Id, d =>
+                (d.DueDate >= date ? covered : handled!).GetValueOrDefault(d.Id));
+        }
+
+        void Add(IReadOnlyList<PrintPartQuantityDto> output)
+        {
+            foreach (var part in output)
+                parts[part.PartId] = parts.GetValueOrDefault(part.PartId) + part.Quantity;
+        }
+
+        void Assemble(bool includeExpected = false)
+        {
+            ledger?.Allocate(parts);
+            if (includeExpected)
+                foreach (var (id, quantity) in demand?.RemainingExpected ?? expectedParts)
+                    parts[id] = parts.GetValueOrDefault(id) + quantity;
+            foreach (var product in products)
+            {
+                var recipe = input.Recipes[product.CatalogItemId];
+                var count = PrintVisitMix.CountKits(recipe, parts);
+                if (count == 0)
+                    continue;
+                kits[product.CatalogItemId] += count;
+                foreach (var part in recipe)
+                    parts[part.PartId] -= (long)count * part.Quantity;
+            }
+        }
+    }
+}

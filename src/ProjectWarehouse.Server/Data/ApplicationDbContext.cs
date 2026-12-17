@@ -55,6 +55,8 @@ public class ApplicationDbContext : IdentityDbContext<
     public DbSet<PrintPlate> PrintPlates => Set<PrintPlate>();
     public DbSet<PrintPlateVersion> PrintPlateVersions => Set<PrintPlateVersion>();
     public DbSet<PrintRun> PrintRuns => Set<PrintRun>();
+    public DbSet<PrintShift> PrintShifts => Set<PrintShift>();
+    public DbSet<PrintShiftRevision> PrintShiftRevisions => Set<PrintShiftRevision>();
     public DbSet<PrintDemand> PrintDemands => Set<PrintDemand>();
     public DbSet<PrintPartStock> PrintPartStocks => Set<PrintPartStock>();
     public DbSet<PrintAssemblyRelease> PrintAssemblyReleases => Set<PrintAssemblyRelease>();
@@ -122,6 +124,9 @@ public class ApplicationDbContext : IdentityDbContext<
         builder.ApplyConfiguration<PrintPlateOutput>(printLibrary);
         builder.ApplyConfiguration<PrintPlatePrinter>(printLibrary);
         builder.ApplyConfiguration(new PrintRunConfiguration());
+        var shifts = new PrintShiftConfiguration();
+        builder.ApplyConfiguration<PrintShift>(shifts);
+        builder.ApplyConfiguration<PrintShiftRevision>(shifts);
         builder.ApplyConfiguration(new PrintDemandConfiguration());
         var printOutput = new PrintOutputConfiguration();
         builder.ApplyConfiguration<PrintRunOutput>(printOutput);

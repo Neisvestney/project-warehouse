@@ -68,6 +68,10 @@ public sealed record PrintOperatorTask(
     bool IsReady, bool CanAct, int? Quantity = null, Guid? DemandId = null)
 {
     public bool IsOutsideWarehouseHours { get; init; }
+    public string? GroupId { get; init; }
+    public bool IsGroupReady { get; init; }
+    public bool CanGroupConfirm { get; init; }
+    public bool CanGroupStart { get; init; }
 }
 
 public sealed record PrintScheduleBoard(
