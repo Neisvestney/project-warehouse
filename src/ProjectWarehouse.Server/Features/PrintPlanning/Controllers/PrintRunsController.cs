@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using ProjectWarehouse.Server.Controllers;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
@@ -31,6 +32,7 @@ public sealed class PrintRunsController(
     IFlashForgeRunService flashForge,
     IPrintOutputService output,
     IPrintGCodeService gCode,
+    IOptions<PrintPlanningOptions> planningOptions,
     IDataFileContentService fileContent,
     IEntityLockService locks,
     IRealtimeNotifier notifier,
@@ -130,8 +132,9 @@ public sealed class PrintRunsController(
     {
         if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct)) is { } denied)
             return denied;
-        if (!await db.PrintPrinters.AnyAsync(
-                printer => printer.Id == printerId && printer.WarehouseId == warehouseId && printer.IsActive, ct))
+        var printer = await db.PrintPrinters.SingleOrDefaultAsync(
+            candidate => candidate.Id == printerId && candidate.WarehouseId == warehouseId && candidate.IsActive, ct);
+        if (printer is null)
             return UnprocessableEntity("printerId", ErrorCode.PrintPrinterUnavailable,
                 "Choose an active printer from the warehouse of the print run.");
 
@@ -144,12 +147,20 @@ public sealed class PrintRunsController(
         if (plateId is { } plate)
             versions = versions.Where(version => version.PlateId == plate);
 
+        var managed = printer.Type == PrinterType.FlashForgeAdventurer5M && printer.GatewayId is not null;
+        var serial = printer.SerialNumber;
+        var bytesPerMinute = planningOptions.Value.GCodeTransferBytesPerMinute;
         return Ok(await versions.OrderBy(version => version.Plate.Name).ThenByDescending(version => version.Number)
             .ThenBy(version => version.Id)
             .Select(version => new PrintVersionOption(version.Id, version.Plate.Name, version.Number,
                 version.DurationMinutes!.Value, version.File.OriginalFileName,
                 version.Outputs.OrderBy(output => output.Part.Name).ThenBy(output => output.PartId)
-                    .Select(output => new PrintPartQuantityDto(output.PartId, output.Part.Name, output.Quantity)).ToList()))
+                    .Select(output => new PrintPartQuantityDto(output.PartId, output.Part.Name, output.Quantity)).ToList(),
+                version.GCodeMetadata,
+                !managed ? null :
+                db.PrinterGCodeFiles.Any(file => file.PrinterId == printerId &&
+                    file.PrinterSerialNumber == serial && file.Sha256 == version.Sha256) ? 0 :
+                (int)PrintVisitSimulation.TransferMinutes(version.File.SizeBytes, bytesPerMinute)))
             .ToPaginatedAsync(page, pageSize, ct));
     }
 
@@ -172,10 +183,10 @@ public sealed class PrintRunsController(
     }
 
     private async Task<IActionResult> CreateAsync(Guid warehouseId, UpdatePrintRunAssignmentRequest request,
-        CancellationToken ct, string? uploadedGCodeSha256 = null)
+        CancellationToken ct, string? uploadedGCodeSha256 = null, PrintGCodeMetadata? metadata = null)
     {
         var run = new PrintRun { Id = Guid.NewGuid(), WarehouseId = warehouseId, CreatedAt = DateTime.UtcNow };
-        if (await service.AssignAsync(run, request, ct, uploadedGCodeSha256) is { } error)
+        if (await service.AssignAsync(run, request, ct, uploadedGCodeSha256, metadata) is { } error)
             return Problem(error);
         await locks.LockAsync<Warehouse>(warehouseId, ct);
         db.PrintRuns.Add(run);
@@ -211,7 +222,7 @@ public sealed class PrintRunsController(
     {
         if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct)) is { } denied)
             return denied;
-        return await WithGCodeAsync(request, (assignment, hash) => CreateAsync(warehouseId, assignment, ct, hash), ct);
+        return await WithGCodeAsync(request, (assignment, hash, metadata) => CreateAsync(warehouseId, assignment, ct, hash, metadata), ct);
     }
 
     /// <summary>Replace a pending manual run's source with an uploaded G-code file.</summary>
@@ -231,10 +242,10 @@ public sealed class PrintRunsController(
         if (!await runs.AnyAsync(run => run.Id == id, ct))
             return NotFound(ErrorCode.PrintRunNotFound, "Print run not found.");
 
-        return await WithGCodeAsync(request, async (assignment, hash) =>
+        return await WithGCodeAsync(request, async (assignment, hash, metadata) =>
         {
             await locks.LockAsync<PrintRun>(id, ct);
-            return await MutateAsync(id, run => service.AssignAsync(run, assignment, ct, hash), ct);
+            return await MutateAsync(id, run => service.AssignAsync(run, assignment, ct, hash, metadata), ct);
         }, ct);
     }
 
@@ -257,24 +268,24 @@ public sealed class PrintRunsController(
     }
 
     private async Task<IActionResult> WithGCodeAsync(UploadPrintRunGCodeRequest request,
-        Func<UpdatePrintRunAssignmentRequest, string, Task<IActionResult>> mutate, CancellationToken ct)
+        Func<UpdatePrintRunAssignmentRequest, string, PrintGCodeMetadata?, Task<IActionResult>> mutate, CancellationToken ct)
     {
         // A failed attach leaves an unreferenced file for storage GC.
-        var (file, hash, problem) = await gCode.StoreAsync(request.File, GetCurrentUserId(), ct);
+        var (file, hash, metadata, problem) = await gCode.StoreAsync(request.File, GetCurrentUserId(), ct);
         if (problem is not null)
             return Problem(problem);
         var assignment = new UpdatePrintRunAssignmentRequest
         {
             PrinterId = request.PrinterId,
             GCodeFileId = file!.Id,
-            DurationMinutes = request.DurationMinutes,
+            DurationMinutes = request.DurationMinutes ?? metadata?.EstimateMinutes(),
             ManualPriority = request.ManualPriority,
         };
         var outbox = RealtimeOutbox.Open(HttpContext);
         IActionResult result;
         try
         {
-            result = await db.Database.ExecuteInTransactionAsync("print.run.attach_gcode", () => mutate(assignment, hash!), ct);
+            result = await db.Database.ExecuteInTransactionAsync("print.run.attach_gcode", () => mutate(assignment, hash!, metadata), ct);
         }
         catch (EntityLockedException)
         {

@@ -1,4 +1,5 @@
 using System.Text;
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using Xunit;
@@ -26,6 +27,26 @@ public sealed class FlashForgeResponseTests
     [InlineData(200, "invalid JSON")]
     public void RejectsRepliesThatCannotConfirmACommand(int status, string body) =>
         Assert.Null(FlashForgeResponse.Read(Result(status, body)));
+
+    [Theory]
+    [InlineData(200, "{\"code\":3}", true)]
+    [InlineData(200, "{\"code\":\"3\"}", true)]
+    [InlineData(200, "{\"code\":0}", false)]
+    [InlineData(200, "{\"code\":2}", false)]
+    [InlineData(404, "{\"code\":3}", false)]
+    [InlineData(502, "{\"code\":3}", false)]
+    [InlineData(200, "invalid JSON", false)]
+    public void OnlyAnExplicitPrinterReplyConfirmsAMissingFile(int status, string body, bool expected) =>
+        Assert.Equal(expected, FlashForgeResponse.Read(Result(status, body))?.ConfirmsMissingFile == true);
+
+    [Theory]
+    [InlineData("completed", PrintRunOutcome.Completed)]
+    [InlineData("cancel", PrintRunOutcome.Canceled)]
+    public void TerminalTelemetryCanOnlyResolveAConfirmedStart(string status, PrintRunOutcome outcome)
+    {
+        Assert.Null(FlashForgeRunService.ReadTerminalOutcome(status, startUnconfirmed: true));
+        Assert.Equal(outcome, FlashForgeRunService.ReadTerminalOutcome(status, startUnconfirmed: false));
+    }
 
     [Theory]
     [InlineData("35")]

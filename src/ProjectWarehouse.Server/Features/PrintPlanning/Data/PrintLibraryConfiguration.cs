@@ -45,6 +45,7 @@ public sealed class PrintLibraryConfiguration :
     {
         builder.ToTable("PrintPlateVersions", table => table.HasCheckConstraint(
             "CK_PrintPlateVersions_RetiredRequiresPublication", "\"RetiredAt\" IS NULL OR \"PublishedAt\" IS NOT NULL"));
+        builder.Property(version => version.GCodeMetadata).HasColumnType("jsonb");
         builder.Property(version => version.Sha256).HasMaxLength(64).IsFixedLength();
         builder.HasIndex(version => new { version.PlateId, version.Number }).IsUnique();
         builder.HasIndex(version => version.PlateId).IsUnique()

@@ -1,6 +1,7 @@
 import {useRef, useState} from "react";
 import {Alert, Button, Chip, Stack, Typography} from "@mui/material";
 import UploadFileIcon from "@mui/icons-material/UploadFile";
+import PrintGCodeMetadata from "@/features/printPlanning/PrintGCodeMetadata";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {useSnackbar} from "notistack";
 import {useParams} from "react-router";
@@ -437,6 +438,11 @@ function VersionRow({
           {version.fileName}
           {version.durationMinutes !== null && ` · ${version.durationMinutes} мин печати`}
         </Typography>
+        <PrintGCodeMetadata
+          metadata={version.gCodeMetadata}
+          durationMinutes={version.durationMinutes}
+          outputCount={version.outputs.reduce((sum, part) => sum + part.quantity, 0)}
+        />
         {!!version.outputs.length && (
           <Typography variant="body2">
             {version.outputs.map((part) => `${part.partName} × ${part.quantity}`).join(", ")}

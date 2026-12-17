@@ -87,16 +87,17 @@ internal sealed class FlashForgeMonitor(
             {
                 await using var scope = scopes.CreateAsyncScope();
                 var service = scope.ServiceProvider.GetRequiredService<IFlashForgeRunService>();
+                await using var jobLock = await PostgresAdvisoryLock.TryAcquireAsync(dataSource,
+                    "flashforge-start:", id.ToString("N"), ct);
                 if (pending)
                 {
-                    await using var jobLock = await PostgresAdvisoryLock.TryAcquireAsync(dataSource,
-                        "flashforge-start:", id.ToString("N"), ct);
                     if (jobLock is not null)
                         await service.ProcessStartAsync(id, startedAt, startedAt < _startedAt, ct);
                     return;
                 }
 
-                await service.PollAsync(id, ct);
+                if (jobLock is not null)
+                    await service.PollAsync(id, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

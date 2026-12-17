@@ -16,6 +16,7 @@ public sealed class PrintRun
     public Guid? GCodeFileId { get; set; }
     public DataFile? GCodeFile { get; set; }
     public string? GCodeSha256 { get; set; }
+    public PrintGCodeMetadata? GCodeMetadata { get; set; }
     public int? CustomDurationMinutes { get; set; }
     public PrintRunManualPriority ManualPriority { get; set; }
     public DateTime? AutoPlanShiftStartAt { get; set; }
@@ -35,6 +36,7 @@ public sealed class PrintRun
     public bool RemoteNeedsReview { get; set; }
     public bool RemotePrinterError { get; set; }
     public DateTime? ObservedPrintingAt { get; set; }
+    public int? ObservedCompletedPrintSeconds { get; set; }
     public PrintRunOutcome? Outcome { get; set; }
     public DateTime? EndedAt { get; set; }
     public DateTime? BedReleasedAt { get; set; }

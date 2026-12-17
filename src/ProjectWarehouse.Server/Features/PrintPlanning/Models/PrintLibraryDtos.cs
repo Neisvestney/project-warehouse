@@ -40,6 +40,7 @@ public sealed record PrintPlateVersionDto(
     string FileName,
     string Sha256,
     int? DurationMinutes,
+    PrintGCodeMetadata? GCodeMetadata,
     DateTime? PublishedAt,
     DateTime? RetiredAt,
     bool AnyPrinter,
@@ -48,7 +49,7 @@ public sealed record PrintPlateVersionDto(
 {
     public static PrintPlateVersionDto From(PrintPlateVersion version, IReadOnlySet<Guid>? visiblePrinters = null) =>
         new(version.Id, version.PlateId, version.Plate.Name, version.Number, version.File.OriginalFileName,
-            version.Sha256, version.DurationMinutes, version.PublishedAt, version.RetiredAt, version.AnyPrinter,
+            version.Sha256, version.DurationMinutes, version.GCodeMetadata, version.PublishedAt, version.RetiredAt, version.AnyPrinter,
             version.Outputs.OrderBy(output => output.Part.Name).ThenBy(output => output.PartId)
                 .Select(output => new PrintPartQuantityDto(output.PartId, output.Part.Name, output.Quantity)).ToList(),
             version.CompatiblePrinters
@@ -103,4 +104,5 @@ public sealed class SavePrintPlateVersionRequest
 }
 
 public sealed record PrintVersionOption(
-    Guid Id, string PlateName, int Number, int DurationMinutes, string FileName, IReadOnlyList<PrintPartQuantityDto> Outputs);
+    Guid Id, string PlateName, int Number, int DurationMinutes, string FileName, IReadOnlyList<PrintPartQuantityDto> Outputs,
+    PrintGCodeMetadata? GCodeMetadata, int? TransferMinutes);

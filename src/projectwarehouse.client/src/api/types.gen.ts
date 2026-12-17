@@ -3626,6 +3626,16 @@ export type PrinterStatusDto = {
 
 export type PrinterType = "unmanaged" | "flashForgeAdventurer5M";
 
+export type PrintGCodeMetadata = {
+  estimatedPrintSeconds: null | number;
+  filamentType: null | string;
+  filamentWeightGrams: null | number;
+  layerCount: null | number;
+  layerHeightMm: null | number;
+  profileName: null | string;
+  slicer: null | string;
+};
+
 export type PrintMixDto = {
   items: Array<PrintMixItemDto>;
 };
@@ -3715,6 +3725,7 @@ export type PrintPlateVersionDto = {
   fileName: string;
   sha256: string;
   durationMinutes: null | number;
+  gCodeMetadata: null | PrintGCodeMetadata;
   publishedAt: null | string;
   retiredAt: null | string;
   anyPrinter: boolean;
@@ -3786,6 +3797,7 @@ export type PrintRunDto = {
   remotePrinterError: boolean;
   operatorStartedAt?: null | string;
   observedPrintingAt?: null | string;
+  gCodeMetadata?: null | PrintGCodeMetadata;
   gCodeFileId?: null | string;
   manualPriority: PrintRunManualPriority;
   autoPlanShiftStartAt?: null | string;
@@ -4005,6 +4017,8 @@ export type PrintVersionOption = {
   durationMinutes: number;
   fileName: string;
   outputs: Array<PrintPartQuantityDto>;
+  gCodeMetadata: null | PrintGCodeMetadata;
+  transferMinutes: null | number;
 };
 
 export type PrintWarehouseOption = {

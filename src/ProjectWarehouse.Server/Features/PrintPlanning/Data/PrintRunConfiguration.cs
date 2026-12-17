@@ -12,6 +12,7 @@ public sealed class PrintRunConfiguration : IEntityTypeConfiguration<PrintRun>
         builder.HasOne(run => run.Printer).WithMany().OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(run => run.PlateVersion).WithMany().OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(run => run.GCodeFile).WithMany().OnDelete(DeleteBehavior.Restrict);
+        builder.Property(run => run.GCodeMetadata).HasColumnType("jsonb");
         builder.Property(run => run.GCodeSha256).HasMaxLength(64);
         builder.HasMany(run => run.ActualOutputs).WithOne().HasForeignKey(output => output.RunId);
         builder.Property(run => run.RemoteFileName).HasMaxLength(73);

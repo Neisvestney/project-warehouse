@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 using ProjectWarehouse.Server.Models;
 
 #nullable disable
@@ -2844,6 +2845,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<Guid>("FileId")
                         .HasColumnType("uuid");
 
+                    b.Property<PrintGCodeMetadata>("GCodeMetadata")
+                        .HasColumnType("jsonb");
+
                     b.Property<int>("Number")
                         .HasColumnType("integer");
 
@@ -2940,6 +2944,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<Guid?>("GCodeFileId")
                         .HasColumnType("uuid");
 
+                    b.Property<PrintGCodeMetadata>("GCodeMetadata")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("GCodeSha256")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -2951,6 +2958,9 @@ namespace ProjectWarehouse.Server.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<int>("ManualPriority")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("ObservedCompletedPrintSeconds")
                         .HasColumnType("integer");
 
                     b.Property<DateTime?>("ObservedPrintingAt")
@@ -3185,6 +3195,33 @@ namespace ProjectWarehouse.Server.Migrations
                     b.HasIndex("WarehouseId");
 
                     b.ToTable("PrintPrinters");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrinterGCodeFile", b =>
+                {
+                    b.Property<Guid>("PrinterId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("PrinterSerialNumber")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("Sha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("LastUsedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("UploadedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("PrinterId", "PrinterSerialNumber", "Sha256");
+
+                    b.ToTable("PrinterGCodeFiles");
                 });
 
             modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.WarehouseGateway", b =>
@@ -4736,6 +4773,15 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Navigation("Gateway");
 
                     b.Navigation("Warehouse");
+                });
+
+            modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.PrinterGCodeFile", b =>
+                {
+                    b.HasOne("ProjectWarehouse.Server.Features.PrintPlanning.Domain.Printer", null)
+                        .WithMany()
+                        .HasForeignKey("PrinterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ProjectWarehouse.Server.Features.PrintPlanning.Domain.WarehouseGateway", b =>

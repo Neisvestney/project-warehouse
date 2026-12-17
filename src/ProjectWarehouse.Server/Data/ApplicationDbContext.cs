@@ -49,6 +49,7 @@ public class ApplicationDbContext : IdentityDbContext<
 
     public DbSet<Warehouse> Warehouses => Set<Warehouse>();
     public DbSet<Printer> PrintPrinters => Set<Printer>();
+    public DbSet<PrinterGCodeFile> PrinterGCodeFiles => Set<PrinterGCodeFile>();
     public DbSet<WarehouseGateway> WarehouseGateways => Set<WarehouseGateway>();
     public DbSet<PrintPart> PrintParts => Set<PrintPart>();
     public DbSet<PrintProductRecipe> PrintProductRecipes => Set<PrintProductRecipe>();
@@ -124,6 +125,13 @@ public class ApplicationDbContext : IdentityDbContext<
         builder.ApplyConfiguration<PrintPlateOutput>(printLibrary);
         builder.ApplyConfiguration<PrintPlatePrinter>(printLibrary);
         builder.ApplyConfiguration(new PrintRunConfiguration());
+        builder.Entity<PrinterGCodeFile>(file =>
+        {
+            file.HasKey(entry => new { entry.PrinterId, entry.PrinterSerialNumber, entry.Sha256 });
+            file.Property(entry => entry.PrinterSerialNumber).HasMaxLength(128);
+            file.Property(entry => entry.Sha256).HasMaxLength(64);
+            file.HasOne<Printer>().WithMany().HasForeignKey(entry => entry.PrinterId);
+        });
         var shifts = new PrintShiftConfiguration();
         builder.ApplyConfiguration<PrintShift>(shifts);
         builder.ApplyConfiguration<PrintShiftRevision>(shifts);

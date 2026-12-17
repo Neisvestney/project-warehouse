@@ -11,7 +11,7 @@ public interface IPrintLibraryService
 
     Task<PrintPlateVersion?> LockVersionForEditAsync(Guid versionId, CancellationToken ct);
 
-    PrintPlateVersion CreateDraft(PrintPlate plate, DataFile file, string sha256);
+    PrintPlateVersion CreateDraft(PrintPlate plate, DataFile file, string sha256, PrintGCodeMetadata? metadata);
 
     Task<PrintPlateVersionDto> SetVersionRetiredAtAsync(PrintPlateVersion version, DateTime? retiredAt, CancellationToken ct);
 

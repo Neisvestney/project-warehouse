@@ -1327,6 +1327,7 @@ export type {
   PrintersUpdateResponse,
   PrintersUpdateResponses,
   PrinterType,
+  PrintGCodeMetadata,
   PrintMixDto,
   PrintMixItemDto,
   PrintMixLimit,

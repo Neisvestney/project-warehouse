@@ -20,6 +20,7 @@ import type {
   SavePrintPlateVersionRequest,
 } from "@/api/types.gen";
 import {FormTextField} from "@/components/form/FormTextField";
+import PrintGCodeMetadata from "@/features/printPlanning/PrintGCodeMetadata";
 import PrintPartQuantities from "@/features/printPlanning/PrintPartQuantities";
 import {
   toPrintPartQuantities,
@@ -79,6 +80,7 @@ export default function PrintVersionForm({version, busy, onClose, onSave}: Props
           <Typography color="text.secondary" sx={{overflowWrap: "anywhere"}}>
             {version.fileName}
           </Typography>
+          <PrintGCodeMetadata metadata={version.gCodeMetadata} />
           <FormTextField
             control={form.control}
             name="durationMinutes"

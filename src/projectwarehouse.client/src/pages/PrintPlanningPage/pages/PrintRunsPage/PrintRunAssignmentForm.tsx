@@ -25,6 +25,7 @@ import type {
   PrintVersionOption,
 } from "@/api/types.gen";
 import {FormTextField} from "@/components/form/FormTextField";
+import PrintGCodeMetadata from "@/features/printPlanning/PrintGCodeMetadata";
 import {
   printPlanningManage,
   printPlanningManageAssigned,
@@ -93,6 +94,8 @@ export default function PrintRunAssignmentForm({
               durationMinutes: run.durationMinutes,
               fileName: run.fileName,
               outputs: run.expectedOutputs,
+              gCodeMetadata: run.gCodeMetadata ?? null,
+              transferMinutes: null,
             }
           : (null as PrintVersionOption | null),
       source: (run
@@ -137,6 +140,9 @@ export default function PrintRunAssignmentForm({
     meta: {suppressGlobalError: true},
   });
   const {setApiError} = useRhfApiErrors(form);
+  const transferMinutes =
+    versions.data?.items.find(({id}) => id === version?.id)?.transferMinutes ??
+    version?.transferMinutes;
   const fieldError =
     form.formState.errors.warehouseId?.message ||
     form.formState.errors.printerId?.message ||
@@ -169,7 +175,10 @@ export default function PrintRunAssignmentForm({
               printerId: value.printerId.id,
               plateVersionId: value.source === "library" ? value.plateVersionId?.id : null,
               gCodeFileId: value.source === "file" && !file ? run?.gCodeFileId : null,
-              durationMinutes: value.source !== "library" ? Number(value.durationMinutes) : null,
+              durationMinutes:
+                value.source !== "library" && value.durationMinutes.trim()
+                  ? Number(value.durationMinutes)
+                  : null,
               manualPriority: value.manualPriority,
             },
             value.source === "file" ? file : null,
@@ -328,6 +337,18 @@ export default function PrintRunAssignmentForm({
               <Typography variant="body2" sx={{overflowWrap: "anywhere"}}>
                 {version.fileName} · {version.durationMinutes} мин
               </Typography>
+              {transferMinutes != null && (
+                <Typography variant="body2">
+                  {transferMinutes === 0
+                    ? "На принтере есть копия G-code"
+                    : `Передача G-code ≈ ${transferMinutes} мин без ожидания шлюза`}
+                </Typography>
+              )}
+              <PrintGCodeMetadata
+                metadata={version.gCodeMetadata}
+                durationMinutes={version.durationMinutes}
+                outputCount={version.outputs.reduce((sum, part) => sum + part.quantity, 0)}
+              />
               <Typography variant="body2">
                 {version.outputs.map((part) => `${part.partName} × ${part.quantity}`).join(", ")}
               </Typography>
@@ -358,6 +379,9 @@ export default function PrintRunAssignmentForm({
               <Typography variant="body2" sx={{overflowWrap: "anywhere"}}>
                 {file?.name ?? (run?.gCodeFileId ? run.fileName : "Файл не выбран")}
               </Typography>
+              {!file && run?.gCodeFileId && (
+                <PrintGCodeMetadata metadata={run.gCodeMetadata ?? null} />
+              )}
             </Stack>
           )}
           {source !== "library" && (
@@ -365,11 +389,13 @@ export default function PrintRunAssignmentForm({
               control={form.control}
               name="durationMinutes"
               label="Длительность печати, мин"
+              helperText={source === "file" && file ? "Пусто — взять оценку из G-code" : undefined}
               type="number"
               disabled={busy || pinned}
               slotProps={{htmlInput: {min: 1, max: 525600, step: 1}}}
               rules={{
                 validate: (value) => {
+                  if (source === "file" && file && value === "") return true;
                   const minutes = Number(value);
                   return (
                     (Number.isInteger(minutes) && minutes > 0 && minutes <= 525600) ||

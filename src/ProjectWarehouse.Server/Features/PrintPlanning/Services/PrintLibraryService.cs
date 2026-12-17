@@ -36,7 +36,7 @@ public sealed class PrintLibraryService(
         return await VersionsWithDetails().SingleOrDefaultAsync(version => version.Id == versionId, ct);
     }
 
-    public PrintPlateVersion CreateDraft(PrintPlate plate, DataFile file, string sha256)
+    public PrintPlateVersion CreateDraft(PrintPlate plate, DataFile file, string sha256, PrintGCodeMetadata? metadata)
     {
         var version = new PrintPlateVersion
         {
@@ -47,6 +47,8 @@ public sealed class PrintLibraryService(
             FileId = file.Id,
             File = file,
             Sha256 = sha256,
+            GCodeMetadata = metadata,
+            DurationMinutes = metadata?.EstimateMinutes(),
         };
         db.PrintPlateVersions.Add(version);
         return version;

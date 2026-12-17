@@ -226,7 +226,7 @@ public sealed class PrintPlatesController(
             return NotFound(ErrorCode.PrintPlateNotFound, "Print plate not found.");
 
         // A failed attach leaves an unreferenced file row that the storage GC can collect.
-        var (storedFile, sha256, error) = await gCode.StoreAsync(file, GetCurrentUserId(), ct);
+        var (storedFile, sha256, metadata, error) = await gCode.StoreAsync(file, GetCurrentUserId(), ct);
         if (error is not null)
             return Problem(error);
 
@@ -239,7 +239,7 @@ public sealed class PrintPlatesController(
                 if (plate is null)
                     return NotFound(ErrorCode.PrintPlateNotFound, "Print plate not found.");
 
-                var version = library.CreateDraft(plate, storedFile!, sha256!);
+                var version = library.CreateDraft(plate, storedFile!, sha256!, metadata);
                 await db.SaveChangesAsync(ct);
 
                 var dto = PrintPlateVersionDto.From(version);
@@ -311,7 +311,7 @@ public sealed class PrintPlatesController(
         if (source.PublishedAt is null)
             return Conflict(ErrorCode.PrintPlateVersionNotPublished, "Only published versions can be copied.");
 
-        var version = library.CreateDraft(source.Plate, source.File, source.Sha256);
+        var version = library.CreateDraft(source.Plate, source.File, source.Sha256, source.GCodeMetadata);
         if (await library.SetVersionParametersAsync(version, request, ct) is { } error)
             return Problem(error);
         await db.SaveChangesAsync(ct);

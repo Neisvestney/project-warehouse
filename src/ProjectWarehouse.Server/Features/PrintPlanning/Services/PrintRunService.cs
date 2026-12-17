@@ -12,7 +12,8 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService locks) : IPrintRunService
 {
     public async Task<AppProblemDetails?> AssignAsync(
-        PrintRun run, UpdatePrintRunAssignmentRequest request, CancellationToken ct, string? uploadedGCodeSha256 = null)
+        PrintRun run, UpdatePrintRunAssignmentRequest request, CancellationToken ct, string? uploadedGCodeSha256 = null,
+        PrintGCodeMetadata? metadata = null)
     {
         if (run.StartedAt is not null || run.Outcome is not null)
             return InvalidState("Only a pending print run can be reassigned.");
@@ -53,6 +54,8 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
         }
         run.PrinterId = printerId;
         run.PlateVersionId = versionId;
+        if (fileId != run.GCodeFileId)
+            run.GCodeMetadata = metadata;
         run.GCodeFileId = fileId;
         run.GCodeSha256 = fileId is null ? null : uploadedGCodeSha256 ?? run.GCodeSha256;
         run.CustomDurationMinutes = duration;

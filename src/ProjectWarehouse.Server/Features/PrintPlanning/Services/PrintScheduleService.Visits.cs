@@ -131,10 +131,18 @@ internal sealed partial class PrintScheduleService
             if (!files.TryGetValue(id, out var file) || file.Bytes <= 0 || string.IsNullOrWhiteSpace(file.Sha256))
                 throw new PrintVisitSnapshotException($"Missing file metadata for plate version {id}.");
 
+        var printerIds = source.LocalPrinters.Select(printer => printer.Id).ToArray();
+        var hashes = files.Values.Select(file => file.Sha256).Distinct().ToArray();
+        var cachedFiles = await (from file in db.PrinterGCodeFiles
+            join printer in db.PrintPrinters on file.PrinterId equals printer.Id
+            where printerIds.Contains(printer.Id) && hashes.Contains(file.Sha256) &&
+                printer.GatewayId != null && printer.SerialNumber == file.PrinterSerialNumber
+            select new { file.PrinterId, file.Sha256 }).ToListAsync(ct);
         var window = VisitWindow(shift, source.AsOf, source.Settings, source.LocalPrinters, source.External,
             source.LatestReleases, options.Value.GCodeTransferBytesPerMinute) with
         {
             Breaks = ShiftBreaks(source.Periods, shift),
+            CachedFiles = cachedFiles.Select(file => (file.PrinterId, file.Sha256)).ToArray(),
             OccupiedBeds = anchored.Where(p => p.Input.Run is { StartedAt: not null, BedReleasedAt: null } &&
                     earlier?.ExistingReleases.ContainsKey(p.Input.Run.Id) != true)
                 .Select(p => p.Input.Run.PrinterId).ToHashSet()

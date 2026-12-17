@@ -181,7 +181,7 @@ public sealed class PrintDemandService(
             .Select(row => new PrintPartSupply(row.ItemId, row.Quantity, today, null)).ToList();
         var runRows = supply.Where(row => row.Kind == SupplyKind.Run).ToList();
         var (assignedParts, printerLoad) = EstimateQueue(runRows, now, zone, settings, recentReleases);
-        var versions = await LoadCandidatesAsync(warehouseId, partIds, lockedPrinters, settings, ct);
+        var versions = await LoadCandidatesAsync(warehouseId, partIds, lockedPrinters, settings, now, ct);
         return new ScheduleSource(demands.Select(demand => new PrintDemandInput(demand.Row, demand.OpeningStock,
                 recipes.GetValueOrDefault(demand.Row.CatalogItemId) ?? [])).ToList(),
             incomingProducts, stock, freeParts, versions, printerLoad, assignedParts,
@@ -191,12 +191,13 @@ public sealed class PrintDemandService(
 
     private async Task<IReadOnlyList<PrintVersionCandidate>> LoadCandidatesAsync(
         Guid warehouseId, IReadOnlyCollection<Guid> partIds, IReadOnlyCollection<Guid>? lockedPrinters,
-        WarehousePrintSettings settings, CancellationToken ct)
+        WarehousePrintSettings settings, DateTime asOf, CancellationToken ct)
     {
         var printers = db.PrintPrinters.Where(printer => printer.WarehouseId == warehouseId && printer.IsActive);
         if (lockedPrinters is not null)
             printers = printers.Where(printer => lockedPrinters.Contains(printer.Id));
-        var active = await printers.Select(printer => new { printer.Id, printer.Name, printer.PreparationMinutes })
+        var active = await printers.Select(printer => new
+            { printer.Id, printer.Name, printer.PreparationMinutes, printer.Type })
             .ToListAsync(ct);
         if (active.Count == 0 || partIds.Count == 0)
             return [];
@@ -205,15 +206,21 @@ public sealed class PrintDemandService(
             .Where(version => version.Outputs.Any(output => partIds.Contains(output.PartId)))
             .Select(version => new
             {
-                version.Id, version.Plate.Name, version.Number, version.DurationMinutes, version.AnyPrinter,
+                version.Id, version.Plate.Name, version.Number, version.DurationMinutes, version.AnyPrinter, version.Sha256,
                 Output = version.Outputs.OrderBy(output => output.Part.Name).ThenBy(output => output.PartId)
                     .Select(output => new PrintPartQuantityDto(output.PartId, output.Part.Name, output.Quantity)).ToList(),
                 PrinterIds = version.CompatiblePrinters.Select(link => link.PrinterId).ToList(),
             }).ToListAsync(ct);
+        var history = await PrintDurationHistory.LoadAsync(db, warehouseId,
+            versions.Select(version => version.Sha256).Distinct().ToArray(), asOf, ct);
         return versions.Select(version =>
         {
             var duration = version.DurationMinutes!.Value;
-            var compatible = active.Where(printer => version.AnyPrinter || version.PrinterIds.Contains(printer.Id))
+            var available = active.Where(printer => version.AnyPrinter || version.PrinterIds.Contains(printer.Id)).ToList();
+            var models = available.Select(printer => printer.Type).Distinct().ToArray();
+            if (models.Length == 1 && history.TryGetValue((version.Sha256, models[0]), out var estimate))
+                duration = estimate;
+            var compatible = available
                 .Select(printer => new PrintDemandPrinter(printer.Id, printer.Name,
                     duration + settings.RemovalMinutes + settings.BetweenRunsMinutes +
                     PrintCycleTiming.Preparation(printer.PreparationMinutes, settings)))

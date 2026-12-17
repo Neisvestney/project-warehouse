@@ -22,6 +22,8 @@ internal sealed record FlashForgeDetail(string? Name, string? Status, string? Pr
 [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
 internal sealed record FlashForgeResponse(int? Code, FlashForgeDetail? Detail)
 {
+    public bool ConfirmsMissingFile => Code == 3;
+
     public static FlashForgeResponse? Read(GatewayHttpResult? result)
     {
         if (result?.StatusCode is not (>= 200 and < 300))

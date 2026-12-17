@@ -41,6 +41,7 @@ public sealed record PrintRunDto(
     public bool RemotePrinterError { get; init; }
     public DateTime? OperatorStartedAt { get; init; }
     public DateTime? ObservedPrintingAt { get; init; }
+    public PrintGCodeMetadata? GCodeMetadata { get; init; }
     public Guid? GCodeFileId { get; init; }
     public PrintRunManualPriority ManualPriority { get; init; }
     public DateTime? AutoPlanShiftStartAt { get; init; }
@@ -69,6 +70,7 @@ public sealed record PrintRunDto(
             RemotePrinterError = run.RemotePrinterError,
             OperatorStartedAt = run.OperatorStartedAt,
             ObservedPrintingAt = run.ObservedPrintingAt,
+            GCodeMetadata = run.PlateVersionId != null ? run.PlateVersion.GCodeMetadata : run.GCodeMetadata,
             GCodeFileId = run.GCodeFileId,
             ManualPriority = run.ManualPriority,
             AutoPlanShiftStartAt = run.AutoPlanShiftStartAt,
@@ -107,7 +109,7 @@ public sealed class UploadPrintRunGCodeRequest
 {
     public Guid PrinterId { get; init; }
     [Range(1, 525_600)]
-    public int DurationMinutes { get; init; }
+    public int? DurationMinutes { get; init; }
     public PrintRunManualPriority? ManualPriority { get; init; }
     public IFormFile? File { get; init; }
 }

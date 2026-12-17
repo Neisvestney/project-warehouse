@@ -22,6 +22,7 @@ public sealed class PrintPlateVersion
     public Guid FileId { get; set; }
     public DataFile File { get; set; } = null!;
     public string Sha256 { get; set; } = null!;
+    public PrintGCodeMetadata? GCodeMetadata { get; set; }
     public int? DurationMinutes { get; set; }
     public bool AnyPrinter { get; set; }
     public DateTime? PublishedAt { get; set; }
