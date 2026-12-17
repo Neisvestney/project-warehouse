@@ -12,6 +12,38 @@ public class PrintScheduleTests
     private static readonly Guid Warehouse = Guid.NewGuid();
 
     [Fact]
+    public void ReleasedRunKeepsItsInspectionGroupAcrossReplanning()
+    {
+        var run = Input(Printer, duration: 30, startedAt: At(1, 8)).Run with
+        {
+            Outcome = PrintRunOutcome.Completed,
+            BedReleasedAt = At(1, 10),
+            ReleaseGroupId = "visit-original",
+            ReleaseGroupNotifyAt = At(1, 9),
+        };
+
+        var group = PrintScheduleService.ResolveInspectionGroup(run, "visit-next", At(1, 11), null);
+        Assert.Equal("visit-original", group.Id);
+        Assert.Equal(At(1, 9), group.NotifyAt);
+        Assert.True(group.Ready);
+    }
+
+    [Fact]
+    public void LegacyInspectionWithoutPlanHasStableGroupAndNoInventedTime()
+    {
+        var run = Input(Printer, duration: 30, startedAt: At(1, 8)).Run with
+        {
+            Outcome = PrintRunOutcome.Completed,
+            BedReleasedAt = At(1, 10),
+        };
+
+        var group = PrintScheduleService.ResolveInspectionGroup(run, null, null, null);
+        Assert.Equal($"released-{run.Id}", group.Id);
+        Assert.Null(group.NotifyAt);
+        Assert.True(group.Ready);
+    }
+
+    [Fact]
     public void GroupReadinessRequiresActualOutcomeAndClearBedBeforeStart()
     {
         var outgoing = Input(Printer, duration: 30, startedAt: At(1, 8)).Run;

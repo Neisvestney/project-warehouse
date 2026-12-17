@@ -12,11 +12,12 @@ import {byOperation} from "@/utils/queryKeys";
 
 type Props = {
   run: PrintRunDto | null;
+  manual?: boolean;
   onClose: () => void;
   onInspected: (run: PrintRunDto) => void;
 };
 
-export default function PrintInspectionDialog({run, onClose, onInspected}: Props) {
+export default function PrintInspectionDialog({run, manual, onClose, onInspected}: Props) {
   const queryClient = useQueryClient();
   const mutation = useMutation({
     ...printRunsInspectMutation(),
@@ -42,6 +43,7 @@ export default function PrintInspectionDialog({run, onClose, onInspected}: Props
         <InspectionForm
           key={shown.id}
           run={shown}
+          initiallyManual={manual}
           busy={mutation.isPending}
           error={mutation.error ? extractErrorMessage(mutation.error) : undefined}
           onClose={close}
@@ -54,18 +56,21 @@ export default function PrintInspectionDialog({run, onClose, onInspected}: Props
 
 function InspectionForm({
   run,
+  initiallyManual,
   busy,
   error,
   onClose,
   onSave,
 }: {
   run: PrintRunDto;
+  initiallyManual?: boolean;
   busy: boolean;
   error?: string;
   onClose: () => void;
   onSave: (request: InspectPrintRunRequest) => void;
 }) {
-  const [manual, setManual] = useState(run.outcome !== "completed");
+  const [manual, setManual] = useState(initiallyManual || run.outcome !== "completed");
+  const releaseBed = run.bedReleasedAt === null;
   const form = useForm({
     defaultValues: {
       parts: run.expectedOutputs.map((part) => ({
@@ -85,6 +90,7 @@ function InspectionForm({
       onSubmit={form.handleSubmit(({parts}) =>
         onSave({
           allGood: false,
+          releaseBed,
           parts: parts.map((part) => ({
             ...part,
             goodCount: Number(part.goodCount),
@@ -145,7 +151,7 @@ function InspectionForm({
         </Button>
         {manual ? (
           <Button type="submit" variant="contained" loading={busy}>
-            Подтвердить выход
+            {releaseBed ? "Освободить стол и сохранить результат" : "Подтвердить выход"}
           </Button>
         ) : (
           <>
@@ -154,10 +160,10 @@ function InspectionForm({
             </Button>
             <Button
               variant="contained"
-              onClick={() => onSave({allGood: true, parts: []})}
+              onClick={() => onSave({allGood: true, releaseBed, parts: []})}
               loading={busy}
             >
-              Да, все годные
+              {releaseBed ? "Освободить стол и принять" : "Да, все годные"}
             </Button>
           </>
         )}

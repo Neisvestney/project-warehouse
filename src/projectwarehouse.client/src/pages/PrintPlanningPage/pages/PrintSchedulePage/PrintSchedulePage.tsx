@@ -230,7 +230,7 @@ function WarehouseSchedule({
   const [proposal, setProposal] = useState<Proposed | null>(null);
   const [showProposal, setShowProposal] = useState(true);
   const [action, setAction] = useState<CurrentAction | null>(null);
-  const [inspecting, setInspecting] = useState<PrintRunDto | null>(null);
+  const [inspecting, setInspecting] = useState<{run: PrintRunDto; manual: boolean} | null>(null);
   const scrolledKey = useRef<string | null>(null);
   useEffect(() => {
     if (!selectedId || !scrollKey || scrolledKey.current === scrollKey || !schedule.data) return;
@@ -401,11 +401,11 @@ function WarehouseSchedule({
       board={actual}
       startsPaused={startsPaused}
       onRefresh={invalidateSchedules}
-      onAction={(task) => {
+      onAction={(task, manual = false) => {
         if (task.kind === "start" && startsPaused) return;
         const row = actual.runs.find((row) => row.run.id === task.id);
         if (!row) return;
-        if (task.kind === "inspect") setInspecting(row.run);
+        if (task.kind === "inspect") setInspecting({run: row.run, manual});
         else {
           start.reset();
           startRemote.reset();
@@ -572,7 +572,8 @@ function WarehouseSchedule({
         }}
       />
       <PrintInspectionDialog
-        run={inspecting}
+        run={inspecting?.run ?? null}
+        manual={inspecting?.manual}
         onClose={() => setInspecting(null)}
         onInspected={onMutationSuccess}
       />

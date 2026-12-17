@@ -1840,6 +1840,7 @@ export type InspectPrintPartRequest = {
 
 export type InspectPrintRunRequest = {
   allGood: boolean;
+  releaseBed: boolean;
   parts: Array<InspectPrintPartRequest>;
 };
 
@@ -3659,6 +3660,7 @@ export type PrintOperatorTask = {
   demandId?: null | string;
   isOutsideWarehouseHours: boolean;
   groupId?: null | string;
+  groupNotifyAt?: null | string;
   isGroupReady: boolean;
   canGroupConfirm: boolean;
   canGroupStart: boolean;

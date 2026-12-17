@@ -43,7 +43,7 @@ public class PrintVisitSimulationTests
         };
         var window = PrintScheduleService.VisitWindow(new(Start, Start.AddMinutes(35)), Start, settings,
             ids.Select(id => new PrintSchedulePrinter(id, "Printer", default, true)).ToArray(), [],
-            new Dictionary<Guid, DateTime>(), gcodeTransferBytesPerMinute: 12_000_000);
+            new Dictionary<Guid, DateTime>(), gcodeTransferBytesPerMinute: 8_000_000);
         var visit = new PrintVisitSimulation(window).TryAppend(jobs)!;
         Assert.Equal(Start.AddMinutes(21), visit.ServiceEnd);
         Assert.Equal(Start.AddMinutes(35), visit.Cycles[^1].PreparationAt);

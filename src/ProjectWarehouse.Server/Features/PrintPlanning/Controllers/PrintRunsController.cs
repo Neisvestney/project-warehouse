@@ -441,13 +441,32 @@ public sealed class PrintRunsController(
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     public Task<IActionResult> ReleaseBed(Guid id, CancellationToken ct) =>
-        MutateAsync(id, run => service.ReleaseBedAsync(run, ct), ct);
+        MutateAsync(id, run => ReleaseBedAsync(run, ct), ct);
+
+    private async Task<AppProblemDetails?> ReleaseBedAsync(PrintRun run, CancellationToken ct,
+        PrintOperatorTask? task = null)
+    {
+        if (run.StartedAt is null || run.Outcome is null ||
+            run.BedReleasedAt is not null && (task is null || run.ReleaseGroupId is not null))
+            return await service.ReleaseBedAsync(run, ct);
+
+        if (task is null)
+        {
+            await locks.LockAsync<Printer>(run.PrinterId, ct);
+            await locks.LockAsync<Warehouse>(run.WarehouseId, ct);
+            var board = await schedule.GetAsync(run.WarehouseId, User, ct);
+            task = board?.Tasks.FirstOrDefault(t => t.Id == run.Id && t.Kind == PrintOperatorTaskKind.ReleaseBed);
+        }
+        run.ReleaseGroupId = task?.GroupId ?? $"released-{run.Id}";
+        run.ReleaseGroupNotifyAt = task?.GroupNotifyAt;
+        return await service.ReleaseBedAsync(run, ct);
+    }
 
     /// <summary>Confirm good and rejected parts after removing the finished or interrupted print.</summary>
     /// <remarks>
     /// Requires <c>print_planning.confirm_output</c> or its assigned variant. A repeated identical
     /// inspection succeeds without adding stock again. Returns 409 <c>printOutputAlreadyInspected</c>
-    /// for a conflicting repeat, or <c>printRunInvalidState</c> before the bed is released.
+    /// for a conflicting repeat. Setting releaseBed also requires edit access to the run if still occupied.
     /// </remarks>
     [HttpPost("{id:guid}/inspection")]
     [LocksEntity<PrintRun>]
@@ -456,7 +475,18 @@ public sealed class PrintRunsController(
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public Task<IActionResult> Inspect(Guid id, InspectPrintRunRequest request, CancellationToken ct) =>
-        MutateAsync(id, run => output.InspectAsync(run, request, ct), ct, confirmsOutput: true);
+        MutateAsync(id, async run =>
+        {
+            if (request.ReleaseBed && run.BedReleasedAt is null)
+            {
+                var edit = await Rule.CheckAsync(User, AccessLevel.Edit, run, ct);
+                if (!edit.Allowed)
+                    return GroupAccessProblem(edit);
+                if (await ReleaseBedAsync(run, ct) is { } problem)
+                    return problem;
+            }
+            return await output.InspectAsync(run, request, ct);
+        }, ct, confirmsOutput: true);
 
     /// <summary>Release completed group members' beds and confirm their expected good output.</summary>
     [HttpPost("group-confirm")]
@@ -529,8 +559,8 @@ public sealed class PrintRunsController(
                         return (await flashForge.QueueStartAsync(run, start, ct)).Error;
                     }
 
-                    return tasks.Any(task => task.CanGroupConfirm)
-                        ? await ConfirmGroupRunAsync(run, ct)
+                    return tasks.FirstOrDefault(task => task.CanGroupConfirm) is { } confirmTask
+                        ? await ConfirmGroupRunAsync(run, confirmTask, ct)
                         : GroupStateProblem();
                 }, ct);
                 results.Add(new(id, problem));
@@ -552,10 +582,10 @@ public sealed class PrintRunsController(
         return new(results);
     }
 
-    private async Task<AppProblemDetails?> ConfirmGroupRunAsync(PrintRun run, CancellationToken ct)
+    private async Task<AppProblemDetails?> ConfirmGroupRunAsync(PrintRun run, PrintOperatorTask task, CancellationToken ct)
     {
         var before = await FindSnapshotAsync(run.Id, ct);
-        var problem = await service.ReleaseBedAsync(run, ct);
+        var problem = await ReleaseBedAsync(run, ct, task);
         if (problem is null && run.PlateVersionId is not null)
             problem = await output.InspectAsync(run, new InspectPrintRunRequest { AllGood = true }, ct);
         if (problem is null)

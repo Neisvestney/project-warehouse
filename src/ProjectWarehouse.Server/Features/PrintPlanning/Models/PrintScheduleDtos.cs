@@ -69,6 +69,7 @@ public sealed record PrintOperatorTask(
 {
     public bool IsOutsideWarehouseHours { get; init; }
     public string? GroupId { get; init; }
+    public DateTime? GroupNotifyAt { get; init; }
     public bool IsGroupReady { get; init; }
     public bool CanGroupConfirm { get; init; }
     public bool CanGroupStart { get; init; }

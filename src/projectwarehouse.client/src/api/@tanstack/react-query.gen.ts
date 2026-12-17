@@ -3769,7 +3769,7 @@ export const printRunsReleaseBedMutation = (
  *
  * Requires `print_planning.confirm_output` or its assigned variant. A repeated identical
  * inspection succeeds without adding stock again. Returns 409 `printOutputAlreadyInspected`
- * for a conflicting repeat, or `printRunInvalidState` before the bed is released.
+ * for a conflicting repeat. Setting releaseBed also requires edit access to the run if still occupied.
  */
 export const printRunsInspectMutation = (
   options?: Partial<Options<PrintRunsInspectData>>,

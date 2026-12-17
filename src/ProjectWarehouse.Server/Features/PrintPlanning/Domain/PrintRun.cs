@@ -40,6 +40,8 @@ public sealed class PrintRun
     public PrintRunOutcome? Outcome { get; set; }
     public DateTime? EndedAt { get; set; }
     public DateTime? BedReleasedAt { get; set; }
+    public string? ReleaseGroupId { get; set; }
+    public DateTime? ReleaseGroupNotifyAt { get; set; }
     public DateTime? InspectedAt { get; set; }
     public List<PrintRunOutput> ActualOutputs { get; set; } = [];
 

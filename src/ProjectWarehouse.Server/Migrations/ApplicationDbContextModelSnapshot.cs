@@ -2984,6 +2984,12 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<Guid>("PrinterId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ReleaseGroupId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ReleaseGroupNotifyAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("RemoteFileName")
                         .HasMaxLength(73)
                         .HasColumnType("character varying(73)");

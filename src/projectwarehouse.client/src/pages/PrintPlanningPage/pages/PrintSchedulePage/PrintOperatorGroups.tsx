@@ -1,4 +1,5 @@
-import {Alert, Button, Stack, Typography} from "@mui/material";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
+import {Alert, Button, IconButton, Menu, MenuItem, Stack, Typography} from "@mui/material";
 import {useMutation} from "@tanstack/react-query";
 import {useState} from "react";
 import {
@@ -7,8 +8,10 @@ import {
 } from "@/api/@tanstack/react-query.gen";
 import type {PrintOperatorTask, PrintScheduleBoard, StartPrintRunRequest} from "@/api/types.gen";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import {useBackClosable} from "@/hooks/useBackClosable";
 import {useRetainedValue} from "@/hooks/useRetainedValue";
 import {extractErrorMessage} from "@/utils/errorUtils";
+import {scheduleDateTime} from "./scheduleTime";
 
 type Operation = "confirm" | "start";
 
@@ -18,6 +21,8 @@ type Candidate = {
   plateName: string;
   request: StartPrintRunRequest;
   outsideHours: boolean;
+  acceptsParts: boolean;
+  releasesBed: boolean;
 };
 
 type Batch = {
@@ -33,7 +38,7 @@ type Props = {
   warehouseId: string;
   startsPaused: boolean;
   onRefresh: () => Promise<unknown>;
-  onAction: (task: PrintOperatorTask) => void;
+  onAction: (task: PrintOperatorTask, manual?: boolean) => void;
 };
 
 export default function PrintOperatorGroups({
@@ -54,6 +59,7 @@ export default function PrintOperatorGroups({
   const start = useMutation({...printRunsStartGroupMutation(), meta: {suppressGlobalError: true}});
   const [submitting, setSubmitting] = useState(false);
   const groups = new Map<string, PrintOperatorTask[]>();
+  const format = scheduleDateTime(board.timeZoneId);
   const runs = new Map(board.runs.map(({run}) => [run.id, run]));
   for (const task of board.tasks) {
     if (!task.groupId) continue;
@@ -74,6 +80,8 @@ export default function PrintOperatorGroups({
         printerName: run.printerName,
         plateName: run.plateName,
         outsideHours: task.isOutsideWarehouseHours,
+        acceptsParts: run.plateVersionId !== null,
+        releasesBed: run.bedReleasedAt === null,
         request: {
           expectedPrinterId: run.printerId,
           expectedPlateVersionId: run.plateVersionId,
@@ -148,72 +156,108 @@ export default function PrintOperatorGroups({
     <>
       {[...groups].map(([groupId, tasks]) => {
         const confirmations = getCandidates(tasks, "confirm");
+        const notifyAt = tasks[0].groupNotifyAt;
         const starts = getCandidates(tasks, "start");
         if (!tasks.some((task) => task.isReady || runs.get(task.id)?.startedAt)) return null;
-        const printers = new Map<string, PrintOperatorTask[]>();
+        const byRun = new Map<string, PrintOperatorTask[]>();
         for (const task of tasks) {
-          const run = runs.get(task.id);
-          if (!run) continue;
-          const printerTasks = printers.get(run.printerId) ?? [];
-          printerTasks.push(task);
-          printers.set(run.printerId, printerTasks);
+          const runTasks = byRun.get(task.id) ?? [];
+          runTasks.push(task);
+          byRun.set(task.id, runTasks);
         }
         return (
           <Stack
             key={groupId}
             spacing={1}
-            sx={{p: 1.5, border: 1, borderColor: "divider", borderRadius: 2}}
+            sx={{
+              p: 1.5,
+              border: 1,
+              borderColor: "divider",
+              borderRadius: 2,
+              minWidth: 0,
+              overflowWrap: "anywhere",
+            }}
           >
             <Typography variant="subtitle2">
               {tasks.some(({isGroupReady}) => isGroupReady)
                 ? "Обход готов"
                 : "Обход ожидает принтеры"}
+              {notifyAt && ` · По плану ${format.format(new Date(notifyAt))}`}
             </Typography>
-            {[...printers.values()].map((printerTasks) => {
-              const run = runs.get(printerTasks[0].id);
-              const inspect = printerTasks.find(
-                (task) => task.kind === "inspect" && task.isReady && task.canAct,
-              );
-              const release = printerTasks.find(
-                (task) => task.kind === "releaseBed" && task.isReady && task.canAct,
-              );
+            {[...byRun].map(([runId, runTasks]) => {
+              const run = runs.get(runId);
+              if (!run) return null;
+              const release = runTasks.find((task) => task.kind === "releaseBed");
+              const inspect = runTasks.find((task) => task.kind === "inspect");
+              const canRelease = release?.isReady && release.canAct;
+              const canInspect =
+                !!run.plateVersionId && inspect?.canAct && (inspect.isReady || canRelease);
+              const current =
+                runTasks.find(({kind}) => kind === "reconcileRun" || kind === "recordOutcome") ??
+                release ??
+                runTasks.find(({kind}) => kind === "start") ??
+                inspect;
               return (
                 <Stack
-                  key={run?.printerId}
+                  key={runId}
                   direction="row"
                   sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}
                 >
-                  <Typography variant="body2">
-                    {run?.printerName} ·{" "}
-                    {[...new Set(printerTasks.map(getTaskStatus).filter(Boolean))].join(" · ")}
-                  </Typography>
-                  {release && (
-                    <Button size="small" onClick={() => onAction(release)}>
-                      Стол свободен
-                    </Button>
-                  )}
-                  {inspect && (
-                    <Button size="small" onClick={() => onAction(inspect)}>
-                      Указать брак
-                    </Button>
-                  )}
+                  <Stack sx={{flex: "1 1 12rem", minWidth: 0}}>
+                    <Typography variant="body2" sx={{fontWeight: 600}}>
+                      {run.printerName} · {run.plateName}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {current && getTaskStatus(current)}
+                    </Typography>
+                  </Stack>
+                  <Stack
+                    direction="row"
+                    sx={{gap: 0.5, flexWrap: "wrap", alignItems: "center", minWidth: 0}}
+                  >
+                    {canInspect && run.outcome === "completed" && (
+                      <Button size="small" variant="contained" onClick={() => onAction(inspect)}>
+                        {canRelease ? "Освободить стол и принять" : "Принять детали"}
+                      </Button>
+                    )}
+                    {canInspect && (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() => onAction(inspect, true)}
+                      >
+                        Указать брак
+                      </Button>
+                    )}
+                    {canRelease &&
+                      (canInspect ? (
+                        <ReleaseMenu
+                          printerName={run.printerName}
+                          onRelease={() => onAction(release)}
+                        />
+                      ) : (
+                        <Button size="small" onClick={() => onAction(release)}>
+                          Освободить стол
+                        </Button>
+                      ))}
+                  </Stack>
                 </Stack>
               );
             })}
-            <Stack direction="row" sx={{gap: 1, flexWrap: "wrap"}}>
+            <Stack direction={{xs: "column", sm: "row"}} sx={{gap: 1, flexWrap: "wrap"}}>
               <Button
                 size="small"
                 disabled={!confirmations.length}
                 onClick={() => openBatch("confirm", groupId, confirmations)}
               >
-                Подтвердить годные детали ({confirmations.length})
+                {confirmLabel(confirmations)} ({confirmations.length})
               </Button>
               <Button
                 size="small"
                 disabled={!starts.length}
                 onClick={() => openBatch("start", groupId, starts)}
               >
-                Запустить подготовленные прогоны ({starts.length})
+                Запустить прогоны ({starts.length})
               </Button>
             </Stack>
           </Stack>
@@ -226,7 +270,7 @@ export default function PrintOperatorGroups({
         title={
           shownBatch?.operation === "start"
             ? "Запуск подготовленных прогонов"
-            : "Подтверждение годных деталей"
+            : confirmLabel(shownBatch?.candidates ?? [])
         }
         confirmText={
           retrying
@@ -240,11 +284,11 @@ export default function PrintOperatorGroups({
         onConfirm={() => void submit()}
       >
         {shownBatch && (
-          <Stack spacing={1}>
+          <Stack spacing={1} sx={{overflowWrap: "anywhere"}}>
             <Typography variant="body2">
               {shownBatch.operation === "start"
                 ? "Проверьте свободные столы и материал. WMS поставит запуск перечисленных прогонов в очередь."
-                : "Подтвердите, что столы освобождены и все детали с перечисленных принтеров годны. Брак отметьте отдельно."}
+                : "Подтвердите, что столы свободны. Для прогонов с версией нарезки все детали будут приняты как годные. Брак отметьте отдельно."}
             </Typography>
             {shownBatch.operation === "start" &&
               shownBatch.candidates.some(({outsideHours}) => outsideHours) && (
@@ -252,7 +296,7 @@ export default function PrintOperatorGroups({
                   Есть прогоны с запуском вне рабочего времени склада.
                 </Alert>
               )}
-            {shownBatch.candidates.map(({runId, printerName, plateName}) => {
+            {shownBatch.candidates.map(({runId, printerName, plateName, acceptsParts}) => {
               const result = results.find((entry) => entry.runId === runId);
               if (result?.error)
                 return (
@@ -264,7 +308,11 @@ export default function PrintOperatorGroups({
                 return (
                   <Alert key={runId} severity="success">
                     {printerName} ·{" "}
-                    {shownBatch.operation === "start" ? "Запуск принят" : "Детали подтверждены"}
+                    {shownBatch.operation === "start"
+                      ? "Запуск принят"
+                      : acceptsParts
+                        ? "Детали приняты"
+                        : "Стол свободен"}
                   </Alert>
                 );
               return (
@@ -286,6 +334,43 @@ export default function PrintOperatorGroups({
   );
 }
 
+function ReleaseMenu({printerName, onRelease}: {printerName: string; onRelease: () => void}) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const close = () => setAnchor(null);
+  useBackClosable(Boolean(anchor), close);
+  return (
+    <>
+      <IconButton
+        size="small"
+        aria-label={`Другие действия · ${printerName}`}
+        aria-haspopup="menu"
+        aria-expanded={Boolean(anchor)}
+        onClick={(event) => setAnchor(event.currentTarget)}
+      >
+        <MoreVertIcon fontSize="small" />
+      </IconButton>
+      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={close}>
+        <MenuItem
+          sx={{whiteSpace: "normal"}}
+          onClick={() => {
+            close();
+            onRelease();
+          }}
+        >
+          Освободить стол без проверки
+        </MenuItem>
+      </Menu>
+    </>
+  );
+}
+
+function confirmLabel(candidates: Candidate[]) {
+  if (!candidates.length) return "Освободить столы и принять детали";
+  if (!candidates.some(({acceptsParts}) => acceptsParts)) return "Освободить столы";
+  if (!candidates.some(({releasesBed}) => releasesBed)) return "Принять детали";
+  return "Освободить столы и принять детали";
+}
+
 function getTaskStatus(task: PrintOperatorTask) {
   switch (task.kind) {
     case "recordOutcome":
@@ -295,7 +380,7 @@ function getTaskStatus(task: PrintOperatorTask) {
     case "releaseBed":
       return task.isReady ? "снимите детали и освободите стол" : "стол занят";
     case "inspect":
-      return task.canGroupConfirm ? "можно подтвердить детали" : "проверка деталей";
+      return task.canGroupConfirm ? "можно принять детали" : "проверка деталей";
     case "start":
       return task.canGroupStart
         ? "доступен запуск"

@@ -11,6 +11,8 @@ internal sealed partial class PrintScheduleService
 {
     public async Task<bool> IsGroupMemberAsync(PrintRun run, string groupId, bool start, CancellationToken ct)
     {
+        if (!start && run.ReleaseGroupId is not null)
+            return run.ReleaseGroupId == groupId;
         var source = await LoadAsync(run.WarehouseId, Minute(DateTime.UtcNow), ct);
         if (source is null)
             return false;
@@ -58,6 +60,10 @@ internal sealed partial class PrintScheduleService
                 .OrderBy(group => group.NotifyAt).FirstOrDefault();
             if (removalGroup is not null)
                 removalStartsAt = removalGroup.NotifyAt;
+            if (run.BedReleasedAt is not null && run.ReleaseGroupId is not null)
+                removalGroup = groups.FirstOrDefault(group => group.Id == run.ReleaseGroupId);
+            var inspection = ResolveInspectionGroup(run, removalGroup?.Id, removalGroup?.NotifyAt,
+                removalGroup is null ? null : readiness[removalGroup].OutcomesKnown);
             var printer = slot is null ? run.PrinterName : source.LocalPrinters
                 .FirstOrDefault(printer => printer.Id == slot.PrinterId)?.Name ?? run.PrinterName;
             if (run.StartedAt is null)
@@ -71,6 +77,7 @@ internal sealed partial class PrintScheduleService
                     {
                         IsReady = startTask.IsReady,
                         GroupId = group?.Id,
+                        GroupNotifyAt = group?.NotifyAt,
                         IsGroupReady = state.OutcomesKnown,
                         CanGroupStart = state.BedsClear && startTask.IsReady && canManage && run.CanStartRemotely,
                     });
@@ -97,9 +104,10 @@ internal sealed partial class PrintScheduleService
                 bool ready, bool canAct) =>
                 new(kind, run.Id, subject, time, ready, canAct)
                 {
-                    GroupId = removalGroup?.Id,
-                    IsGroupReady = removalGroup is not null && readiness[removalGroup].OutcomesKnown,
-                    CanGroupConfirm = removalGroup is not null && readiness[removalGroup].OutcomesKnown &&
+                    GroupId = inspection.Id,
+                    GroupNotifyAt = inspection.NotifyAt,
+                    IsGroupReady = inspection.Ready,
+                    CanGroupConfirm = inspection.Ready &&
                         run.StartedAt is not null &&
                         run.Outcome == PrintRunOutcome.Completed && run.InspectedAt is null &&
                         (kind == PrintOperatorTaskKind.ReleaseBed || kind == PrintOperatorTaskKind.Inspect && ready) &&
@@ -123,6 +131,16 @@ internal sealed partial class PrintScheduleService
             .ThenBy(task => task.Kind == PrintOperatorTaskKind.Assemble ? null : task.ExpectedAt)
             .ThenBy(task => task.Kind).ThenBy(task => task.Kind == PrintOperatorTaskKind.Assemble ? null : (Guid?)task.Id)
             .ToList();
+    }
+
+    internal static (string? Id, DateTime? NotifyAt, bool Ready) ResolveInspectionGroup(
+        PrintRunDto run, string? plannedGroupId, DateTime? plannedNotifyAt, bool? outcomesKnown)
+    {
+        if (run.BedReleasedAt is null)
+            return (plannedGroupId, plannedNotifyAt, outcomesKnown == true);
+        if (run.ReleaseGroupId is { } saved)
+            return (saved, run.ReleaseGroupNotifyAt, saved != plannedGroupId || outcomesKnown != false);
+        return (plannedGroupId ?? $"released-{run.Id}", plannedNotifyAt, outcomesKnown != false);
     }
 
     private static ILookup<Guid, DateTime> PlannedGroupReleases(IReadOnlyList<PrintVisitAssignments> assignments) =>

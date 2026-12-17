@@ -1,9 +1,23 @@
-import {Alert, Box, Button, Chip, FormControlLabel, Stack, Switch, Typography} from "@mui/material";
-import {useEffect, useId, useRef, useState} from "react";
+import {
+  Box,
+  Button,
+  Chip,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
+  Stack,
+  Switch,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
+import {useEffect, useRef, useState} from "react";
 import {Link} from "react-router";
 import {useSnackbar} from "notistack";
 import type {PrintOperatorTask, PrintOperatorTaskKind, PrintScheduleBoard} from "@/api/types.gen";
 import {formatDateOnly} from "@/utils/dateOnly";
+import {useBackClosable} from "@/hooks/useBackClosable";
 import PrintOperatorGroups from "./PrintOperatorGroups";
 import {issueLabels, scheduleDateTime} from "./scheduleTime";
 
@@ -29,7 +43,7 @@ type Props = {
   board: PrintScheduleBoard;
   warehouseId: string;
   startsPaused: boolean;
-  onAction: (task: PrintOperatorTask) => void;
+  onAction: (task: PrintOperatorTask, manual?: boolean) => void;
   onRefresh: () => Promise<unknown>;
 };
 
@@ -52,7 +66,8 @@ export default function PrintOperatorTasks({
   const [sound, setSound] = useState(false);
   const [desktop, setDesktop] = useState(false);
   const [showShiftRounds, setShowShiftRounds] = useState(false);
-  const shiftRoundsId = useId();
+  useBackClosable(showShiftRounds, () => setShowShiftRounds(false));
+  const isPhone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
   const audio = useRef<AudioContext | null>(null);
   const checkedAt = useRef(now);
   const readyReleases = useRef<Set<string> | null>(null);
@@ -157,27 +172,17 @@ export default function PrintOperatorTasks({
       task.expectedAt && isRoundTask(task) ? [{task, time: Date.parse(task.expectedAt)}] : [],
     )
     .sort((left, right) => left.time - right.time);
-  const upcoming = scheduled.filter(({task, time}) => task.canAct && time > now);
-  const nextAt = upcoming[0]?.time;
+  const nextAt = scheduled.find(({task, time}) => task.canAct && time > now)?.time;
   const seconds = nextAt === undefined ? 0 : Math.ceil((nextAt - now) / 1000);
   const countdown = `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   const shift = getRoundShift(board, now);
   const shiftRounds = shift ? buildShiftRounds(board, scheduled, shift) : [];
-  const nextShift =
-    nextAt !== undefined && (!shift || nextAt < shift.start || nextAt >= shift.end)
-      ? getRoundShift(board, nextAt)
-      : undefined;
-  const nextShiftRounds = nextShift ? buildShiftRounds(board, scheduled, nextShift) : shiftRounds;
-  const nextRound = nextShiftRounds.find(([, actions]) =>
-    [...actions.values()].some(
-      (action) => action.time === nextAt && action.tasks.some(({canAct}) => canAct),
-    ),
-  );
-  const nextActions = nextRound
-    ? [...nextRound[1]]
-        .filter(([, action]) => action.time > now && action.tasks.some(({canAct}) => canAct))
-        .sort(([, left], [, right]) => left.time - right.time)
-    : [];
+  const printers = new Map(board.runs.map(({run}) => [run.id, run.printerName]));
+  const clock = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: board.timeZoneId,
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 
   return (
     <Stack spacing={2} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
@@ -185,74 +190,94 @@ export default function PrintOperatorTasks({
         <Typography variant="h6" sx={{flexGrow: 1}}>
           Следующий обход
         </Typography>
-        <Button
-          size="small"
-          aria-expanded={showShiftRounds}
-          aria-controls={shiftRoundsId}
-          onClick={() => setShowShiftRounds(!showShiftRounds)}
-        >
-          {showShiftRounds ? "Скрыть обходы смены" : "Все обходы смены"}
+        <Button size="small" aria-haspopup="dialog" onClick={() => setShowShiftRounds(true)}>
+          Все обходы смены
         </Button>
       </Stack>
       {nextAt !== undefined ? (
-        <Alert severity="info">
-          <Typography variant="body2" sx={{fontWeight: 650}}>
-            {format.format(new Date(nextAt))} · {countdown}
+        <Stack direction="row" sx={{alignItems: "center", flexWrap: "wrap", gap: 1.5}}>
+          <Typography variant="h5" color="primary" sx={{fontVariantNumeric: "tabular-nums"}}>
+            {countdown}
           </Typography>
-          {nextActions.length > 0
-            ? nextActions.map(([key, action]) => (
-                <Typography variant="body2" key={key}>
-                  {taskLabels[action.kind]} ·{" "}
-                  {action.tasks
-                    .filter(({canAct}) => canAct)
-                    .map(({subject}) => subject)
-                    .join(", ")}
-                  {action.time > nextAt &&
-                    ` · через ${roundDelay.format(Math.ceil((action.time - nextAt) / 60_000))}`}
-                </Typography>
-              ))
-            : upcoming
-                .filter(({time}) => time === nextAt)
-                .map(({task}) => (
-                  <Typography variant="body2" key={`${task.kind}:${task.id}`}>
-                    {taskLabels[task.kind]} · {task.subject}
-                  </Typography>
-                ))}
-        </Alert>
+          <Typography variant="body2" color="text.secondary">
+            {format.format(nextAt)}
+          </Typography>
+        </Stack>
       ) : (
         <Typography color="text.secondary">Будущих обходов нет</Typography>
       )}
-      <Box hidden={!showShiftRounds} id={shiftRoundsId}>
-        <Stack spacing={1.5} sx={{border: 1, borderColor: "divider", borderRadius: 2, p: 2}}>
-          {shift ? (
-            <>
-              <Typography variant="body2" color="text.secondary">
-                {format.formatRange(shift.start, shift.end)}
-              </Typography>
-              {shiftRounds.length === 0 && (
-                <Typography>На смену обходы не запланированы</Typography>
-              )}
-              {shiftRounds.map(([time, actions]) => (
-                <Stack key={time}>
-                  <Typography variant="subtitle2">{format.format(time)}</Typography>
-                  {[...actions]
-                    .sort(([, left], [, right]) => left.time - right.time)
-                    .map(([key, action]) => (
-                      <Typography key={key} variant="body2">
-                        {taskLabels[action.kind]} ·{" "}
-                        {action.tasks.map(({subject}) => subject).join(", ")}
-                        {action.time > time &&
-                          ` · через ${roundDelay.format(Math.ceil((action.time - time) / 60_000))}`}
-                      </Typography>
-                    ))}
-                </Stack>
-              ))}
-            </>
-          ) : (
-            <Typography>Рабочих смен по графику нет</Typography>
-          )}
-        </Stack>
-      </Box>
+      <Dialog
+        open={showShiftRounds}
+        onClose={() => setShowShiftRounds(false)}
+        fullWidth
+        maxWidth="sm"
+        fullScreen={isPhone}
+      >
+        <DialogTitle>Все обходы смены</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={1.5}>
+            {shift ? (
+              <>
+                <Typography variant="body2" color="text.secondary">
+                  {format.formatRange(shift.start, shift.end)}
+                </Typography>
+                {shiftRounds.length === 0 && (
+                  <Typography>На смену обходы не запланированы</Typography>
+                )}
+                {shiftRounds.map(([time, actions]) => {
+                  const ordered = [...actions.values()].sort((a, b) => a.time - b.time);
+                  const next = ordered.some((action) => action.time === nextAt);
+                  return (
+                    <Box
+                      key={time}
+                      aria-current={next ? "step" : undefined}
+                      sx={{borderLeft: 3, borderColor: next ? "primary.main" : "divider", pl: 1.5}}
+                    >
+                      <Stack
+                        direction="row"
+                        sx={{alignItems: "center", gap: 1, flexWrap: "wrap", mb: 0.5}}
+                      >
+                        <Typography variant="subtitle2">{clock.format(time)}</Typography>
+                        {next && (
+                          <Chip size="small" color="primary" variant="outlined" label="Ближайший" />
+                        )}
+                      </Stack>
+                      {ordered.map((action) => (
+                        <Box
+                          key={`${action.time}:${action.kind}`}
+                          sx={{
+                            display: "grid",
+                            gridTemplateColumns: {
+                              xs: "minmax(0, 1fr)",
+                              sm: "minmax(10rem, 2fr) minmax(0, 3fr)",
+                            },
+                            columnGap: 1,
+                            py: 0.5,
+                          }}
+                        >
+                          <Typography variant="body2" color="text.secondary">
+                            {taskLabels[action.kind]}
+                            {action.time > time &&
+                              ` · через ${roundDelay.format(Math.ceil((action.time - time) / 60_000))}`}
+                          </Typography>
+                          <Typography variant="body2" sx={{overflowWrap: "anywhere"}}>
+                            {action.tasks.map(({subject}) => subject).join(", ")}
+                          </Typography>
+                        </Box>
+                      ))}
+                    </Box>
+                  );
+                })}
+              </>
+            ) : (
+              <Typography>Рабочих смен по графику нет</Typography>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setShowShiftRounds(false)}>Закрыть</Button>
+        </DialogActions>
+      </Dialog>
       <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
         <FormControlLabel
           label="Звук обхода"
@@ -316,9 +341,13 @@ export default function PrintOperatorTasks({
             direction="row"
             sx={{gap: 1, alignItems: "center", justifyContent: "space-between"}}
           >
-            <Stack spacing={0.25}>
+            <Stack spacing={0.25} sx={{minWidth: 0, overflowWrap: "anywhere"}}>
               <Typography variant="body2" color={task.isReady ? "text.primary" : "text.secondary"}>
-                {taskLabels[task.kind]} · {task.subject}
+                {taskLabels[task.kind]}
+                {task.kind === "inspect" &&
+                  printers.get(task.id) &&
+                  ` с ${printers.get(task.id)}`}{" "}
+                · {task.subject}
               </Typography>
               {demand && (
                 <Typography

@@ -33,6 +33,8 @@ public sealed record PrintRunDto(
     IReadOnlyList<PrintRunOutputDto> ActualOutputs) : IHasIdentity
 {
     public bool CanStartRemotely { get; init; }
+    internal string? ReleaseGroupId { get; init; }
+    internal DateTime? ReleaseGroupNotifyAt { get; init; }
     public bool TracksPrinterTelemetry { get; init; }
     public bool RemoteStartPending { get; init; }
     public AppFieldError? RemoteStartError { get; init; }
@@ -63,6 +65,8 @@ public sealed record PrintRunDto(
             CanStartRemotely = run.Printer.Type == PrinterType.FlashForgeAdventurer5M && run.Printer.GatewayId != null &&
                 run.Printer.WarehouseId == run.WarehouseId && (run.PlateVersionId != null || run.GCodeFileId != null),
             TracksPrinterTelemetry = run.RemoteFileName != null,
+            ReleaseGroupId = run.ReleaseGroupId,
+            ReleaseGroupNotifyAt = run.ReleaseGroupNotifyAt,
             RemoteStartPending = run.RemoteStartPending,
             RemoteStartError = run.RemoteStartError,
             RemoteStartUnconfirmed = run.RemoteStartUnconfirmed,
@@ -142,17 +146,17 @@ public sealed class CancelPrintRunsRequest
 
 public sealed record ConfirmPrintRunGroupRequest(
     [property: JsonRequired] Guid WarehouseId,
-    [property: JsonRequired, Required] string GroupId,
-    [property: JsonRequired, MinLength(1)] Guid[] RunIds);
+    [property: JsonRequired] [param: Required] string GroupId,
+    [property: JsonRequired] [param: Required, MinLength(1)] Guid[] RunIds);
 
 public sealed record StartPrintRunGroupItem(
     [property: JsonRequired] Guid RunId,
-    [property: JsonRequired, Required] StartPrintRunRequest Request);
+    [property: JsonRequired] [param: Required] StartPrintRunRequest Request);
 
 public sealed record StartPrintRunGroupRequest(
     [property: JsonRequired] Guid WarehouseId,
-    [property: JsonRequired, Required] string GroupId,
-    [property: JsonRequired, MinLength(1)] StartPrintRunGroupItem[] Items);
+    [property: JsonRequired] [param: Required] string GroupId,
+    [property: JsonRequired] [param: Required, MinLength(1)] StartPrintRunGroupItem[] Items);
 
 public sealed record PrintRunGroupItemResult(Guid RunId, AppProblemDetails? Problem);
 public sealed record PrintRunGroupResult(IReadOnlyList<PrintRunGroupItemResult> Items);
