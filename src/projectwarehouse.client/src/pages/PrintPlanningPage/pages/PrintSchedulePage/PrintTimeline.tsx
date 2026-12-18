@@ -1,8 +1,14 @@
 import {Box, Button, ButtonGroup, Chip, Stack, Tooltip, Typography} from "@mui/material";
 import {alpha, keyframes} from "@mui/material/styles";
 import WavesIcon from "@mui/icons-material/Waves";
+import AccessTimeIcon from "@mui/icons-material/AccessTime";
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutlineOutlined";
+import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlineOutlined";
+import HourglassEmptyIcon from "@mui/icons-material/HourglassEmpty";
+import PlayArrowIcon from "@mui/icons-material/PlayArrow";
+import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import {useState} from "react";
-import type {PrintScheduleBoard, PrintScheduleRun} from "@/api/types.gen";
+import type {PrintRunDto, PrintScheduleBoard, PrintScheduleRun} from "@/api/types.gen";
 import {printerTypeLabels} from "@/features/printPlanning/printerTypes";
 import {printRunLabel} from "@/features/printPlanning/runLabel";
 import {issueLabels, reasonLabels, scheduleAxis, scheduleDateTime} from "./scheduleTime";
@@ -10,6 +16,58 @@ import {issueLabels, reasonLabels, scheduleAxis, scheduleDateTime} from "./sched
 const printStripeMotion = keyframes({
   to: {backgroundPositionX: "16px"},
 });
+
+type SlotStatus = {
+  label: string;
+  color: "primary" | "info" | "success" | "warning" | "error" | "secondary" | "neutral";
+  icon: typeof AccessTimeIcon;
+  stripeSeconds?: number;
+};
+
+function slotStatus(run: PrintRunDto, printing: boolean): SlotStatus | undefined {
+  if (run.outcome === "failed") return {label: "Срыв", color: "error", icon: ErrorOutlineIcon};
+  if (run.outcome === "canceled")
+    return {label: "Отменён", color: "neutral", icon: ErrorOutlineIcon};
+  if (run.outcome === "completed") {
+    if (!run.inspectedAt)
+      return {
+        label: run.bedReleasedAt ? "Ждёт проверки" : "Ждёт снятия и проверки",
+        color: "secondary",
+        icon: AccessTimeIcon,
+      };
+    if (!run.actualOutputs.some(({goodCount}) => goodCount > 0))
+      return {label: "Нет годных", color: "error", icon: ErrorOutlineIcon};
+    if (
+      run.actualOutputs.some(({rejectedCount}) => rejectedCount > 0) ||
+      run.expectedOutputs.some(
+        ({partId, quantity}) =>
+          (run.actualOutputs.find((output) => output.partId === partId)?.goodCount ?? 0) < quantity,
+      )
+    )
+      return {label: "Частичный выпуск", color: "warning", icon: WarningAmberIcon};
+    return {label: "Успешно", color: "success", icon: CheckCircleOutlineIcon};
+  }
+  if (run.remotePrinterError)
+    return {label: "Ошибка принтера · требуется сверка", color: "error", icon: ErrorOutlineIcon};
+  if (run.remoteNeedsReview)
+    return {label: "Нужна сверка", color: "warning", icon: WarningAmberIcon};
+  if (run.remoteStartError)
+    return {label: "Ошибка запуска", color: "error", icon: ErrorOutlineIcon};
+  if (run.remoteUploadPending)
+    return {label: "Загружается", color: "info", icon: HourglassEmptyIcon, stripeSeconds: 4};
+  if (run.remoteStartPending) return {label: "В очереди", color: "neutral", icon: AccessTimeIcon};
+  if (run.remoteStartUnconfirmed)
+    return {
+      label: "Ждёт подтверждения запуска",
+      color: "info",
+      icon: HourglassEmptyIcon,
+      stripeSeconds: 4,
+    };
+  if (run.tracksPrinterTelemetry && run.startedAt && !run.observedPrintingAt)
+    return {label: "Ждёт старта", color: "info", icon: HourglassEmptyIcon, stripeSeconds: 4};
+  if (printing)
+    return {label: "Печатается", color: "primary", icon: PlayArrowIcon, stripeSeconds: 2};
+}
 
 const HOUR = 3600000;
 
@@ -307,7 +365,7 @@ function Row({
       <Box
         sx={{
           position: "relative",
-          minHeight: 62,
+          minHeight: 72,
           borderBottom: 1,
           borderColor: "divider",
           overflow: "hidden",
@@ -377,15 +435,10 @@ function Row({
             now >= printStart &&
             now < printEnd &&
             (!run.tracksPrinterTelemetry || Boolean(run.observedPrintingAt));
-          const status = run.remotePrinterError
-            ? "Ошибка принтера · требуется сверка"
-            : run.remoteNeedsReview
-              ? "Требуется сверка"
-              : run.remoteStartUnconfirmed
-                ? run.remoteStartPending
-                  ? "Подготовка к запуску"
-                  : "Запуск не подтверждён"
-                : null;
+          const status = slotStatus(run, printing);
+          const StatusIcon = status?.icon;
+          const statusColor = status?.color ?? "neutral";
+          const plateName = run.plateName || "Ручной прогон";
           const progressAt =
             active &&
             printEnd > printStart &&
@@ -412,7 +465,48 @@ function Row({
           return (
             <Tooltip
               key={run.id}
-              title={`${printing ? "Печатается · " : ""}${printRunLabel(run)} · ${formatter.format(begin)}. ${status ?? (issues.map((issue) => issueLabels[issue]).join(". ") || reasonLabels[slot.reason])}`}
+              describeChild
+              placement="top"
+              slotProps={{
+                tooltip: {
+                  sx: {
+                    maxWidth: 340,
+                    p: 1.5,
+                    bgcolor: "background.paper",
+                    color: "text.primary",
+                    border: 1,
+                    borderColor: "divider",
+                    boxShadow: 4,
+                  },
+                },
+              }}
+              title={
+                <Stack spacing={0.75}>
+                  {status && StatusIcon && (
+                    <Stack direction="row" spacing={0.5} sx={{alignItems: "center"}}>
+                      <StatusIcon
+                        sx={{
+                          fontSize: 16,
+                          color:
+                            statusColor === "neutral" ? "text.secondary" : `${statusColor}.main`,
+                        }}
+                      />
+                      <Typography variant="caption">{status.label}</Typography>
+                    </Stack>
+                  )}
+                  <Typography variant="subtitle2" sx={{overflowWrap: "anywhere"}}>
+                    {plateName}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {run.printerName} · {formatter.format(begin)}
+                    {run.plateVersionNumber != null && ` · версия ${run.plateVersionNumber}`}
+                  </Typography>
+                  <Typography variant="caption">
+                    {issues.map((issue) => issueLabels[issue]).join(" · ") ||
+                      reasonLabels[slot.reason]}
+                  </Typography>
+                </Stack>
+              }
             >
               <Box
                 component="button"
@@ -425,8 +519,13 @@ function Row({
                   position: "absolute",
                   top: 10,
                   bottom: 10,
-                  minWidth: 20,
-                  px: 0.75,
+                  minWidth: 26,
+                  pl: 0.75,
+                  pr: 0.25,
+                  py: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "center",
                   textAlign: "left",
                   borderRadius: 1,
                   border: isSelected ? 3 : 1,
@@ -435,7 +534,12 @@ function Row({
                     ? selectedRunColor
                     : (statusBorderColor ?? "primary.main"),
                   borderTopColor: statusBorderColor,
-                  bgcolor: alpha(theme.palette.primary.main, isSelected ? 0.32 : 0.18),
+                  bgcolor: alpha(
+                    statusColor === "neutral"
+                      ? theme.palette.text.primary
+                      : theme.palette[statusColor].main,
+                    statusColor === "primary" ? 0.18 : 0.1,
+                  ),
                   color: "text.primary",
                   cursor: "pointer",
                   zIndex: isSelected ? 2 : undefined,
@@ -443,17 +547,17 @@ function Row({
               >
                 {!unconfirmed && (
                   <Box
-                    sx={(theme) => ({
+                    sx={{
                       position: "absolute",
                       top: 0,
                       bottom: 0,
                       left: 0,
                       width: `${runPosition(printEnd)}%`,
-                      bgcolor: alpha(theme.palette.primary.main, 0.14),
+                      bgcolor: "action.hover",
                       borderRight: "1px dashed",
-                      borderColor: "primary.main",
+                      borderColor: "divider",
                       pointerEvents: "none",
-                    })}
+                    }}
                   />
                 )}
                 {progressAt > printStart && (
@@ -468,37 +572,71 @@ function Row({
                     }}
                   />
                 )}
-                {printing && (
+                {status?.stripeSeconds && (
                   <Box
                     component="span"
                     aria-hidden="true"
-                    sx={(theme) => ({
-                      position: "absolute",
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      height: 4,
-                      pointerEvents: "none",
-                      bgcolor: alpha(theme.palette.primary.main, 0.3),
-                      backgroundImage: `linear-gradient(135deg, ${theme.palette.primary.main} 25%, transparent 25%, transparent 50%, ${theme.palette.primary.main} 50%, ${theme.palette.primary.main} 75%, transparent 75%)`,
-                      backgroundSize: "16px 16px",
-                      "@media (prefers-reduced-motion: no-preference)": {
-                        animation: `${printStripeMotion} 2s linear infinite`,
-                      },
-                    })}
+                    sx={(theme) => {
+                      const color =
+                        statusColor === "info"
+                          ? theme.palette.info.main
+                          : theme.palette.primary.main;
+                      return {
+                        position: "absolute",
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        height: 4,
+                        pointerEvents: "none",
+                        bgcolor: alpha(color, 0.3),
+                        backgroundImage: `linear-gradient(135deg, ${color} 25%, transparent 25%, transparent 50%, ${color} 50%, ${color} 75%, transparent 75%)`,
+                        backgroundSize: "16px 16px",
+                        "@media (prefers-reduced-motion: no-preference)": {
+                          animation: `${printStripeMotion} ${status.stripeSeconds}s linear infinite`,
+                        },
+                      };
+                    }}
                   />
                 )}
-                <Typography
+                <Box
                   component="span"
-                  variant="caption"
-                  noWrap
-                  sx={{position: "relative", display: "block"}}
+                  sx={{position: "relative", display: "flex", flexDirection: "column"}}
                 >
-                  {printing && "Печатается · "}
-                  {printRunLabel(run)}
-                  {status && ` · ${status}`}
-                  {isPinned ? " · закреплён" : ""}
-                </Typography>
+                  {status && StatusIcon && (
+                    <Box component="span" sx={{display: "flex", alignItems: "center", gap: 0.5}}>
+                      <StatusIcon
+                        sx={{
+                          fontSize: 12,
+                          flexShrink: 0,
+                          color:
+                            statusColor === "neutral" ? "text.secondary" : `${statusColor}.main`,
+                        }}
+                      />
+                      <Typography component="span" variant="caption" noWrap sx={{lineHeight: 1.15}}>
+                        {status.label}
+                      </Typography>
+                    </Box>
+                  )}
+                  <Typography
+                    component="span"
+                    variant="caption"
+                    noWrap
+                    sx={{fontWeight: "medium", lineHeight: 1.3}}
+                  >
+                    {plateName}
+                  </Typography>
+                  {isPinned && (
+                    <Typography
+                      component="span"
+                      variant="caption"
+                      color="text.secondary"
+                      noWrap
+                      sx={{lineHeight: 1.15}}
+                    >
+                      Закреплён
+                    </Typography>
+                  )}
+                </Box>
               </Box>
             </Tooltip>
           );

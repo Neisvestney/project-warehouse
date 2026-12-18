@@ -37,6 +37,7 @@ public sealed record PrintRunDto(
     internal DateTime? ReleaseGroupNotifyAt { get; init; }
     public bool TracksPrinterTelemetry { get; init; }
     public bool RemoteStartPending { get; init; }
+    public bool RemoteUploadPending { get; init; }
     public AppFieldError? RemoteStartError { get; init; }
     public bool RemoteStartUnconfirmed { get; init; }
     public bool RemoteNeedsReview { get; init; }
@@ -68,6 +69,7 @@ public sealed record PrintRunDto(
             ReleaseGroupId = run.ReleaseGroupId,
             ReleaseGroupNotifyAt = run.ReleaseGroupNotifyAt,
             RemoteStartPending = run.RemoteStartPending,
+            RemoteUploadPending = run.RemoteUploadPending,
             RemoteStartError = run.RemoteStartError,
             RemoteStartUnconfirmed = run.RemoteStartUnconfirmed,
             RemoteNeedsReview = run.RemoteNeedsReview,

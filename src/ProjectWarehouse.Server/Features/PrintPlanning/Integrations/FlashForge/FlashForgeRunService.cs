@@ -152,6 +152,7 @@ internal sealed class FlashForgeRunService(
             var before = await SnapshotAsync(id, ct);
             var now = DateTime.UtcNow;
             run.RemoteStartPending = false;
+            run.RemoteUploadPending = false;
             run.StartedAt = now.AddTicks(-(now.Ticks % 10));
             await SaveAsync(run, before, "flashforge.dispatching", ct);
             return run.StartedAt;
@@ -186,6 +187,7 @@ internal sealed class FlashForgeRunService(
                 if (retryMissingFile)
                 {
                     run.RemoteStartPending = true;
+                    run.RemoteUploadPending = true;
                     run.StartedAt = target.StartedAt;
                     await SaveAsync(run, before, "flashforge.file_missing", ct);
                     return true;
@@ -247,6 +249,7 @@ internal sealed class FlashForgeRunService(
         run.StartedAt = null;
         run.RemoteFileName = null;
         run.RemoteStartPending = false;
+        run.RemoteUploadPending = false;
         run.RemoteStartUnconfirmed = false;
         run.RemoteStartError = error.Errors.Values.SelectMany(errors => errors).First();
     }

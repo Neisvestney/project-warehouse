@@ -31,6 +31,7 @@ public sealed class PrintRun
     public DateTime? StartedAt { get; set; }
     public string? RemoteFileName { get; set; }
     public bool RemoteStartPending { get; set; }
+    public bool RemoteUploadPending { get; set; }
     public AppFieldError? RemoteStartError { get; set; }
     public bool RemoteStartUnconfirmed { get; set; }
     public bool RemoteNeedsReview { get; set; }

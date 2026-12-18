@@ -14,8 +14,9 @@ function remoteStartStatus(run: PrintRunDto) {
     return {severity: "warning", message: "Проверьте состояние на принтере"} as const;
   if (run.remoteStartError)
     return {severity: "error", message: resolveErrorMessage(run.remoteStartError)} as const;
-  if (run.remoteStartPending)
-    return {severity: "info", message: "В очереди или готовится к отправке"} as const;
+  if (run.remoteUploadPending)
+    return {severity: "info", message: "Загружается файл печати"} as const;
+  if (run.remoteStartPending) return {severity: "info", message: "В очереди"} as const;
   if (run.remoteStartUnconfirmed)
     return {severity: "info", message: "Ожидается подтверждение команды"} as const;
   if (run.tracksPrinterTelemetry && run.startedAt && !run.observedPrintingAt)
@@ -40,7 +41,7 @@ export default function PrintRemoteStarts({board, updatedAt, onSelect}: Props) {
   }
 
   function queueAge(run: PrintRunDto) {
-    if (!run.remoteStartPending || !run.operatorStartedAt) return null;
+    if (!run.remoteStartPending || run.remoteUploadPending || !run.operatorStartedAt) return null;
     const minutes = Math.floor((updatedAt - Date.parse(run.operatorStartedAt)) / 60000);
     return minutes > 0 ? ` (${minutes} мин)` : null;
   }

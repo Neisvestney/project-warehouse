@@ -106,6 +106,7 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
         if (run.RemoteStartPending)
         {
             run.RemoteStartPending = false;
+            run.RemoteUploadPending = false;
             run.StartedAt = null;
             run.RemoteFileName = null;
         }

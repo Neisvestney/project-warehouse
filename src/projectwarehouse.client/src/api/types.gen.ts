@@ -3813,6 +3813,7 @@ export type PrintRunDto = {
   canStartRemotely: boolean;
   tracksPrinterTelemetry: boolean;
   remoteStartPending: boolean;
+  remoteUploadPending: boolean;
   remoteStartError?: null | AppFieldError;
   remoteStartUnconfirmed: boolean;
   remoteNeedsReview: boolean;
