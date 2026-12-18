@@ -129,7 +129,7 @@ internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILog
         {
             logger.LogDebug("Gateway request {GatewayRequestId} acquired command slot after {QueueMs} ms",
                 command.RequestId, Stopwatch.GetElapsedTime(queuedAt).TotalMilliseconds);
-            return await ExecuteCommandAsync(command, sendBody, ct, backgroundProbe);
+            return await ExecuteCommandAsync(command, sendBody, ct);
         }
         finally
         {
@@ -138,8 +138,7 @@ internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILog
     }
 
     private async Task<(GatewayReply? Reply, AppProblemDetails? Error)> ExecuteCommandAsync(
-        GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody, CancellationToken ct,
-        bool backgroundProbe)
+        GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody, CancellationToken ct)
     {
         WebSocket socket;
         var pending = new PendingCommand(command);
@@ -152,8 +151,8 @@ internal sealed class GatewaySession(Guid warehouseId, bool extendedUpload, ILog
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        // Give the gateway time to report its own printer timeout before closing the session.
-        timeout.CancelAfter(command.TimeoutMs + (backgroundProbe ? 2000 : 0));
+        // The server deadline starts before the gateway receives the command.
+        timeout.CancelAfter(command.TimeoutMs + 2000);
         var stage = "send command";
         var started = Stopwatch.GetTimestamp();
         try

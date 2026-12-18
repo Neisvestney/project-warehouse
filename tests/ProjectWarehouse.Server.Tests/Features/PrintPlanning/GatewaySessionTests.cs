@@ -50,7 +50,7 @@ public sealed class GatewaySessionTests
             Assert.Equal((connectedAt, (WarehouseGatewayOperation?)WarehouseGatewayOperation.DiscoverPrinters),
                 session.ReadStatus());
 
-            var next = command with { RequestId = Guid.NewGuid() };
+            var next = command with { RequestId = Guid.NewGuid(), TimeoutMs = 100 };
             var probe = await session.ExecuteAsync(next, null, ct, backgroundProbe: true);
             Assert.Equal(ErrorCode.WarehouseGatewayBusy, Assert.Single(probe.Error!.Errors["root"]).Code);
             var queued = session.ExecuteAsync(next, null, ct);
@@ -71,6 +71,8 @@ public sealed class GatewaySessionTests
                 var nextMessage = await deviceSocket.ReceiveAsync(commandBytes.AsMemory(), ct);
                 using var nextJson = JsonDocument.Parse(commandBytes.AsMemory(0, nextMessage.Count));
                 Assert.Equal(next.RequestId, nextJson.RootElement.GetProperty("requestId").GetGuid());
+                Assert.Equal(next.TimeoutMs, nextJson.RootElement.GetProperty("timeoutMs").GetInt32());
+                await Task.Delay(TimeSpan.FromMilliseconds(next.TimeoutMs + 150), ct);
                 var nextReply = $"{{\"type\":\"udp.result\",\"requestId\":\"{next.RequestId}\",\"datagrams\":[]}}";
                 await deviceSocket.SendAsync(Encoding.UTF8.GetBytes(nextReply).AsMemory(), WebSocketMessageType.Text, true, ct);
                 Assert.Null((await queued).Error);
