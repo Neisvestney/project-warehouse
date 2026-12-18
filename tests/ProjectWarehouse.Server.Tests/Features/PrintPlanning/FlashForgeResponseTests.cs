@@ -2,6 +2,8 @@ using System.Text;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
+using ProjectWarehouse.Server.Infrastructure;
+using ProjectWarehouse.Server.Models;
 using Xunit;
 
 namespace ProjectWarehouse.Server.Tests.Features.PrintPlanning;
@@ -46,6 +48,21 @@ public sealed class FlashForgeResponseTests
     {
         Assert.Null(FlashForgeRunService.ReadTerminalOutcome(status, startUnconfirmed: true));
         Assert.Equal(outcome, FlashForgeRunService.ReadTerminalOutcome(status, startUnconfirmed: false));
+    }
+
+    [Theory]
+    [InlineData(ErrorCode.WarehouseGatewayTransportError, "connection_failed", true)]
+    [InlineData(ErrorCode.WarehouseGatewayTransportError, "timeout", true)]
+    [InlineData(ErrorCode.WarehouseGatewayTransportError, "invalid_target", false)]
+    [InlineData(ErrorCode.WarehouseGatewayTransportError, null, false)]
+    [InlineData(ErrorCode.WarehouseGatewayDisconnected, null, true)]
+    [InlineData(ErrorCode.DataFileNotFound, null, false)]
+    public void RetriesOnlyTransientUploadFailures(ErrorCode code, string? gatewayCode, bool expected)
+    {
+        var args = gatewayCode is null ? null : new Dictionary<string, object> { ["gatewayCode"] = gatewayCode };
+        var error = AppProblems.Root(502, code, "Upload failed.", args);
+
+        Assert.Equal(expected, FlashForgeRunService.CanRetryUpload(error));
     }
 
     [Theory]

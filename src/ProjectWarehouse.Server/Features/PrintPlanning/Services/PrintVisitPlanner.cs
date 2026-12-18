@@ -112,9 +112,19 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
         var first = pending.First();
         var jobs = Refresh(first);
         if (jobs is null || simulation.TryAppend(jobs, first.NotifyAt,
-                alreadyPresent: first.ArrivalAt == first.NotifyAt) is not { } locked)
+                alreadyPresent: first.ArrivalAt == first.NotifyAt, resumeCalled: true) is not { } locked)
             return null;
         return Search(simulation.RemainingWindow(), locked, pending.Skip(1).ToArray());
+    }
+
+    internal PrintVisitPlan? ReplanAroundConflict(IReadOnlyList<PrintVisitForecast> pending)
+    {
+        var blocked = pending[0].Cycles.Select(cycle => cycle.Job.PrinterId).ToHashSet();
+        var versions = input.Versions.Select(version => version with
+        {
+            Printers = version.Printers.Where(printer => !blocked.Contains(printer.Id)).ToArray()
+        }).ToArray();
+        return new PrintVisitPlanner(input with { Versions = versions }).Replan(pending.Skip(1).ToArray(), false);
     }
 
     private PrintVisitJob[]? Refresh(PrintVisitForecast visit)

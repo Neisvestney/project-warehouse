@@ -258,6 +258,7 @@ internal sealed partial class PrintScheduleService
             source.Inputs.Any(row => row.Run is { AutoPlanShiftStartAt: not null, StartedAt: null, Outcome: null });
         return entry.Status with
         {
+            HasError = entry.Status.HasError || source.Assignments.Any(plan => plan.ConflictedVisit is not null),
             IsPending = hasPlanningInputs && !entry.Status.IsRunning && !entry.Status.HasError &&
                 entry.InputsFingerprint != AutoPlanInputsFingerprint(source, NextShift(source)),
             Mix = entry.MixRevision == source.MixRevision ? entry.Status.Mix : [],

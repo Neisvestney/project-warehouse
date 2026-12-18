@@ -38,7 +38,8 @@ internal sealed partial class PrintScheduleService
     private async Task<(PrintVisitAssignments, IReadOnlyList<PrintAutoPlanMixOutput>)> PlanVisitsAsync(
         ScheduleSource source, PrintSchedulePeriod shift, IReadOnlyList<PrintSchedulePlacement> anchored,
         IReadOnlyList<PrintScheduleRunInput> manual, IReadOnlyList<PrintScheduleRunInput> queue,
-        IReadOnlyDictionary<Guid, MixHistory> history, PrintVisitAssignments? earlier, CancellationToken ct)
+        IReadOnlyDictionary<Guid, MixHistory> history, PrintVisitAssignments? earlier, CancellationToken ct,
+        bool allowConflict = false)
     {
         var carry = history.ToDictionary(row => row.Key, row => row.Value.Carry);
         var confirmed = await LoadMixQuantitiesAsync(source, MixItemsWithRecipes(source), shift,
@@ -61,17 +62,27 @@ internal sealed partial class PrintScheduleService
             manual.Select(row => row.Run.Id).ToHashSet(), earlier, prioritizeDemands: true);
         var planner = new PrintVisitPlanner(snapshot.Input);
         var ids = queue.Select(row => row.Run.Id).ToHashSet();
-        var pending = source.Assignments.SelectMany(a => a.Visits)
+        var pending = source.Assignments.SelectMany(a => a.ConflictedVisit is { } conflict
+                ? a.Visits.Prepend(conflict) : a.Visits)
             .Where(v => v.NotifyAt >= shift.Start && v.NotifyAt < shift.End)
             .Select(v => v with { Cycles = v.Cycles.Where(c => c.Job.RunId is { } id && ids.Contains(id)).ToArray() })
             .Where(v => v.Cycles.Count > 0)
             .OrderBy(v => v.NotifyAt).ToArray();
         var called = pending.Length > 0 && pending[0].NotifyAt <= source.AsOf;
-        var plan = (source.StartVisit && source.AsOf >= shift.Start && source.AsOf < shift.End
+        var plan = source.StartVisit && source.AsOf >= shift.Start && source.AsOf < shift.End
             ? StartVisit(source, planner, pending)
-            : planner.Replan(pending, called))
-            ?? throw new PrintVisitSnapshotException("Cannot preserve the called group or clear occupied beds.");
+            : planner.Replan(pending, called);
+        PrintVisitForecast? conflicted = null;
+        if (plan is null && called && allowConflict)
+        {
+            conflicted = pending[0];
+            plan = planner.ReplanAroundConflict(pending);
+        }
+        if (plan is null)
+            throw new PrintVisitSnapshotException("Cannot preserve the called group or clear occupied beds.");
         var retained = plan.Visits.SelectMany(v => v.Cycles).Select(c => c.Job.RunId).OfType<Guid>().ToHashSet();
+        if (conflicted is not null)
+            retained.UnionWith(conflicted.Cycles.Select(cycle => cycle.Job.RunId).OfType<Guid>());
         var reusable = queue.Where(row => !retained.Contains(row.Run.Id))
             .GroupBy(row => (row.Run.PlateVersionId, row.Run.AutoPlanMixCatalogItemId))
             .ToDictionary(g => g.Key, g => new Queue<Guid>(g.OrderBy(row => row.Run.PlannedStartAt)
@@ -86,6 +97,7 @@ internal sealed partial class PrintScheduleService
         assignments = assignments with
         {
             Profile = profile, WalkMinutes = window.WalkMinutes, ProfileOverride = source.ProfileOverrides.ContainsKey(date),
+            ConflictedVisit = conflicted,
             Metrics = new(plan.RemovedKits, plan.ProjectedKits, labor, carry, snapshot.Input.Profile,
                 planner.Shortfall(plan))
         };
@@ -198,7 +210,8 @@ internal sealed partial class PrintScheduleService
         return new(shift, settings.WalkMinutes, settings.RemovalMinutes, gcodeTransferBytesPerMinute, start, start, ready, [])
         {
             BetweenRunsMinutes = settings.BetweenRunsMinutes, OperatorCount = settings.OperatorCount,
-            AllowUnattendedPrinting = settings.AllowUnattendedPrinting
+            AllowUnattendedPrinting = settings.AllowUnattendedPrinting,
+            BedReleaseReadyAt = ready.Where(row => releases.ContainsKey(row.Key)).ToDictionary()
         };
     }
 }

@@ -19,7 +19,7 @@ import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import SettingsIcon from "@mui/icons-material/Settings";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {useSnackbar} from "notistack";
-import {useLocation, useNavigationType} from "react-router";
+import {useLocation, useNavigate, useNavigationType} from "react-router";
 import {
   printRunsConfirmNotStartedMutation,
   printRunsReleaseBedMutation,
@@ -54,6 +54,7 @@ import {extractErrorMessage} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
 import PrintShiftHeader from "./PrintShiftHeader";
 import PrintOperatorTasks from "./PrintOperatorTasks";
+import PrintRemoteStarts from "./PrintRemoteStarts";
 import PrintScheduleDetails, {PrintScheduleImpacts} from "./PrintScheduleDetails";
 import {PrintMoveDialog, PrintTaskDialog} from "./PrintScheduleDialogs";
 import PrintScheduleSettingsDialog from "./PrintScheduleSettingsDialog";
@@ -215,6 +216,12 @@ function WarehouseSchedule({
     warehouseId,
   );
   const path = {warehouseId};
+  const {search} = useLocation();
+  const navigate = useNavigate();
+  function refreshSchedule() {
+    return client.invalidateQueries({queryKey: byOperation("printSchedulesGet", {path})});
+  }
+
   const schedule = useQuery({
     ...printSchedulesGetOptions({path}),
     refetchInterval: ({state}) =>
@@ -306,10 +313,6 @@ function WarehouseSchedule({
     meta: {suppressGlobalError: true},
     onSuccess: onMutationSuccess,
   });
-
-  function refreshSchedule() {
-    return client.invalidateQueries({queryKey: byOperation("printSchedulesGet", {path})});
-  }
 
   function invalidateSchedules() {
     const refresh = refreshSchedule();
@@ -422,6 +425,17 @@ function WarehouseSchedule({
   return (
     <>
       {schedule.isRefetchError && <Alert severity="warning">Не удалось обновить расписание</Alert>}
+      <PrintRemoteStarts
+        board={actual}
+        updatedAt={schedule.dataUpdatedAt}
+        onSelect={(id) => {
+          setShowProposal(false);
+          const params = new URLSearchParams(search);
+          params.delete("printerId");
+          params.set("runId", id);
+          void navigate({search: params.toString()}, {state: {scrollToRun: true}});
+        }}
+      />
       {selectedId && !selected && <Alert severity="info">Прогон отсутствует в расписании</Alert>}
       {!actual.isWorkScheduleConfigured && (
         <Alert severity="info">Задайте рабочий график склада для подбора слотов</Alert>

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 
@@ -17,6 +18,8 @@ internal sealed record PrintVisitAssignments(
     public PrintShiftProfile Profile { get; init; } = PrintShiftProfile.Normal;
     public int WalkMinutes { get; init; } = 5;
     public bool ProfileOverride { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PrintVisitForecast? ConflictedVisit { get; init; }
 
     internal PrintVisitAssignments WithReleases(IReadOnlyDictionary<Guid, DateTime> releases,
         IReadOnlyList<PrintSchedulePeriod> breaks)

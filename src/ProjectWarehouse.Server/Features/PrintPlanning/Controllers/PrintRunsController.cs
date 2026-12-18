@@ -563,6 +563,10 @@ public sealed class PrintRunsController(
                         ? await ConfirmGroupRunAsync(run, confirmTask, ct)
                         : GroupStateProblem();
                 }, ct);
+                if (start is not null && problem is not null)
+                    logger.LogInformation("Print group {PrintGroupId} did not queue run {PrintRunId}: {StatusCode} ({ErrorCodes})",
+                        groupId, id, problem.Status, string.Join(",",
+                            problem.Errors.Values.SelectMany(errors => errors).Select(error => error.Code).Distinct()));
                 results.Add(new(id, problem));
             }
             catch (Exception error) when (error is not OperationCanceledException && !ct.IsCancellationRequested)

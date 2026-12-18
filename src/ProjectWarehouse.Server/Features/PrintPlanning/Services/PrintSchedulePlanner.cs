@@ -29,6 +29,8 @@ internal sealed class PrintSchedulePlanner(
     {
         var placements = new Dictionary<Guid, PrintSchedulePlacement>();
         var savedPlans = !propose && move is null ? snapshots ?? (assignments is null ? [] : [assignments]) : [];
+        var conflicted = savedPlans.SelectMany(plan => plan.ConflictedVisit?.Cycles ?? [])
+            .Select(cycle => cycle.Job.RunId).OfType<Guid>().ToHashSet();
         var groupReleases = savedPlans.SelectMany(plan => plan.ExistingReleases)
             .Select(pair => (pair.Key, pair.Value)).ToHashSet();
         var calendar = new BookingCalendar(this);
@@ -84,7 +86,8 @@ internal sealed class PrintSchedulePlanner(
         var pending = inputs.Where(input => input.Run.StartedAt is null && input.Run.Outcome is null).ToList();
         if (savedPlans.Count > 0)
         {
-            var candidates = pending.Where(row => !row.Run.IsSchedulePinned).ToDictionary(row => row.Run.Id);
+            var candidates = inputs.Where(row => !row.Run.IsSchedulePinned &&
+                (row.Run.StartedAt is not null || row.Run.Outcome is null)).ToDictionary(row => row.Run.Id);
             foreach (var snapshot in savedPlans)
             {
                 foreach (var visit in snapshot.Visits)
@@ -94,6 +97,8 @@ internal sealed class PrintSchedulePlanner(
                     foreach (var cycle in visit.Cycles)
                     {
                         var id = cycle.Job.RunId!.Value;
+                        if (placements.ContainsKey(id))
+                            continue;
                         var saved = SavedSlot(id)!;
                         placements.Add(id, new(candidates[id], saved, false, []));
                         calendar.Reserve(saved);
@@ -104,12 +109,13 @@ internal sealed class PrintSchedulePlanner(
                     snapshot.Prints.GetValueOrDefault(id)?.Slot ?? snapshot.ManualSlots.GetValueOrDefault(id);
 
                 bool Matches(PrintVisitCycle cycle) =>
-                    cycle.Job.RunId is { } id && !placements.ContainsKey(id) && candidates.TryGetValue(id, out var input) &&
+                    cycle.Job.RunId is { } id && candidates.TryGetValue(id, out var input) &&
                     SavedSlot(id) is { } saved && saved.PrinterId == input.Run.PrinterId &&
                     saved.StartAt == input.Run.PlannedStartAt && saved.ReleaseAt == input.PlannedReleaseAt &&
                     cycle.Job.VersionId == (input.Run.PlateVersionId ?? input.Run.GCodeFileId) &&
                     cycle.Job.DurationMinutes == input.Run.DurationMinutes &&
-                    input.CompatiblePrinterIds.Contains(saved.PrinterId);
+                    (input.Run.StartedAt is not null ||
+                        !placements.ContainsKey(id) && input.CompatiblePrinterIds.Contains(saved.PrinterId));
             }
         }
         foreach (var input in pending.Where(input => input.Run.IsSchedulePinned &&
@@ -146,7 +152,7 @@ internal sealed class PrintSchedulePlanner(
                      .ThenBy(input => input.Run.CreatedAt).ThenBy(input => input.Run.Id))
         {
             var run = input.Run;
-            if (!propose && run.PlannedStartAt is null)
+            if (conflicted.Contains(run.Id) || !propose && run.PlannedStartAt is null)
             {
                 placements.Add(run.Id, new(input, null, false, [PrintScheduleIssue.NoSlot]));
                 continue;

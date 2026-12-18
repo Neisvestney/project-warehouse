@@ -1029,6 +1029,45 @@ public class PrintScheduleTests
         Assert.NotEqual(saved.Prints[rows[0].Run.Id].Slot, partial.Slot);
     }
 
+    [Fact]
+    public void FivePrinterVisitKeepsRemainingGroupSlotsAsStartsAreQueued()
+    {
+        var input = PrintVisitPlannerTests.Fixture(5);
+        var window = input.Window;
+        var version = input.Files.Keys.First();
+        var visit = new PrintVisitSimulation(window).TryAppend(window.ReadyAt.Keys
+            .Select(id => new PrintVisitJob(id, "a", 16_000_000, 5, 60, version)).ToArray())!;
+        var empty = new Dictionary<Guid, long>();
+        var plan = new PrintVisitPlan([visit], empty, empty, empty, empty, default, 0, null);
+        var assignments = PrintVisitAssignments.Create(new(input, new HashSet<Guid>()), plan,
+            new Dictionary<Guid, Guid>(), _ => Guid.NewGuid());
+        var rows = assignments.Prints.Select(pair =>
+        {
+            var slot = pair.Value.Slot;
+            var row = Input(slot.PrinterId, 60, plannedAt: slot.StartAt);
+            return row with
+            {
+                Run = row.Run with { Id = pair.Key, PlateVersionId = version },
+                PlannedReleaseAt = slot.ReleaseAt
+            };
+        }).ToArray();
+        var now = visit.NotifyAt.AddMinutes(1);
+        var planner = new PrintSchedulePlanner([window.Shift], TimeZoneInfo.Utc, now,
+            window.Shift.End, WarehousePrintSettings.Default(true), new Dictionary<Guid, int>());
+        for (var index = 0; index < rows.Length; index++)
+        {
+            var placements = planner.Build(rows, [], false, assignments: assignments);
+            foreach (var pending in placements.Where(p => p.Input.Run.StartedAt is null))
+                Assert.Equal(assignments.Prints[pending.Input.Run.Id].Slot, pending.Slot);
+
+            var run = rows[index].Run;
+            rows[index] = rows[index] with
+            {
+                Run = run with { StartedAt = now, RemoteStartPending = true, RemoteStartUnconfirmed = true }
+            };
+        }
+    }
+
     private static PrintScheduleRunInput Input(Guid id, int duration, DateTime? startedAt = null,
         DateTime? plannedAt = null, bool pinned = false, PrintDemandPriority priority = PrintDemandPriority.Normal,
         IReadOnlyList<Guid>? compatible = null)

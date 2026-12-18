@@ -107,6 +107,23 @@ internal sealed class FlashForgeRunService(
             return null;
 
         var uploadError = await UploadAsync(target, credentials, fileName, ct);
+        if (uploadError is not null && CanRetryUpload(uploadError))
+        {
+            logger.LogWarning("Retrying G-code upload before starting print run {PrintRunId}", id);
+            await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            var current = await LoadAsync(id, ct);
+            if (current is not { RemoteStartPending: true } || current.StartedAt != target.StartedAt)
+                return null;
+            if (current.PrinterId != target.PrinterId || current.Printer.GatewayId != target.Printer.GatewayId ||
+                current.Printer.SerialNumber != target.Printer.SerialNumber || !current.Printer.IsActive ||
+                current.Printer.WarehouseId != target.WarehouseId || GetCredentials(current.Printer) is not { } currentCredentials)
+                return InvalidState("The printer connection changed during preparation.");
+            target = current;
+            credentials = currentCredentials;
+            if (await CheckReadyAsync(target, credentials, ct) is { } retryReadyError)
+                return retryReadyError;
+            uploadError = await UploadAsync(target, credentials, fileName, ct);
+        }
         if (uploadError is not null)
             return uploadError;
         await db.Database.ExecuteInTransactionAsync("print.forge.upload_observed", async () =>
@@ -195,12 +212,14 @@ internal sealed class FlashForgeRunService(
             return false;
         }, ct);
         await NotifyPrinterChangedAsync(target.PrinterId, ct);
+        await NotifyScheduleChangedAsync(target.WarehouseId, ct);
         return retry;
     }
 
     private async Task FailPreparationAsync(Guid id, AppProblemDetails error, CancellationToken ct, DateTime queuedAt)
     {
-        var printerId = await db.Database.ExecuteInTransactionAsync<Guid?>("print.forge.start_failed", async () =>
+        var changed = await db.Database.ExecuteInTransactionAsync<(Guid PrinterId, Guid WarehouseId)?>(
+            "print.forge.start_failed", async () =>
         {
             await locks.LockAsync<PrintRun>(id, ct);
             var run = await db.PrintRuns.FindAsync([id], ct);
@@ -214,10 +233,13 @@ internal sealed class FlashForgeRunService(
             var before = await SnapshotAsync(id, ct);
             RejectStart(run, error);
             await SaveAsync(run, before, "flashforge.start_rejected", ct);
-            return run.PrinterId;
+            return (run.PrinterId, run.WarehouseId);
         }, ct);
-        if (printerId is { } changedPrinterId)
-            await NotifyPrinterChangedAsync(changedPrinterId, ct);
+        if (changed is { } runTarget)
+        {
+            await NotifyPrinterChangedAsync(runTarget.PrinterId, ct);
+            await NotifyScheduleChangedAsync(runTarget.WarehouseId, ct);
+        }
     }
 
     private static void RejectStart(PrintRun run, AppProblemDetails error)
@@ -262,8 +284,15 @@ internal sealed class FlashForgeRunService(
     {
         var (observation, runChanged) = await db.Database.ExecuteInTransactionAsync(
             "print.forge.reconcile", () => ReconcileAsync(id, ct), ct);
-        if (observation is not null && !await telemetry.SaveAsync(observation, ct) && runChanged)
-            await NotifyPrinterChangedAsync(observation.Printer.Id, ct);
+        if (observation is null)
+            return;
+        var printerChanged = await telemetry.SaveAsync(observation, ct);
+        if (runChanged)
+        {
+            if (!printerChanged)
+                await NotifyPrinterChangedAsync(observation.Printer.Id, ct);
+            await NotifyScheduleChangedAsync(observation.Printer.WarehouseId, ct);
+        }
     }
 
     private async Task<(FlashForgePrinterTelemetry.Observation? Observation, bool RunChanged)> ReconcileAsync(
@@ -351,6 +380,9 @@ internal sealed class FlashForgeRunService(
     private ValueTask NotifyPrinterChangedAsync(Guid id, CancellationToken ct) =>
         notifier.PublishEntityChangedAsync(AppEntityType.Printer, id, httpContextAccessor.HttpContext, ct);
 
+    private ValueTask NotifyScheduleChangedAsync(Guid warehouseId, CancellationToken ct) =>
+        notifier.PublishEntityChangedAsync(AppEntityType.Warehouse, warehouseId, httpContext: null, ct: ct);
+
     private async Task ObserveFileAsync(Target target, string serial, DateTime observedAt, bool uploaded, CancellationToken ct)
     {
         if (target.Sha256 is not { } sha256)
@@ -404,6 +436,16 @@ internal sealed class FlashForgeRunService(
         var code = FlashForgeResponse.Read(result)?.Code;
         return error ?? (code == 0 ? null : PrinterError("The printer rejected the G-code upload.", code));
     }
+
+    internal static bool CanRetryUpload(AppProblemDetails error) =>
+        error.Errors.Values.SelectMany(errors => errors).Any(field => field.Code switch
+        {
+            ErrorCode.WarehouseGatewayBusy or ErrorCode.WarehouseGatewayOffline or
+                ErrorCode.WarehouseGatewayDisconnected or ErrorCode.WarehouseGatewayTimeout => true,
+            ErrorCode.WarehouseGatewayTransportError =>
+                field.Args?.GetValueOrDefault("gatewayCode") is "connection_failed" or "timeout",
+            _ => false
+        });
 
     private static AppProblemDetails? CheckFileSize(Target target) =>
         target.FileBytes is <= 0 or > WarehouseGatewayCommands.MaxFileSize

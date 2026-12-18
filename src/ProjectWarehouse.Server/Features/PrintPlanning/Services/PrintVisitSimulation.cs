@@ -41,6 +41,8 @@ internal sealed record PrintVisitWindow(PrintSchedulePeriod Shift, int WalkMinut
     internal decimal LaborMinutes(int printers, decimal walk) =>
         Math.Min(printers, OperatorCount) * Math.Min(WalkMinutes, walk) + printers * (decimal)ServiceMinutes;
     internal IReadOnlyCollection<Guid> OccupiedBeds { get; init; } = [];
+    internal IReadOnlyDictionary<Guid, DateTime> BedReleaseReadyAt { get; init; } =
+        new Dictionary<Guid, DateTime>();
 
     internal bool CanClearBeds() => AllowUnattendedPrinting || OccupiedBeds.Count == 0 ||
         OccupiedBeds.All(ReadyAt.ContainsKey) && FinalRemoval(OccupiedBeds.Distinct()
@@ -122,20 +124,20 @@ internal sealed class PrintVisitSimulation
     };
 
     internal PrintVisitForecast? TryAppend(IReadOnlyList<PrintVisitJob> group, DateTime? calledAt = null,
-        bool alreadyPresent = false)
+        bool alreadyPresent = false, bool resumeCalled = false)
     {
         if (window.AllowUnattendedPrinting || window.Breaks.Count == 0)
-            return AppendWithinWindow(group, calledAt, alreadyPresent);
+            return AppendWithinWindow(group, calledAt, alreadyPresent, resumeCalled);
         var gap = window.Breaks.FirstOrDefault(b => b.End > available);
         if (gap is null)
-            return AppendWithinWindow(group, calledAt, alreadyPresent);
+            return AppendWithinWindow(group, calledAt, alreadyPresent, resumeCalled);
         if (available < gap.Start)
         {
             var morning = new PrintVisitSimulation(RemainingWindow() with
             {
                 Shift = window.Shift with { End = gap.Start }
             });
-            if (morning.AppendWithinWindow(group, calledAt, alreadyPresent) is { } visit)
+            if (morning.AppendWithinWindow(group, calledAt, alreadyPresent, resumeCalled) is { } visit)
             {
                 Adopt(morning);
                 return visit;
@@ -174,16 +176,20 @@ internal sealed class PrintVisitSimulation
     }
 
     private PrintVisitForecast? AppendWithinWindow(IReadOnlyList<PrintVisitJob> group, DateTime? calledAt,
-        bool alreadyPresent)
+        bool alreadyPresent, bool resumeCalled)
     {
         if (group.Count == 0 || group.Select(job => job.PrinterId).Distinct().Count() != group.Count ||
             group.Any(job => !ready.ContainsKey(job.PrinterId)))
             throw new ArgumentException("Expected distinct available printers in each visit.", nameof(group));
 
         var lastReady = group.Max(job => ready[job.PrinterId]);
-        if (calledAt is { } call && (call < window.Shift.Start || call < lastReady || call > available))
+        if (calledAt is { } call && (call < window.Shift.Start || call > available ||
+            group.Any(job => ready[job.PrinterId] > call &&
+                (!resumeCalled || occupied.Contains(job.PrinterId) || window.BedReleaseReadyAt.GetValueOrDefault(job.PrinterId) !=
+                    ready[job.PrinterId]))))
             return null;
         var notify = calledAt ?? Later(available, lastReady);
+        var serviceReady = Later(available, lastReady);
         var walk = alreadyPresent ? 0 : window.WalkMinutes;
         if (window.Reservations.Count > 0 || window.Breaks.Count > 0)
         {
@@ -191,10 +197,10 @@ internal sealed class PrintVisitSimulation
                 ? 0 : TransferMinutes(job.FileBytes, window.BytesPerMinute));
             foreach (var period in window.Unavailable)
             {
-                if (period.End <= notify)
+                var serviceStart = Later(serviceReady, notify.AddMinutes(walk));
+                if (period.End <= (resumeCalled ? serviceStart : notify))
                     continue;
-                var service = Later(available, notify.AddMinutes(walk))
-                    .AddMinutes(window.GroupMinutes(group.Count));
+                var service = serviceStart.AddMinutes(window.GroupMinutes(group.Count));
                 if ((period.Start - GatewayStart(service)).TotalMinutes >= transfer)
                     continue;
                 if (calledAt.HasValue)
@@ -202,7 +208,7 @@ internal sealed class PrintVisitSimulation
                 notify = period.End;
             }
         }
-        var arrival = Later(available, notify.AddMinutes(walk));
+        var arrival = Later(serviceReady, notify.AddMinutes(walk));
         var serviceEnd = arrival.AddMinutes(window.GroupMinutes(group.Count));
         if (serviceEnd > window.Shift.End)
             return null;

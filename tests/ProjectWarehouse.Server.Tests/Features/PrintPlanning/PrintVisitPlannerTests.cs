@@ -406,6 +406,83 @@ public class PrintVisitPlannerTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void CalledVisitKeepsRemainingJobsAfterBedsAreReleased()
+    {
+        var input = Fixture(5);
+        var original = new PrintVisitPlanner(input).Build();
+        var first = original.Visits[0];
+        Assert.True(first.Cycles.Count > 1);
+        var remaining = first.Cycles.Skip(1).ToArray();
+        var released = first.ArrivalAt.AddSeconds(25);
+        var beds = remaining.Select(cycle => cycle.Job.PrinterId).ToHashSet();
+        var ready = input.Window.ReadyAt.ToDictionary();
+        foreach (var id in beds)
+            ready[id] = released;
+        var window = input.Window with
+        {
+            ReadyAt = ready,
+            BedReleaseReadyAt = beds.ToDictionary(id => id, _ => released),
+            OperatorFreeAt = first.ArrivalAt
+        };
+
+        var revised = new PrintVisitPlanner(input with { Window = window })
+            .Replan([first with { Cycles = remaining }], true);
+
+        Assert.NotNull(revised);
+        var kept = revised.Visits[0];
+        Assert.Equal(first.NotifyAt, kept.NotifyAt);
+        Assert.Equal(released, kept.ArrivalAt);
+        Assert.Equal(remaining.Select(cycle => cycle.Job), kept.Cycles.Select(cycle => cycle.Job));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CalledVisitResumesAfterAnElapsedBreak(bool unattended)
+    {
+        var input = Fixture(1);
+        var original = new PrintVisitPlanner(input).Build().Visits[0];
+        var printer = original.Cycles[0].Job.PrinterId;
+        var now = Start.AddMinutes(75);
+        var released = new Dictionary<Guid, DateTime> { [printer] = now };
+        var window = input.Window with
+        {
+            ReadyAt = released,
+            BedReleaseReadyAt = released,
+            OperatorFreeAt = now,
+            AllowUnattendedPrinting = unattended,
+            Breaks = [new(Start.AddMinutes(40), Start.AddMinutes(70))]
+        };
+
+        var revised = new PrintVisitPlanner(input with { Window = window }).Replan([original], true);
+
+        Assert.NotNull(revised);
+        Assert.Equal(original.NotifyAt, revised.Visits[0].NotifyAt);
+        Assert.Equal(now, revised.Visits[0].ArrivalAt);
+    }
+
+    [Fact]
+    public void UnrecoverableCalledVisitLeavesOtherPrintersAvailable()
+    {
+        var input = Fixture(5);
+        var original = new PrintVisitPlanner(input).Build();
+        var first = original.Visits[0];
+        var affected = first.Cycles.First();
+        var pending = first with { Cycles = [affected] };
+        var ready = input.Window.ReadyAt.ToDictionary();
+        ready[affected.Job.PrinterId] = first.NotifyAt.AddMinutes(1);
+        var planner = new PrintVisitPlanner(input with { Window = input.Window with { ReadyAt = ready } });
+
+        Assert.Null(planner.Replan([pending], true));
+        var fallback = planner.ReplanAroundConflict([pending]);
+
+        Assert.NotNull(fallback);
+        Assert.NotEmpty(fallback.Visits);
+        Assert.DoesNotContain(fallback.Visits.SelectMany(visit => visit.Cycles),
+            cycle => cycle.Job.PrinterId == affected.Job.PrinterId);
+    }
+
+    [Fact]
     public void DelayedBedCannotReceiveEarlyCall()
     {
         var input = Fixture(3);

@@ -132,7 +132,9 @@ export default function PrintShiftHeader({warehouseId, board, canEdit, onSaved}:
         </Stack>
       </Stack>
       {autoPlan?.hasError && (
-        <Alert severity="warning">Автоплан не обновился. WMS повторит расчёт автоматически.</Alert>
+        <Alert severity="warning">
+          Ошибка расчёта расписания. WMS повторит расчёт автоматически.
+        </Alert>
       )}
       <Dialog
         open={summaryOpen}

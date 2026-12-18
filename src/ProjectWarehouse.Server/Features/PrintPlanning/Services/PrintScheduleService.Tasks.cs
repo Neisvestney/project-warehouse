@@ -35,6 +35,9 @@ internal sealed partial class PrintScheduleService
                 .Where(row => row.Run.StartedAt is not null && row.Run.BedReleasedAt is null)
                 .Select(row => row.Run.PrinterId))
             .ToHashSet();
+        if (source.Settings.BetweenRunsMinutes > 0)
+            occupied.UnionWith(source.LatestReleases.Where(row =>
+                row.Value.AddMinutes(source.Settings.BetweenRunsMinutes) > source.AsOf).Select(row => row.Key));
         var earlyStarts = source.Planner().FindEarlyStarts(plan.Placements, source.External, source.LatestReleases,
             occupied, source.WarehousePeriods);
         var outsideWarehouseHours = !source.WarehousePeriods.Any(period =>
