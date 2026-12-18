@@ -5,7 +5,7 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Models;
 public sealed record PrinterStatusDto(
     Guid Id, PrinterConnectionStatus? Connection, DateTime? ObservedAt, bool PreviouslyObserved,
     string? Activity, string? FileName,
-    bool MatchesWmsRun, bool BedOccupied, PrinterBedRunDto? WmsRun);
+    bool MatchesWmsRun, bool BedOccupied, PrinterBedRunDto? WmsRun, bool GatewayUploading = false);
 
 public sealed record PrinterBedRunDto(
     Guid Id, string PlateName, PrintRunStatus Status,

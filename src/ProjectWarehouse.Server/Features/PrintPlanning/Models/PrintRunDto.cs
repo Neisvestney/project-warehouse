@@ -149,7 +149,8 @@ public sealed class CancelPrintRunsRequest
 public sealed record ConfirmPrintRunGroupRequest(
     [property: JsonRequired] Guid WarehouseId,
     [property: JsonRequired] [param: Required] string GroupId,
-    [property: JsonRequired] [param: Required, MinLength(1)] Guid[] RunIds);
+    [property: JsonRequired] [param: Required, MinLength(1)] Guid[] RunIds,
+    Guid[]? ReadyRunIds = null);
 
 public sealed record StartPrintRunGroupItem(
     [property: JsonRequired] Guid RunId,

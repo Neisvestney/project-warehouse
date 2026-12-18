@@ -135,6 +135,7 @@ function PrintersPage() {
       : []
     : (printers.data?.items ?? []);
   const printerIds = rows.map((printer) => printer.id).sort();
+  const hasManagedPrinters = rows.some((printer) => printer.gatewayId);
   const {isWatching} = useRealtimeStatusRefresh(
     "printer",
     printerIds,
@@ -143,7 +144,8 @@ function PrintersPage() {
   const statuses = useQuery({
     ...printersGetStatusesOptions({query: {id: printerIds}}),
     enabled: printerIds.length > 0,
-    refetchInterval: (query) => (isWatching && query.state.status !== "error" ? false : 30_000),
+    refetchInterval: (query) =>
+      isWatching && query.state.status !== "error" ? (hasManagedPrinters ? 15_000 : false) : 30_000,
     retry: false,
     meta: {suppressGlobalError: true, suppressGlobalNotFound: true},
   });
@@ -497,13 +499,15 @@ function PrinterStatus({
   const stale =
     (connection === "online" || connection === "printerUnavailable") &&
     (status?.previouslyObserved || (observedAt && now - Date.parse(observedAt) > staleAfter));
+  const gatewayUploading = status?.gatewayUploading && connection !== "gatewayOffline";
+  const waitingForStatus = gatewayUploading && (stale || !observedAt);
   const connectionLabel = connection
     ? connectionLabels[connection]
     : pending
       ? "Загрузка статуса…"
       : "Нет данных";
   const statusTime = observedAt
-    ? `Статус получен ${formatStatusTime(observedAt)}`
+    ? `${connection === "gatewayOffline" ? "Связь потеряна" : "Статус получен"} ${formatStatusTime(observedAt)}`
     : connection === "unmanaged" || connection === "notConfigured"
       ? "Статус по настройкам принтера"
       : "Время получения статуса неизвестно";
@@ -583,8 +587,20 @@ function PrinterStatus({
         <Tooltip title={statusTime} describeChild>
           <Chip
             size="small"
-            color={stale ? "warning" : connection ? connectionColors[connection] : "default"}
-            label={stale ? `${connectionLabel} · устарело` : connectionLabel}
+            color={
+              waitingForStatus || stale
+                ? "warning"
+                : connection
+                  ? connectionColors[connection]
+                  : "default"
+            }
+            label={
+              waitingForStatus
+                ? "Шлюз занят загрузкой G-code"
+                : stale
+                  ? `${connectionLabel} · устарело`
+                  : connectionLabel
+            }
             tabIndex={0}
           />
         </Tooltip>

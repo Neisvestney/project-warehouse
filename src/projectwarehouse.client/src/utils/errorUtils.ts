@@ -78,6 +78,8 @@ export const errorCodeMessages: Record<ErrorCode, string> = {
   printRunAssignmentChanged:
     "Принтер или версия нарезки изменились. Откройте диалог запуска заново.",
   printScheduleReplanning: "Запуск будет доступен после пересчёта расписания.",
+  printerReadinessUnavailable:
+    "Готовность недоступна вне смены или для этого принтера. Снимите отметку готовности, чтобы подтвердить только освобождение стола и детали.",
   printPrinterBedOccupied: "Стол занят. Подтвердите его освобождение в предыдущем прогоне",
   warehouseHasPrintRuns: "Нельзя удалить склад с историей прогонов",
   printProductRecipeNotFound: "Состав товара не задан",

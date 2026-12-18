@@ -31,6 +31,7 @@ public sealed class PrintRunsController(
     IPrintScheduleService schedule,
     IFlashForgeRunService flashForge,
     IPrintOutputService output,
+    IPrinterReadinessService printerReadiness,
     IPrintGCodeService gCode,
     IOptions<PrintPlanningOptions> planningOptions,
     IDataFileContentService fileContent,
@@ -467,6 +468,7 @@ public sealed class PrintRunsController(
     /// Requires <c>print_planning.confirm_output</c> or its assigned variant. A repeated identical
     /// inspection succeeds without adding stock again. Returns 409 <c>printOutputAlreadyInspected</c>
     /// for a conflicting repeat. Setting releaseBed also requires edit access to the run if still occupied.
+    /// Approving the next start returns 409 printerReadinessUnavailable outside the active shift or for an unsupported printer.
     /// </remarks>
     [HttpPost("{id:guid}/inspection")]
     [LocksEntity<PrintRun>]
@@ -477,6 +479,7 @@ public sealed class PrintRunsController(
     public Task<IActionResult> Inspect(Guid id, InspectPrintRunRequest request, CancellationToken ct) =>
         MutateAsync(id, async run =>
         {
+            var released = request.ReleaseBed && run.BedReleasedAt is null;
             if (request.ReleaseBed && run.BedReleasedAt is null)
             {
                 var edit = await Rule.CheckAsync(User, AccessLevel.Edit, run, ct);
@@ -485,15 +488,19 @@ public sealed class PrintRunsController(
                 if (await ReleaseBedAsync(run, ct) is { } problem)
                     return problem;
             }
-            return await output.InspectAsync(run, request, ct);
+            var inspection = await output.InspectAsync(run, request, ct);
+            if (inspection is null && released && request.ApproveNextStart)
+                return await printerReadiness.ApproveReleasedAsync(run.WarehouseId, run.PrinterId, ct);
+            return inspection;
         }, ct, confirmsOutput: true);
 
     /// <summary>Release completed group members' beds and confirm their expected good output.</summary>
+    /// <remarks>Each member may return printerReadinessUnavailable if next-start approval is unavailable. Uncheck readiness to confirm output only.</remarks>
     [HttpPost("group-confirm")]
     [ProducesResponseType<PrintRunGroupResult>(StatusCodes.Status200OK)]
     public async Task<IActionResult> ConfirmGroup(ConfirmPrintRunGroupRequest request, CancellationToken ct) =>
         Ok(await RunGroupAsync(request.WarehouseId, request.GroupId,
-            request.RunIds.Distinct().Select(id => (id, (StartPrintRunRequest?)null)), ct));
+            request.RunIds.Distinct().Select(id => (id, (StartPrintRunRequest?)null)), ct, request.ReadyRunIds));
 
     /// <summary>List free connected printers and outstanding one-shot approvals.</summary>
     [HttpGet("readiness")]
@@ -533,7 +540,7 @@ public sealed class PrintRunsController(
     }
 
     private async Task<PrintRunGroupResult> RunGroupAsync(Guid warehouseId, string groupId,
-        IEnumerable<(Guid Id, StartPrintRunRequest? Start)> items, CancellationToken ct)
+        IEnumerable<(Guid Id, StartPrintRunRequest? Start)> items, CancellationToken ct, Guid[]? readyRunIds = null)
     {
         var outputRule = access.For<PrintPartStock>();
         var edit = await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct);
@@ -584,7 +591,7 @@ public sealed class PrintRunsController(
                     }
 
                     return tasks.FirstOrDefault(task => task.CanGroupConfirm) is { } confirmTask
-                        ? await ConfirmGroupRunAsync(run, confirmTask, ct)
+                        ? await ConfirmGroupRunAsync(run, confirmTask, readyRunIds?.Contains(id) == true, ct)
                         : GroupStateProblem();
                 }, ct);
                 if (start is not null && problem is not null)
@@ -610,14 +617,20 @@ public sealed class PrintRunsController(
         return new(results);
     }
 
-    private async Task<AppProblemDetails?> ConfirmGroupRunAsync(PrintRun run, PrintOperatorTask task, CancellationToken ct)
+    private async Task<AppProblemDetails?> ConfirmGroupRunAsync(PrintRun run, PrintOperatorTask task, bool approveNextStart, CancellationToken ct)
     {
         var before = await FindSnapshotAsync(run.Id, ct);
+        var released = run.BedReleasedAt is null;
         var problem = await ReleaseBedAsync(run, ct, task);
         if (problem is null && run.PlateVersionId is not null)
             problem = await output.InspectAsync(run, new InspectPrintRunRequest { AllGood = true }, ct);
         if (problem is null)
+        {
+            if (released && approveNextStart)
+                if (await printerReadiness.ApproveReleasedAsync(run.WarehouseId, run.PrinterId, ct) is { } readinessProblem)
+                    return readinessProblem;
             await SaveMutationAsync(run, before, ct);
+        }
         return problem;
     }
 

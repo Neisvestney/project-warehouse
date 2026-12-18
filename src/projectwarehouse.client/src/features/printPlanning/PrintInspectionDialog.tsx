@@ -1,5 +1,15 @@
 import {useState} from "react";
-import {Alert, Box, Button, DialogActions, DialogContent, Stack, Typography} from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Checkbox,
+  FormControlLabel,
+  DialogActions,
+  DialogContent,
+  Stack,
+  Typography,
+} from "@mui/material";
 import {useMutation, useQueryClient} from "@tanstack/react-query";
 import {useForm} from "react-hook-form";
 import {printRunsInspectMutation} from "@/api/@tanstack/react-query.gen";
@@ -71,6 +81,8 @@ function InspectionForm({
 }) {
   const [manual, setManual] = useState(initiallyManual || run.outcome !== "completed");
   const releaseBed = run.bedReleasedAt === null;
+  const canApprove = releaseBed && run.printerType === "flashForgeAdventurer5M";
+  const [approveNextStart, setApproveNextStart] = useState(canApprove);
   const form = useForm({
     defaultValues: {
       parts: run.expectedOutputs.map((part) => ({
@@ -91,6 +103,7 @@ function InspectionForm({
         onSave({
           allGood: false,
           releaseBed,
+          approveNextStart: canApprove && approveNextStart,
           parts: parts.map((part) => ({
             ...part,
             goodCount: Number(part.goodCount),
@@ -105,6 +118,18 @@ function InspectionForm({
             {run.plateName} · {run.printerName}
           </Typography>
           {error && <Alert severity="error">{error}</Alert>}
+          {canApprove && (
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={approveNextStart}
+                  onChange={(_, checked) => setApproveNextStart(checked)}
+                  disabled={busy}
+                />
+              }
+              label="Стол и материал готовы к следующей печати"
+            />
+          )}
           {!manual ? (
             <Stack spacing={0.5}>
               <Typography>Все детали годные?</Typography>
@@ -160,7 +185,14 @@ function InspectionForm({
             </Button>
             <Button
               variant="contained"
-              onClick={() => onSave({allGood: true, releaseBed, parts: []})}
+              onClick={() =>
+                onSave({
+                  allGood: true,
+                  releaseBed,
+                  approveNextStart: canApprove && approveNextStart,
+                  parts: [],
+                })
+              }
               loading={busy}
             >
               {releaseBed ? "Освободить стол и принять" : "Да, все годные"}

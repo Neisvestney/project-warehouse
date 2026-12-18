@@ -3009,8 +3009,17 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<bool>("RemoteStartUnconfirmed")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTime?>("RemoteUnavailableSince")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("RemoteUploadAttempts")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("RemoteUploadPending")
                         .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("RemoteUploadRetryAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTime?>("ScheduleUpdatedAt")
                         .HasColumnType("timestamp with time zone");

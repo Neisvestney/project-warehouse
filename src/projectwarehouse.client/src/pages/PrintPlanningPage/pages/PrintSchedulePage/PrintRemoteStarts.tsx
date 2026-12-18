@@ -32,6 +32,8 @@ export default function PrintRemoteStarts({board, updatedAt, onSelect}: Props) {
   if (statuses.length === 0) return null;
 
   const attention = statuses.filter((status) => status.severity !== "info");
+  const errorCount = attention.filter((status) => status.severity === "error").length;
+  const warningCount = attention.length - errorCount;
   const pending = statuses.filter((status) => status.severity === "info");
 
   function printerLabel(run: PrintRunDto) {
@@ -48,15 +50,31 @@ export default function PrintRemoteStarts({board, updatedAt, onSelect}: Props) {
 
   return (
     <Stack spacing={1}>
-      {attention.map(({run, severity, message}) => (
-        <Alert
-          key={run.id}
-          severity={severity}
-          action={<Button onClick={() => onSelect(run.id)}>К прогону</Button>}
-        >
-          {printerLabel(run)} · {message}
+      {attention.length > 0 && (
+        <Alert severity={errorCount > 0 ? "error" : "warning"} role="group">
+          <Box component="details">
+            <Box component="summary" sx={{cursor: "pointer"}}>
+              {[
+                errorCount > 0 ? `Ошибки: ${errorCount}` : null,
+                warningCount > 0 ? `Предупреждения: ${warningCount}` : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Box>
+            <Box component="ul" sx={{mb: 0, pl: 2}}>
+              {attention.map(({run, severity, message}) => (
+                <li key={run.id}>
+                  {printerLabel(run)} · {severity === "error" ? "Ошибка" : "Предупреждение"} ·{" "}
+                  {message}{" "}
+                  <Button size="small" onClick={() => onSelect(run.id)}>
+                    К прогону
+                  </Button>
+                </li>
+              ))}
+            </Box>
+          </Box>
         </Alert>
-      ))}
+      )}
       {pending.length > 0 && (
         <Alert severity="info" role="status">
           <Box component="details">

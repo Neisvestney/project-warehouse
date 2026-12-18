@@ -11,6 +11,7 @@ public sealed class InspectPrintRunRequest
     [JsonRequired]
     public bool AllGood { get; init; }
     public bool ReleaseBed { get; init; }
+    public bool ApproveNextStart { get; init; }
     public List<InspectPrintPartRequest> Parts { get; init; } = [];
 }
 

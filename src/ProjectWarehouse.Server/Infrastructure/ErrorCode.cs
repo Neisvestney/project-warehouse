@@ -276,4 +276,5 @@ public enum ErrorCode
     PrintPlateAlreadyHasActiveVersion = 237,
     PrintRemoteStartInterrupted = 238,
     PrintScheduleReplanning = 239,
+    PrinterReadinessUnavailable = 240,
 }

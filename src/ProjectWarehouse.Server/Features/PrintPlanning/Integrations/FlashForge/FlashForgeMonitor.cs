@@ -11,7 +11,7 @@ internal sealed class FlashForgeMonitor(
     IServiceScopeFactory scopes, NpgsqlDataSource dataSource, GatewaySessions sessions,
     ILogger<FlashForgeMonitor> logger) : BackgroundService
 {
-    private readonly DateTime _startedAt = DateTime.UtcNow;
+    private readonly Dictionary<Guid, int> _cacheBypasses = new();
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -52,32 +52,68 @@ internal sealed class FlashForgeMonitor(
             run.StartedAt != null && run.Outcome == null);
         var active = await activeRuns
             .OrderBy(run => run.RemoteStartPending).ThenBy(run => run.StartedAt).ThenBy(run => run.Id)
-            .Select(run => new { run.Id, run.Printer.GatewayId, run.RemoteStartPending, StartedAt = run.StartedAt!.Value })
+            .Select(run => new { run.Id, run.Printer.GatewayId, run.RemoteStartPending, run.RemoteUploadRetryAt,
+                Cached = db.PrinterGCodeFiles.Any(file => file.PrinterId == run.PrinterId &&
+                    file.PrinterSerialNumber == run.Printer.SerialNumber &&
+                    file.Sha256 == (run.PlateVersionId != null ? run.PlateVersion!.Sha256 : run.GCodeSha256)),
+                StartedAt = run.StartedAt!.Value })
             .ToListAsync(ct);
-        var idleDueBefore = DateTime.UtcNow.AddSeconds(-45);
         var idle = await db.PrintPrinters.AsNoTracking()
             .Where(printer => printer.Type == PrinterType.FlashForgeAdventurer5M && printer.GatewayId != null &&
-                (printer.StatusObservedAt == null || printer.StatusObservedAt < idleDueBefore) &&
-                !activeRuns.Any(run => run.PrinterId == printer.Id))
+                !activeRuns.Any(run => run.PrinterId == printer.Id && !run.RemoteStartPending))
             .OrderBy(printer => printer.StatusObservedAt != null).ThenBy(printer => printer.StatusObservedAt)
             .ThenBy(printer => printer.Id)
-            .Select(printer => new { printer.Id, printer.WarehouseId, GatewayId = printer.GatewayId!.Value })
+            .Select(printer => new { printer.Id, printer.WarehouseId, printer.StatusObservedAt, GatewayId = printer.GatewayId!.Value })
             .ToListAsync(ct);
         var activeByGateway = active.ToLookup(run => run.GatewayId ?? Guid.Empty);
+        var preparingGateways = active.Where(run => run.RemoteStartPending && !run.Cached).Select(run => run.GatewayId).ToHashSet();
+        var idleDueBefore = DateTime.UtcNow.AddSeconds(-45);
         var idleByGateway = idle.Where(printer => sessions.Find(printer.WarehouseId, printer.GatewayId)?.IsOnline == true)
-            .GroupBy(printer => printer.GatewayId).ToDictionary(group => group.Key, group => group.First().Id);
+            .GroupBy(printer => printer.GatewayId).ToDictionary(group => group.Key, group =>
+                (preparingGateways.Contains(group.Key) ? group : group.Where(printer =>
+                    printer.StatusObservedAt == null || printer.StatusObservedAt < idleDueBefore).Take(1))
+                .Select(printer => printer.Id).ToArray());
         foreach (var gatewayId in activeByGateway.Select(group => group.Key).Union(idleByGateway.Keys))
         {
             if (!polling.ContainsKey(gatewayId))
-                polling.Add(gatewayId, PollGatewayAsync(activeByGateway[gatewayId].Select(run =>
+            {
+                var candidates = activeByGateway[gatewayId].ToArray();
+                var pending = candidates.Where(run => run.RemoteStartPending &&
+                    (run.RemoteUploadRetryAt == null || run.RemoteUploadRetryAt <= DateTime.UtcNow))
+                    .OrderBy(run => run.RemoteUploadRetryAt ?? run.StartedAt).ToArray();
+                var selectedIndex = SelectPending(pending.Select(run => run.Cached).ToArray(),
+                    _cacheBypasses.GetValueOrDefault(gatewayId));
+                var selected = selectedIndex < 0 ? null : pending[selectedIndex];
+                if (selected is not null)
+                    _cacheBypasses[gatewayId] = selected == pending.First() ? 0 : _cacheBypasses.GetValueOrDefault(gatewayId) + 1;
+                var ordered = candidates.Where(run => !run.RemoteStartPending)
+                    .Concat(selected is null ? [] : new[] { selected });
+                polling.Add(gatewayId, PollGatewayAsync(ordered.Select(run =>
                     (run.Id, run.RemoteStartPending, run.StartedAt)),
-                    idleByGateway.GetValueOrDefault(gatewayId), gatewayId, ct));
+                    selected?.Cached == true
+                        ? (idleByGateway.GetValueOrDefault(gatewayId) ?? []).Take(1).ToArray()
+                        : idleByGateway.GetValueOrDefault(gatewayId) ?? [], gatewayId, ct));
+            }
         }
     }
 
-    private async Task PollGatewayAsync(IEnumerable<(Guid Id, bool Pending, DateTime StartedAt)> runs,
-        Guid idlePrinterId, Guid gatewayId, CancellationToken ct)
+    internal static int SelectPending(IReadOnlyList<bool> cached, int bypasses)
     {
+        if (cached.Count == 0)
+            return -1;
+        if (bypasses < 3)
+            for (var index = 0; index < cached.Count; index++)
+                if (cached[index])
+                    return index;
+        return 0;
+    }
+
+    private async Task PollGatewayAsync(IEnumerable<(Guid Id, bool Pending, DateTime StartedAt)> runs,
+        Guid[] idlePrinterIds, Guid gatewayId, CancellationToken ct)
+    {
+        foreach (var idlePrinterId in idlePrinterIds)
+            await PollIdlePrinterAsync(idlePrinterId, gatewayId, ct);
+
         foreach (var (id, pending, startedAt) in runs)
         {
             if (ct.IsCancellationRequested)
@@ -92,7 +128,7 @@ internal sealed class FlashForgeMonitor(
                 if (pending)
                 {
                     if (jobLock is not null)
-                        await service.ProcessStartAsync(id, startedAt, startedAt < _startedAt, ct);
+                        await service.ProcessStartAsync(id, startedAt, false, ct);
                     return;
                 }
 
@@ -109,8 +145,6 @@ internal sealed class FlashForgeMonitor(
             }
         }
 
-        if (idlePrinterId != Guid.Empty && !ct.IsCancellationRequested)
-            await PollIdlePrinterAsync(idlePrinterId, gatewayId, ct);
     }
 
     private async Task PollIdlePrinterAsync(Guid id, Guid gatewayId, CancellationToken ct)
@@ -122,7 +156,7 @@ internal sealed class FlashForgeMonitor(
             var printer = await db.PrintPrinters.AsNoTracking().SingleOrDefaultAsync(printer =>
                 printer.Id == id && printer.GatewayId == gatewayId && printer.Type == PrinterType.FlashForgeAdventurer5M &&
                 !db.PrintRuns.Any(run => run.PrinterId == id && run.RemoteFileName != null &&
-                    run.StartedAt != null && run.Outcome == null), ct);
+                    run.StartedAt != null && run.Outcome == null && !run.RemoteStartPending), ct);
             if (printer is null)
                 return;
 

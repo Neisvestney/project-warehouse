@@ -37,12 +37,16 @@ internal sealed class PrinterConnectionService(
                 run.RemoteFileName,
             }).ToDictionaryAsync(run => run.PrinterId, ct);
 
+        var gatewayStatuses = printers.Where(printer => printer.GatewayId != null)
+            .Select(printer => (printer.WarehouseId, GatewayId: printer.GatewayId!.Value)).Distinct()
+            .ToDictionary(key => key, key => sessions.Find(key.WarehouseId, key.GatewayId)?.ReadStatus() ?? default);
+
         return printers.Select(printer =>
         {
             var bed = beds.GetValueOrDefault(printer.Id);
-            var connectedAt = printer.GatewayId is { } gatewayId
-                ? sessions.Find(printer.WarehouseId, gatewayId)?.ReadStatus().ConnectedAt
-                : null;
+            var (connectedAt, operation) = printer.GatewayId is { } gatewayId
+                ? gatewayStatuses.GetValueOrDefault((printer.WarehouseId, gatewayId))
+                : default;
             var connection = printer switch
             {
                 { Type: not PrinterType.FlashForgeAdventurer5M } => PrinterConnectionStatus.Unmanaged,
@@ -65,7 +69,8 @@ internal sealed class PrinterConnectionService(
                 _ => null,
             };
             return new PrinterStatusDto(printer.Id, connection, observedAt, previouslyObserved, activity,
-                online ? printer.ObservedFileName : null, matches, bed is not null, canSeeRun ? bed?.Run : null);
+                online ? printer.ObservedFileName : null, matches, bed is not null, canSeeRun ? bed?.Run : null,
+                operation == WarehouseGatewayOperation.UploadFile);
         }).ToArray();
     }
 

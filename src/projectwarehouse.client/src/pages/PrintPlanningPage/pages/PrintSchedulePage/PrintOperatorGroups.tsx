@@ -1,5 +1,15 @@
 import MoreVertIcon from "@mui/icons-material/MoreVert";
-import {Alert, Button, IconButton, Menu, MenuItem, Stack, Typography} from "@mui/material";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  FormControlLabel,
+  IconButton,
+  Menu,
+  MenuItem,
+  Stack,
+  Typography,
+} from "@mui/material";
 import {useMutation} from "@tanstack/react-query";
 import {useState} from "react";
 import {
@@ -23,6 +33,7 @@ type Candidate = {
   outsideHours: boolean;
   acceptsParts: boolean;
   releasesBed: boolean;
+  managed: boolean;
 };
 
 type Batch = {
@@ -52,6 +63,7 @@ export default function PrintOperatorGroups({
   const [shownBatch, releaseBatch] = useRetainedValue(batch);
   const [results, setResults] = useState<Result[]>([]);
   const [requestError, setRequestError] = useState<string | null>(null);
+  const [readyRunIds, setReadyRunIds] = useState<string[]>([]);
   const confirm = useMutation({
     ...printRunsConfirmGroupMutation(),
     meta: {suppressGlobalError: true},
@@ -82,6 +94,7 @@ export default function PrintOperatorGroups({
         outsideHours: task.isOutsideWarehouseHours,
         acceptsParts: run.plateVersionId !== null,
         releasesBed: run.bedReleasedAt === null,
+        managed: run.printerType === "flashForgeAdventurer5M",
         request: {
           expectedPrinterId: run.printerId,
           expectedPlateVersionId: run.plateVersionId,
@@ -118,6 +131,9 @@ export default function PrintOperatorGroups({
     setResults([]);
     setRequestError(null);
     setBatch({operation, groupId, candidates});
+    setReadyRunIds(
+      candidates.filter(({managed, releasesBed}) => managed && releasesBed).map(({runId}) => runId),
+    );
   }
 
   async function submit() {
@@ -132,7 +148,11 @@ export default function PrintOperatorGroups({
               body: {...common, items: canSubmit.map(({runId, request}) => ({runId, request}))},
             })
           : await confirm.mutateAsync({
-              body: {...common, runIds: canSubmit.map(({runId}) => runId)},
+              body: {
+                ...common,
+                runIds: canSubmit.map(({runId}) => runId),
+                readyRunIds: readyRunIds.filter((id) => canSubmit.some(({runId}) => runId === id)),
+              },
             });
       setResults((previous) => {
         const byRun = new Map(previous.map((result) => [result.runId, result]));
@@ -157,7 +177,6 @@ export default function PrintOperatorGroups({
       {[...groups].map(([groupId, tasks]) => {
         const confirmations = getCandidates(tasks, "confirm");
         const notifyAt = tasks[0].groupNotifyAt;
-        const starts = getCandidates(tasks, "start");
         if (!tasks.some((task) => task.isReady || runs.get(task.id)?.startedAt)) return null;
         const byRun = new Map<string, PrintOperatorTask[]>();
         for (const task of tasks) {
@@ -252,13 +271,6 @@ export default function PrintOperatorGroups({
               >
                 {confirmLabel(confirmations)} ({confirmations.length})
               </Button>
-              <Button
-                size="small"
-                disabled={!starts.length}
-                onClick={() => openBatch("start", groupId, starts)}
-              >
-                Запустить прогоны ({starts.length})
-              </Button>
             </Stack>
           </Stack>
         );
@@ -288,7 +300,7 @@ export default function PrintOperatorGroups({
             <Typography variant="body2">
               {shownBatch.operation === "start"
                 ? "Проверьте свободные столы и материал. WMS поставит запуск перечисленных прогонов в очередь."
-                : "Подтвердите, что столы свободны. Для прогонов с версией нарезки все детали будут приняты как годные. Брак отметьте отдельно."}
+                : "Подтвердите свободные столы и годные детали. Отметьте принтеры с подготовленным материалом: WMS выберет для каждого один следующий прогон. Брак отметьте отдельно."}
             </Typography>
             {shownBatch.operation === "start" &&
               shownBatch.candidates.some(({outsideHours}) => outsideHours) && (
@@ -296,31 +308,50 @@ export default function PrintOperatorGroups({
                   Есть прогоны с запуском вне рабочего времени склада.
                 </Alert>
               )}
-            {shownBatch.candidates.map(({runId, printerName, plateName, acceptsParts}) => {
-              const result = results.find((entry) => entry.runId === runId);
-              if (result?.error)
+            {shownBatch.candidates.map(
+              ({runId, printerName, plateName, acceptsParts, managed, releasesBed}) => {
+                const result = results.find((entry) => entry.runId === runId);
+                if (result && !result.error)
+                  return (
+                    <Alert key={runId} severity="success">
+                      {printerName} ·{" "}
+                      {shownBatch.operation === "start"
+                        ? "Запуск принят"
+                        : acceptsParts
+                          ? "Детали приняты"
+                          : "Стол свободен"}
+                    </Alert>
+                  );
                 return (
-                  <Alert key={runId} severity="error">
-                    {printerName} · {result.error}
-                  </Alert>
+                  <Stack key={runId}>
+                    {result?.error && (
+                      <Alert severity="error">
+                        {printerName} · {result.error}
+                      </Alert>
+                    )}
+                    <Typography variant="body2">
+                      {printerName} · {plateName}
+                    </Typography>
+                    {shownBatch.operation === "confirm" && managed && releasesBed && (
+                      <FormControlLabel
+                        control={
+                          <Checkbox
+                            checked={readyRunIds.includes(runId)}
+                            disabled={submitting}
+                            onChange={(_, checked) =>
+                              setReadyRunIds((ids) =>
+                                checked ? [...ids, runId] : ids.filter((id) => id !== runId),
+                              )
+                            }
+                          />
+                        }
+                        label="Готов к следующей печати"
+                      />
+                    )}
+                  </Stack>
                 );
-              if (result)
-                return (
-                  <Alert key={runId} severity="success">
-                    {printerName} ·{" "}
-                    {shownBatch.operation === "start"
-                      ? "Запуск принят"
-                      : acceptsParts
-                        ? "Детали приняты"
-                        : "Стол свободен"}
-                  </Alert>
-                );
-              return (
-                <Typography key={runId} variant="body2">
-                  {printerName} · {plateName}
-                </Typography>
-              );
-            })}
+              },
+            )}
             {requestError && <Alert severity="error">{requestError}</Alert>}
             {canSubmit.length !== remaining.length && (
               <Alert severity="warning">

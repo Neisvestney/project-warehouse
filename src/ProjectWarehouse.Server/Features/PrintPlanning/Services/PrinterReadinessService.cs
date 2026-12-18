@@ -8,6 +8,7 @@ using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Observability;
 using ProjectWarehouse.Server.Infrastructure.Realtime;
 using ProjectWarehouse.Server.Services;
+using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
@@ -42,6 +43,17 @@ internal sealed class PrinterReadinessService(ApplicationDbContext db, IEntityLo
                     edit && armed));
         }
         return rows;
+    }
+
+    public async Task<AppProblemDetails?> ApproveReleasedAsync(Guid warehouseId, Guid printerId, CancellationToken ct)
+    {
+        var printer = await db.PrintPrinters.FindAsync([printerId], ct);
+        if (printer is not { IsActive: true, Type: PrinterType.FlashForgeAdventurer5M } ||
+            await ShiftEndAsync(warehouseId, ct) is not { } end || end <= DateTime.UtcNow)
+            return AppProblems.Conflict(ErrorCode.PrinterReadinessUnavailable,
+                "Readiness requires an active managed printer and an active warehouse shift.");
+        printer.ReadyUntil = end;
+        return null;
     }
 
     public async Task<List<PrinterReadinessResult>> SetAsync(SetPrinterReadinessRequest request, CancellationToken ct)

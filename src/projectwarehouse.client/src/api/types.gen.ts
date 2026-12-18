@@ -1263,6 +1263,7 @@ export type ConfirmPrintRunGroupRequest = {
   warehouseId: string;
   groupId: string;
   runIds: Array<string>;
+  readyRunIds?: null | Array<string>;
 };
 
 export type ConfirmPrintRunNotStartedRequest = {
@@ -1770,6 +1771,7 @@ export type ErrorCode =
   | "warehouseHasPrintOutput"
   | "printPartStockChanged"
   | "printerNameUnavailable"
+  | "printerReadinessUnavailable"
   | "printDemandNotAssignedToWarehouse"
   | "printDemandNotFound"
   | "printDemandClosed"
@@ -1844,6 +1846,7 @@ export type InspectPrintPartRequest = {
 export type InspectPrintRunRequest = {
   allGood: boolean;
   releaseBed: boolean;
+  approveNextStart: boolean;
   parts: Array<InspectPrintPartRequest>;
 };
 
@@ -3643,6 +3646,7 @@ export type PrinterStatusDto = {
   matchesWmsRun: boolean;
   bedOccupied: boolean;
   wmsRun: null | PrinterBedRunDto;
+  gatewayUploading: boolean;
 };
 
 export type PrinterType = "unmanaged" | "flashForgeAdventurer5M";
