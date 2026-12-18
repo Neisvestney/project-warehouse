@@ -51,6 +51,8 @@ internal sealed class FlashForgePrinterTelemetry(ApplicationDbContext db, Wareho
                 printer.SerialNumber == observed.SerialNumber && printer.ProtectedCheckCode == observed.ProtectedCheckCode &&
                 (printer.StatusObservedAt == null || printer.StatusObservedAt < observation.ObservedAt))
             .ExecuteUpdateAsync(setters => setters
+                .SetProperty(printer => printer.ReadyUntil, printer =>
+                    observation.Activity == "ready" ? printer.ReadyUntil : null)
                 .SetProperty(printer => printer.StatusObservedAt, observation.ObservedAt)
                 .SetProperty(printer => printer.ObservedConnection, observation.Connection)
                 .SetProperty(printer => printer.ObservedActivity, observation.Activity)

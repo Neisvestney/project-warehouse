@@ -80,6 +80,8 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
                 other.StartedAt != null && other.BedReleasedAt == null, ct))
             return AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied, "The printer bed is still occupied.");
 
+        await db.PrintPrinters.Where(p => p.Id == run.PrinterId && p.ReadyUntil != null)
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.ReadyUntil, (DateTime?)null), ct);
         run.StartedAt = DateTime.UtcNow;
         run.OperatorStartedAt = run.StartedAt;
         run.RemoteStartError = null;

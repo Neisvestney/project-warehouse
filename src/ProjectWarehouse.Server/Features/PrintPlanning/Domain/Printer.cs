@@ -24,6 +24,7 @@ public sealed class Printer : IHasIdentity
     public string? SerialNumber { get; set; }
     public string? ProtectedCheckCode { get; set; }
     public DateTime? StatusObservedAt { get; set; }
+    public DateTime? ReadyUntil { get; set; }
     public PrinterConnectionStatus? ObservedConnection { get; set; }
     public string? ObservedActivity { get; set; }
     public string? ObservedFileName { get; set; }

@@ -42,6 +42,7 @@ public static class PrintPlanningExtensions
         services.AddScoped<PrintDemandService>();
         services.AddScoped<IPrintDemandService>(provider => provider.GetRequiredService<PrintDemandService>());
         services.AddSingleton<PrintAutoPlanState>();
+        services.AddScoped<IPrinterReadinessService, PrinterReadinessService>();
         services.AddScoped<PrintScheduleService>();
         services.AddScoped<IPrintScheduleService>(provider => provider.GetRequiredService<PrintScheduleService>());
         if (configuration.GetValue<bool>(PrintPlanningOptions.SectionName + ":Enabled"))

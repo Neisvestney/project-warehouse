@@ -12,6 +12,42 @@ public class PrintScheduleTests
     private static readonly Guid Warehouse = Guid.NewGuid();
 
     [Fact]
+    public void ReadinessRequiresFreshIdleTelemetryAndFreeBed()
+    {
+        var now = At(1, 10);
+        var status = new PrinterStatusDto(Printer, PrinterConnectionStatus.Online, now, false, "ready",
+            null, false, false, null);
+        Assert.True(PrinterReadinessService.IsFree(status, now));
+        Assert.False(PrinterReadinessService.IsFree(status with { PreviouslyObserved = true }, now));
+        Assert.False(PrinterReadinessService.IsFree(status with { Activity = null }, now));
+        Assert.False(PrinterReadinessService.IsFree(status with { Activity = "printing" }, now));
+        Assert.False(PrinterReadinessService.IsFree(status with { BedOccupied = true }, now));
+        Assert.False(PrinterReadinessService.IsFree(status with { Connection = null }, now));
+        Assert.False(PrinterReadinessService.IsFree(status, now.AddMinutes(3)));
+    }
+
+    [Fact]
+    public void ApprovedPrinterWaitsForRunnableJobAndRespectsBreaks()
+    {
+        var now = At(1, 10);
+        var input = Input(Printer, 30, plannedAt: now);
+        var remote = input with { Run = input.Run with { CanStartRemotely = true } };
+        PrintSchedulePeriod[] periods = [new(At(1, 8), At(1, 12)), new(At(1, 13), At(1, 18))];
+        var source = new PrintScheduleService.ScheduleSource(Warehouse, TimeZoneInfo.Utc, At(1, 0), At(2, 0),
+            now, true, periods, periods, [new(Printer, "Printer", PrinterType.FlashForgeAdventurer5M, true)],
+            [], [], new([], [], new Dictionary<Guid, long>(), [], [], new Dictionary<Guid, long>(), [], [],
+                DateOnly.FromDateTime(now), TimeZoneInfo.Utc, new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>>()),
+            WarehousePrintSettings.Default(false), new Dictionary<Guid, DateTime>(), [], [], null, false);
+
+        Assert.Empty(PrinterReadinessService.Candidates(source));
+        Assert.Empty(PrinterReadinessService.Candidates(source with { Inputs = [input] }));
+        source = source with { Inputs = [remote] };
+        Assert.Equal(input.Run.Id, PrinterReadinessService.Candidates(source)[Printer]);
+        Assert.Empty(PrinterReadinessService.Candidates(source with { AsOf = At(1, 12) }));
+        Assert.Empty(PrinterReadinessService.Candidates(source with { AsOf = At(1, 18) }));
+    }
+
+    [Fact]
     public void ReleasedRunKeepsItsInspectionGroupAcrossReplanning()
     {
         var run = Input(Printer, duration: 30, startedAt: At(1, 8)).Run with

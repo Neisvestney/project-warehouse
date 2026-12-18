@@ -286,6 +286,8 @@ public sealed class PrintersController(
 
     private static void Apply(Printer printer, SavePrinterRequest request, Warehouse warehouse)
     {
+        if (printer.WarehouseId != warehouse.Id || !request.IsActive)
+            printer.ReadyUntil = null;
         printer.WarehouseId = warehouse.Id;
         printer.Warehouse = warehouse;
         if (printer.SerialNumber is null)

@@ -544,6 +544,9 @@ import type {
   PrintRunsGetByIdData,
   PrintRunsGetByIdErrors,
   PrintRunsGetByIdResponses,
+  PrintRunsGetReadinessData,
+  PrintRunsGetReadinessErrors,
+  PrintRunsGetReadinessResponses,
   PrintRunsGetVersionOptionsData,
   PrintRunsGetVersionOptionsErrors,
   PrintRunsGetVersionOptionsResponses,
@@ -556,6 +559,9 @@ import type {
   PrintRunsSetOutcomeData,
   PrintRunsSetOutcomeErrors,
   PrintRunsSetOutcomeResponses,
+  PrintRunsSetReadinessData,
+  PrintRunsSetReadinessErrors,
+  PrintRunsSetReadinessResponses,
   PrintRunsStartData,
   PrintRunsStartErrors,
   PrintRunsStartGroupData,
@@ -2182,6 +2188,39 @@ export const printRunsConfirmGroup = <ThrowOnError extends boolean = false>(
     ThrowOnError
   >({
     url: "/api/print-planning/runs/group-confirm",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * List free connected printers and outstanding one-shot approvals.
+ */
+export const printRunsGetReadiness = <ThrowOnError extends boolean = false>(
+  options?: Options<PrintRunsGetReadinessData, ThrowOnError>,
+): RequestResult<PrintRunsGetReadinessResponses, PrintRunsGetReadinessErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    PrintRunsGetReadinessResponses,
+    PrintRunsGetReadinessErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/runs/readiness", ...options});
+
+/**
+ * Approve or revoke one automatic start per printer for the active shift.
+ *
+ * Per-printer errors are notReady, notArmed or failed.
+ */
+export const printRunsSetReadiness = <ThrowOnError extends boolean = false>(
+  options: Options<PrintRunsSetReadinessData, ThrowOnError>,
+): RequestResult<PrintRunsSetReadinessResponses, PrintRunsSetReadinessErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    PrintRunsSetReadinessResponses,
+    PrintRunsSetReadinessErrors,
+    ThrowOnError
+  >({
+    url: "/api/print-planning/runs/readiness",
     ...options,
     headers: {
       "Content-Type": "application/json",

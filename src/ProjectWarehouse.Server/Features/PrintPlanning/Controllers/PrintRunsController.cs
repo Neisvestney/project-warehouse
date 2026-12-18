@@ -495,6 +495,30 @@ public sealed class PrintRunsController(
         Ok(await RunGroupAsync(request.WarehouseId, request.GroupId,
             request.RunIds.Distinct().Select(id => (id, (StartPrintRunRequest?)null)), ct));
 
+    /// <summary>List free connected printers and outstanding one-shot approvals.</summary>
+    [HttpGet("readiness")]
+    [ProducesResponseType<List<PrinterReadinessDto>>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetReadiness([FromQuery] Guid warehouseId,
+        [FromServices] IPrinterReadinessService readiness, CancellationToken ct)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.View, warehouseId, ct)) is { } denied)
+            return denied;
+        var edit = await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct);
+        return Ok(await readiness.GetAsync(warehouseId, edit.Allowed, ct));
+    }
+
+    /// <summary>Approve or revoke one automatic start per printer for the active shift.</summary>
+    /// <remarks>Per-printer errors are notReady, notArmed or failed.</remarks>
+    [HttpPost("readiness")]
+    [ProducesResponseType<List<PrinterReadinessResult>>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> SetReadiness(SetPrinterReadinessRequest request,
+        [FromServices] IPrinterReadinessService readiness, CancellationToken ct)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, request.WarehouseId, ct)) is { } denied)
+            return denied;
+        return Ok(await readiness.SetAsync(request, ct));
+    }
+
     /// <summary>Queue prepared members of a planned visit on connected printers.</summary>
     [HttpPost("group-start")]
     [ProducesResponseType<PrintRunGroupResult>(StatusCodes.Status200OK)]

@@ -19,6 +19,7 @@ import type {PrintOperatorTask, PrintOperatorTaskKind, PrintScheduleBoard} from 
 import {formatDateOnly} from "@/utils/dateOnly";
 import {useBackClosable} from "@/hooks/useBackClosable";
 import PrintOperatorGroups from "./PrintOperatorGroups";
+import PrintPrinterReadiness from "./PrintPrinterReadiness";
 import PrintVisitStart from "./PrintVisitStart";
 import {issueLabels, scheduleDateTime} from "./scheduleTime";
 
@@ -318,6 +319,12 @@ export default function PrintOperatorTasks({
         )}
       </Stack>
       <Typography variant="h6">Задачи оператора</Typography>
+      <PrintPrinterReadiness
+        key={warehouseId}
+        warehouseId={warehouseId}
+        timeZoneId={board.timeZoneId}
+        onRefresh={onRefresh}
+      />
       <PrintOperatorGroups
         board={board}
         warehouseId={warehouseId}

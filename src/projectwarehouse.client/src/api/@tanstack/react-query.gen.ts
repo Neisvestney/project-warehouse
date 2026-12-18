@@ -189,10 +189,12 @@ import {
   printRunsDownloadGCode,
   printRunsGetAll,
   printRunsGetById,
+  printRunsGetReadiness,
   printRunsGetVersionOptions,
   printRunsInspect,
   printRunsReleaseBed,
   printRunsSetOutcome,
+  printRunsSetReadiness,
   printRunsStart,
   printRunsStartGroup,
   printRunsStartRemote,
@@ -856,6 +858,9 @@ import type {
   PrintRunsGetByIdData,
   PrintRunsGetByIdError,
   PrintRunsGetByIdResponse,
+  PrintRunsGetReadinessData,
+  PrintRunsGetReadinessError,
+  PrintRunsGetReadinessResponse,
   PrintRunsGetVersionOptionsData,
   PrintRunsGetVersionOptionsError,
   PrintRunsGetVersionOptionsResponse,
@@ -868,6 +873,9 @@ import type {
   PrintRunsSetOutcomeData,
   PrintRunsSetOutcomeError,
   PrintRunsSetOutcomeResponse,
+  PrintRunsSetReadinessData,
+  PrintRunsSetReadinessError,
+  PrintRunsSetReadinessResponse,
   PrintRunsStartData,
   PrintRunsStartError,
   PrintRunsStartGroupData,
@@ -3812,6 +3820,60 @@ export const printRunsConfirmGroupMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const {data} = await printRunsConfirmGroup({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+export const printRunsGetReadinessQueryKey = (options?: Options<PrintRunsGetReadinessData>) =>
+  createQueryKey("printRunsGetReadiness", options);
+
+/**
+ * List free connected printers and outstanding one-shot approvals.
+ */
+export const printRunsGetReadinessOptions = (options?: Options<PrintRunsGetReadinessData>) =>
+  queryOptions<
+    PrintRunsGetReadinessResponse,
+    PrintRunsGetReadinessError,
+    PrintRunsGetReadinessResponse,
+    ReturnType<typeof printRunsGetReadinessQueryKey>
+  >({
+    queryFn: async ({queryKey, signal}) => {
+      const {data} = await printRunsGetReadiness({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      });
+      return data;
+    },
+    queryKey: printRunsGetReadinessQueryKey(options),
+  });
+
+/**
+ * Approve or revoke one automatic start per printer for the active shift.
+ *
+ * Per-printer errors are notReady, notArmed or failed.
+ */
+export const printRunsSetReadinessMutation = (
+  options?: Partial<Options<PrintRunsSetReadinessData>>,
+): UseMutationOptions<
+  PrintRunsSetReadinessResponse,
+  PrintRunsSetReadinessError,
+  Options<PrintRunsSetReadinessData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintRunsSetReadinessResponse,
+    PrintRunsSetReadinessError,
+    Options<PrintRunsSetReadinessData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printRunsSetReadiness({
         ...options,
         ...fnOptions,
         throwOnError: true,

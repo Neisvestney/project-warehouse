@@ -290,6 +290,7 @@ internal sealed class PrinterConnectionService(
 
     private static void ClearObservation(ApplicationDbContext db, Printer printer)
     {
+        printer.ReadyUntil = null;
         printer.StatusObservedAt = null;
         printer.ObservedConnection = null;
         printer.ObservedActivity = null;

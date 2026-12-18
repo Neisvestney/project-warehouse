@@ -3178,6 +3178,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<string>("ProtectedCheckCode")
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("ReadyUntil")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("SerialNumber")
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");

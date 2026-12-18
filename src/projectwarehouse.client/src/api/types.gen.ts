@@ -3613,6 +3613,20 @@ export type PrinterDto = {
   serialNumber?: null | string;
 };
 
+export type PrinterReadinessDto = {
+  printerId: string;
+  printerName: string;
+  readyUntil: null | string;
+  canConfirm: boolean;
+  canRevoke: boolean;
+};
+
+export type PrinterReadinessResult = {
+  printerId: string;
+  success: boolean;
+  error: null | string;
+};
+
 export type PrinterRefreshResult = {
   id: string;
   name: string;
@@ -4588,6 +4602,12 @@ export type SetAccountOrganizationRequest = {
 export type SetCardMappingRequest = {
   catalogItemId?: null | string;
   isMarkedArchived: boolean;
+};
+
+export type SetPrinterReadinessRequest = {
+  warehouseId: string;
+  printerIds: Array<string>;
+  ready: boolean;
 };
 
 export type SetPrintPartStockRequest = {
@@ -8700,6 +8720,70 @@ export type PrintRunsConfirmGroupResponses = {
 
 export type PrintRunsConfirmGroupResponse =
   PrintRunsConfirmGroupResponses[keyof PrintRunsConfirmGroupResponses];
+
+export type PrintRunsGetReadinessData = {
+  body?: never;
+  path?: never;
+  query?: {
+    warehouseId?: string;
+  };
+  url: "/api/print-planning/runs/readiness";
+};
+
+export type PrintRunsGetReadinessErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintRunsGetReadinessError =
+  PrintRunsGetReadinessErrors[keyof PrintRunsGetReadinessErrors];
+
+export type PrintRunsGetReadinessResponses = {
+  /**
+   * OK
+   */
+  200: Array<PrinterReadinessDto>;
+};
+
+export type PrintRunsGetReadinessResponse =
+  PrintRunsGetReadinessResponses[keyof PrintRunsGetReadinessResponses];
+
+export type PrintRunsSetReadinessData = {
+  body: SetPrinterReadinessRequest;
+  path?: never;
+  query?: never;
+  url: "/api/print-planning/runs/readiness";
+};
+
+export type PrintRunsSetReadinessErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+};
+
+export type PrintRunsSetReadinessError =
+  PrintRunsSetReadinessErrors[keyof PrintRunsSetReadinessErrors];
+
+export type PrintRunsSetReadinessResponses = {
+  /**
+   * OK
+   */
+  200: Array<PrinterReadinessResult>;
+};
+
+export type PrintRunsSetReadinessResponse =
+  PrintRunsSetReadinessResponses[keyof PrintRunsSetReadinessResponses];
 
 export type PrintRunsStartGroupData = {
   body: StartPrintRunGroupRequest;

@@ -31,6 +31,13 @@ internal sealed partial class PrintScheduleService
             .Allowed;
         var canConfirm = (await access.For<PrintPartStock>()
             .CheckWarehouseAsync(user, AccessLevel.Edit, warehouseId, ct)).Allowed;
+        var tasks = RunTasks(source, plan, canManage, canConfirm);
+        return await AppendOutputTasksAsync(tasks, warehouseId, plan, canConfirm, user, ct);
+    }
+
+    internal static List<PrintOperatorTask> RunTasks(ScheduleSource source, SchedulePlan plan,
+        bool canManage, bool canConfirm)
+    {
         var occupied = source.External.Select(row => row.PrinterId).Concat(plan.Runs
                 .Where(row => row.Run.StartedAt is not null && row.Run.BedReleasedAt is null)
                 .Select(row => row.Run.PrinterId))
@@ -118,6 +125,12 @@ internal sealed partial class PrintScheduleService
                 };
         }
 
+        return tasks;
+    }
+
+    private async Task<IReadOnlyList<PrintOperatorTask>> AppendOutputTasksAsync(List<PrintOperatorTask> tasks,
+        Guid warehouseId, SchedulePlan plan, bool canConfirm, ClaimsPrincipal user, CancellationToken ct)
+    {
         var assembly = await output.QueryAssemblyOptions(warehouseId, onlyAvailable: true).ToListAsync(ct);
         tasks.AddRange(BuildAssemblyTasks(plan.Coverage, assembly, canConfirm));
 

@@ -53,6 +53,16 @@ internal sealed class PrintAutoPlanWorker(IServiceScopeFactory scopes, PrintAuto
             .Select(warehouse => warehouse.Id).ToListAsync(ct);
         foreach (var warehouseId in warehouses)
         {
+            try
+            {
+                await using var dispatch = scopes.CreateAsyncScope();
+                await dispatch.ServiceProvider.GetRequiredService<IPrinterReadinessService>()
+                    .DispatchAsync(warehouseId, ct);
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested)
+            {
+                logger.LogError(error, "Could not dispatch ready printers for warehouse {WarehouseId}", warehouseId);
+            }
             var before = state.Read(warehouseId);
             try
             {
