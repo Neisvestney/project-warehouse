@@ -13,13 +13,21 @@ internal sealed record PrintScheduleOccupancy(
     DateTime? ObservedPrintingAt, bool TracksPrinterTelemetry, bool IsUnconfirmed);
 
 internal sealed record PrintSchedulePlacement(
-    PrintScheduleRunInput Input, PrintScheduleSlot? Slot, bool IsPinned, IReadOnlyList<PrintScheduleIssue> Issues);
+    PrintScheduleRunInput Input, PrintScheduleSlot? Slot, bool IsPinned, IReadOnlyList<PrintScheduleIssue> Issues)
+{
+    internal bool HasUnknownLiveRelease { get; init; }
+    internal bool Automatic { get; init; }
+}
 
 internal sealed class PrintSchedulePlanner(
     IReadOnlyList<PrintSchedulePeriod> work, TimeZoneInfo zone, DateTime now, DateTime horizon,
     WarehousePrintSettings settings, IReadOnlyDictionary<Guid, int> preparationOverrides)
 {
     private const int GroupWithinMinutes = 45;
+    internal IReadOnlySet<Guid> ApprovedPrinters { get; init; } = new HashSet<Guid>();
+    internal PrintGatewayQueue GatewayQueue { get; init; } = PrintGatewayQueue.Empty;
+    internal long TransferRate { get; init; }
+    internal DateTime? ActiveEnd { get; init; }
 
     internal IReadOnlyList<PrintSchedulePlacement> Build(
         IReadOnlyList<PrintScheduleRunInput> inputs, IReadOnlyList<PrintScheduleOccupancy> external,
@@ -61,7 +69,11 @@ internal sealed class PrintSchedulePlanner(
             var printStart = PrintCycleTiming.PrintingStartsAt(start,
                 PreparationMinutes(run.PrinterId),
                 run.TracksPrinterTelemetry && run.Outcome is null && !unconfirmed, input.ObservedPrintingAt, now);
-            var end = run.EndedAt ?? printStart.AddMinutes(run.DurationMinutes);
+            if (run.RemoteStartPending && GatewayQueue.PreparedAt.TryGetValue(run.Id, out var prepared))
+                printStart = prepared.AddMinutes(PreparationMinutes(run.PrinterId));
+            var live = run.IsPrinterActive && run.Outcome is null && run.EndedAt is null;
+            var end = run.EndedAt ?? (live ? run.EstimatedPrintEndAt : null) ?? printStart.AddMinutes(run.DurationMinutes);
+            var unknownRelease = live && run.BedReleasedAt is null && (run.IsPrinterPaused || end <= now);
             var preferredRelease = run.Outcome is null or PrintRunOutcome.Completed &&
                 input.PlannedReleaseAt is { } saved &&
                 (input.DueDate is null || WorkEnd(saved, PrintCycleTiming.HandlingMinutes) is { } ready &&
@@ -69,8 +81,9 @@ internal sealed class PrintSchedulePlanner(
                 (!upcomingPins.TryGetValue(run.PrinterId, out var nextPin) || WithPause(saved) <= nextPin)
                     ? saved : (DateTime?)null;
             var grouped = preferredRelease is { } timeAtBed && timeAtBed >= Later(end, now) &&
+                (!live || timeAtBed.AddMinutes(-settings.RemovalMinutes) >= end) &&
                 groupReleases.Contains((run.Id, timeAtBed));
-            var release = unconfirmed ? null : run.BedReleasedAt ??
+            var release = unconfirmed || unknownRelease ? null : run.BedReleasedAt ??
                 (grouped ? preferredRelease : calendar.FindRemoval(Later(end, now), preferredRelease));
             var availability = release is { } time && (run.Outcome is null or PrintRunOutcome.Completed)
                 ? WorkEnd(Later(time, now), PrintCycleTiming.HandlingMinutes)
@@ -78,21 +91,75 @@ internal sealed class PrintSchedulePlanner(
             var reason = run.Outcome is null ? PrintSlotReason.InProgress : PrintSlotReason.AwaitingRemoval;
             placements.Add(run.Id, new(input, new(run.PrinterId, start, end, release, availability, reason,
                     run.EndedAt is { } actualEnd && actualEnd < printStart ? null : printStart),
-                run.IsSchedulePinned, []));
+                run.IsSchedulePinned, []) { HasUnknownLiveRelease = unknownRelease });
             if (run.BedReleasedAt is null)
                 calendar.Reserve(placements[run.Id].Slot!);
         }
 
         var pending = inputs.Where(input => input.Run.StartedAt is null && input.Run.Outcome is null).ToList();
+        if (!propose && move is null && ApprovedPrinters.Count > 0 && ActiveEnd is { } shiftEnd &&
+            work.FirstOrDefault(period => period.Start <= now && now < period.End) is { } period)
+        {
+            var free = GatewayQueue.FreeAt.ToDictionary();
+            var heads = pending.Where(row => ApprovedPrinters.Contains(row.Run.PrinterId) &&
+                    row.Run.PlannedStartAt.HasValue)
+                .OrderBy(row => row.Run.PlannedStartAt).ThenBy(row => row.Run.Id)
+                .DistinctBy(row => row.Run.PrinterId).ToArray();
+            var batch = heads.Where(row => GatewayQueue.TransferBytes.ContainsKey(row.Run.Id) &&
+                    GatewayQueue.GatewayByPrinter.ContainsKey(row.Run.PrinterId))
+                .Select((row, i) => new PrintGatewayQueue.Transfer(row.Run.Id,
+                    GatewayQueue.GatewayByPrinter[row.Run.PrinterId], GatewayQueue.TransferBytes[row.Run.Id],
+                    now.AddTicks(i), null));
+            var order = PrintGatewayQueue.Forecast(batch, now, TransferRate).PreparedAt;
+            foreach (var row in heads.OrderBy(row => order.GetValueOrDefault(row.Run.Id)))
+            {
+                var run = row.Run;
+                var printer = run.PrinterId;
+                if (!run.CanStartRemotely || run.RemoteNeedsReview || run.RemoteStartPending ||
+                    run.RemoteStartUnconfirmed || run.RemotePrinterError || run.AutoPlanShiftStartAt > now ||
+                    run.PlannedStartAt >= shiftEnd || run.IsSchedulePinned && run.PlannedStartAt > now ||
+                    conflicted.Contains(run.Id) || !row.CompatiblePrinterIds.Contains(printer) ||
+                    !GatewayQueue.GatewayByPrinter.TryGetValue(printer, out var gateway) ||
+                    !GatewayQueue.TransferBytes.TryGetValue(run.Id, out var bytes) ||
+                    Overlap(calendar.Busy.GetValueOrDefault(printer), now, now.AddTicks(1)) is not null)
+                    continue;
+                var upload = Later(now, free.GetValueOrDefault(gateway));
+                var minutes = bytes == 0 ? 0 : PrintVisitSimulation.TransferMinutes(bytes, TransferRate);
+                if (minutes >= (period.End - upload).TotalMinutes)
+                    continue;
+                var prepared = upload.AddMinutes(minutes);
+                var printing = prepared.AddMinutes(PreparationMinutes(printer));
+                var finish = printing.AddMinutes(run.DurationMinutes);
+                var removal = calendar.FindRemoval(finish);
+                if (removal is not { } release || !AllowsUnattended && release > shiftEnd ||
+                    pending.Any(other => other.Run.PrinterId == printer && other.Run.Id != run.Id &&
+                        other.Run.IsSchedulePinned && other.Run.PlannedStartAt >= now &&
+                        other.Run.PlannedStartAt < WithPause(release)))
+                    continue;
+                var slot = new PrintScheduleSlot(printer, now, finish, release,
+                    WorkEnd(release, PrintCycleTiming.HandlingMinutes),
+                    release > shiftEnd ? PrintSlotReason.NextShiftRemoval : PrintSlotReason.DuringShift, printing);
+                placements.Add(run.Id, new(row, slot, run.IsSchedulePinned, []) { Automatic = true });
+                calendar.Reserve(slot);
+                free[gateway] = prepared;
+            }
+            pending.RemoveAll(row => placements.ContainsKey(row.Run.Id));
+        }
         if (savedPlans.Count > 0)
         {
+            var liveBeds = placements.Values.Where(p => p.Automatic || p.Input.Run is
+                { Outcome: null, EndedAt: null, BedReleasedAt: null } run &&
+                (run.IsPrinterActive || run.RemoteStartPending || run.RemoteStartUnconfirmed))
+                .ToLookup(p => p.Input.Run.PrinterId);
+            var liveRemovals = liveBeds.SelectMany(beds => beds).Where(bed => bed.Slot!.ReleaseAt.HasValue).ToArray();
             var candidates = inputs.Where(row => !row.Run.IsSchedulePinned &&
                 (row.Run.StartedAt is not null || row.Run.Outcome is null)).ToDictionary(row => row.Run.Id);
             foreach (var snapshot in savedPlans)
             {
                 foreach (var visit in snapshot.Visits)
                 {
-                    if (visit.ServiceEnd < now || !visit.Cycles.All(Matches))
+                    if (visit.ServiceEnd < now || !visit.Cycles.All(cycle => Matches(cycle, visit)) ||
+                        !CanKeepOperatorStart(visit))
                         continue;
                     foreach (var cycle in visit.Cycles)
                     {
@@ -108,14 +175,36 @@ internal sealed class PrintSchedulePlanner(
                 PrintScheduleSlot? SavedSlot(Guid id) =>
                     snapshot.Prints.GetValueOrDefault(id)?.Slot ?? snapshot.ManualSlots.GetValueOrDefault(id);
 
-                bool Matches(PrintVisitCycle cycle) =>
+                bool CanKeepOperatorStart(PrintVisitForecast visit)
+                {
+                    if (!visit.Cycles.Any(cycle => candidates[cycle.Job.RunId!.Value].Run.StartedAt is null))
+                        return true;
+
+                    var start = Later(visit.NotifyAt, now);
+                    var end = visit.ServiceEnd;
+                    if (visit.Cycles.Any(cycle => liveBeds[cycle.Job.PrinterId].Any(bed =>
+                            SharesVisitRemoval(bed, visit))))
+                        end = end.AddMinutes(-settings.RemovalMinutes);
+
+                    return end <= start || !liveRemovals.Any(bed => bed.Slot!.ReleaseAt is { } release &&
+                        start < release && release.AddMinutes(-settings.RemovalMinutes) < end) ||
+                        calendar.CanReserveOperator(start, end);
+                }
+
+                bool SharesVisitRemoval(PrintSchedulePlacement bed, PrintVisitForecast visit) =>
+                    bed.Slot!.ReleaseAt == visit.ServiceEnd && bed.Slot.PrintEndAt <= visit.NotifyAt &&
+                    snapshot.ExistingReleases.GetValueOrDefault(bed.Input.Run.Id) == visit.ServiceEnd;
+
+                bool Matches(PrintVisitCycle cycle, PrintVisitForecast visit) =>
                     cycle.Job.RunId is { } id && candidates.TryGetValue(id, out var input) &&
                     SavedSlot(id) is { } saved && saved.PrinterId == input.Run.PrinterId &&
                     saved.StartAt == input.Run.PlannedStartAt && saved.ReleaseAt == input.PlannedReleaseAt &&
                     cycle.Job.VersionId == (input.Run.PlateVersionId ?? input.Run.GCodeFileId) &&
                     cycle.Job.DurationMinutes == input.Run.DurationMinutes &&
-                    (input.Run.StartedAt is not null ||
-                        !placements.ContainsKey(id) && input.CompatiblePrinterIds.Contains(saved.PrinterId));
+                    (input.Run.StartedAt is not null || placements.GetValueOrDefault(id)?.Automatic == true ||
+                        !placements.ContainsKey(id) && input.CompatiblePrinterIds.Contains(saved.PrinterId) &&
+                        liveBeds[saved.PrinterId].All(bed => bed.Slot!.ReleaseAt is { } released &&
+                            (WithPause(released) <= saved.StartAt || SharesVisitRemoval(bed, visit))));
             }
         }
         foreach (var input in pending.Where(input => input.Run.IsSchedulePinned &&
@@ -400,6 +489,9 @@ internal sealed class PrintSchedulePlanner(
         }
 
         internal DateTime FindOperatorStart(DateTime earliest) => operators.FindStart(earliest, planner.ServiceMinutes);
+
+        internal bool CanReserveOperator(DateTime start, DateTime end) =>
+            operators.FindStart(start, (int)Math.Ceiling((end - start).TotalMinutes), start) == start;
 
         internal bool CanStartBeforeWork(Guid printerId, int duration, DateTime start, DateTime warehouseOpening,
             DateTime shiftEnd, bool requireRemovalInShift)

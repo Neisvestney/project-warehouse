@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Access;
@@ -103,8 +104,20 @@ internal sealed partial class PrintScheduleService
         var priority = estimated.RunAllocations.GroupBy(allocation => allocation.RunId)
             .ToDictionary(group => group.Key, group => group.Select(link => demandById[link.DemandId])
                 .OrderByDescending(row => row.Priority).ThenBy(row => row.DueDate).First());
+        // Schedule time is rounded down to a minute and may precede the latest observation.
+        var observedThrough = DateTime.UtcNow;
         var inputs = snapshots.Select(run =>
         {
+            if (run.StartedAt is not null && run.Outcome is null && run.TracksPrinterTelemetry)
+            {
+                var progress = PrintProgressForecast.Read(run.Id, run.RemoteFileName, observedThrough, run.DurationMinutes);
+                run = run with
+                {
+                    IsPrinterActive = progress.Active,
+                    IsPrinterPaused = progress.Paused,
+                    EstimatedPrintEndAt = progress.EstimatedEndAt,
+                };
+            }
             var compatible = printers.Where(printer => printer.IsAvailable &&
                     (run.PlateVersionId is { } id && versions.TryGetValue(id, out var version)
                         ? version.AnyPrinter || version.Compatible.Contains(printer.Id)
@@ -122,6 +135,19 @@ internal sealed partial class PrintScheduleService
             return source;
 
         var next = NextShift(source);
+        var active = ActiveShift(source, next);
+        var approved = active is null ? [] : await db.PrintPrinters.Where(p => p.WarehouseId == warehouseId &&
+                p.IsActive && p.ReadyUntil == active.End && p.ReadyUntil > observedThrough &&
+                p.ObservedConnection == PrinterConnectionStatus.Online && p.ObservedActivity == "ready" &&
+                p.StatusObservedAt >= observedThrough.AddMinutes(-2))
+            .Select(p => p.Id).ToArrayAsync(ct);
+        source = source with
+        {
+            ApprovedPrinters = approved.ToHashSet(),
+            GatewayQueue = await PrintGatewayQueue.LoadAsync(db, warehouseId, asOf,
+                options.Value.GCodeTransferBytesPerMinute, ct),
+            TransferRate = options.Value.GCodeTransferBytesPerMinute,
+        };
         var shifts = new[] { ActiveShift(source, next), next }.OfType<PrintSchedulePeriod>()
             .ToDictionary(period => PrintSchedulePlanner.LocalDate(period.Start, zone));
         if (shifts.Count == 0)
@@ -277,6 +303,13 @@ internal sealed partial class PrintScheduleService
         WarehousePrintMixItem[] Mix, Guid? MixRevision, bool HasMix)
     {
         internal bool StartVisit { get; init; }
+        internal IReadOnlySet<Guid> ApprovedPrinters { get; init; } = new HashSet<Guid>();
+        internal PrintGatewayQueue GatewayQueue { get; init; } = PrintGatewayQueue.Empty;
+        internal long TransferRate { get; init; } = 12_000_000;
+
+        internal IReadOnlySet<Guid> AutomaticStarts(SchedulePlan plan) =>
+            plan.Placements.Where(row => row.Automatic || row.Input.Run.AutomaticallyQueued)
+                .Select(row => row.Input.Run.Id).ToHashSet();
         internal IReadOnlyList<PrintSchedulePeriod>? SelectedBreaks { get; init; }
         internal IReadOnlyList<PrintVisitAssignments> Assignments { get; init; } = [];
         internal IReadOnlyDictionary<DateOnly, int> PlanVersions { get; init; } = new Dictionary<DateOnly, int>();
@@ -287,7 +320,11 @@ internal sealed partial class PrintScheduleService
 
         internal PrintSchedulePlanner Planner() => new(Periods, Zone, AsOf, EndsAt, Settings,
             LocalPrinters.Where(printer => printer.PreparationMinutes.HasValue)
-                .ToDictionary(printer => printer.Id, printer => printer.PreparationMinutes!.Value));
+                .ToDictionary(printer => printer.Id, printer => printer.PreparationMinutes!.Value))
+        {
+            ApprovedPrinters = ApprovedPrinters, GatewayQueue = GatewayQueue, TransferRate = TransferRate,
+            ActiveEnd = ActiveShift(this, NextShift(this))?.End,
+        };
 
         internal SchedulePlan Build(bool propose, MovePrintScheduleRunRequest? move = null)
         {

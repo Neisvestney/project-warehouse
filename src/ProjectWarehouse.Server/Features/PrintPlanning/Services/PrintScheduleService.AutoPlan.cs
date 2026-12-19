@@ -599,11 +599,20 @@ internal sealed partial class PrintScheduleService
             Versions = source.Demand.Versions.OrderBy(row => row.Id),
             Anchored = anchored.OrderBy(row => row.Input.Run.Id).Select(row => new
             {
-                row.Input.Run, row.Input.CompatiblePrinterIds,
+                Run = row.Input.Run.RemoteStartUnconfirmed ? row.Input.Run with
+                {
+                    RemoteStartPending = false, RemoteUploadPending = false,
+                    StartedAt = row.Input.Run.OperatorStartedAt ?? row.Input.Run.StartedAt,
+                } : row.Input.Run,
+                row.Input.CompatiblePrinterIds,
+                row.Input.Run.IsPrinterPaused,
+                UnknownRelease = row.HasUnknownLiveRelease,
+                EndBucket = row.Input.Run.EstimatedPrintEndAt?.Ticks / TimeSpan.TicksPerMinute / 5,
                 FixedRelease = row.Input.Run.StartedAt is null ? row.Input.PlannedReleaseAt : null,
                 Overdue = row.Input.Run.StartedAt is null
                     ? row.Input.Run.PlannedStartAt < source.AsOf
-                    : row.Input.Run.Outcome is null && row.Slot?.PrintEndAt <= source.AsOf,
+                    : !row.Input.Run.RemoteStartUnconfirmed && row.Input.Run.Outcome is null &&
+                        row.Slot?.PrintEndAt <= source.AsOf,
             }),
             Manual = manual.OrderBy(row => row.Run.Id).Select(row => new
             {

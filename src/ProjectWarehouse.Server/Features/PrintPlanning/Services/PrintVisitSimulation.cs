@@ -20,6 +20,8 @@ internal sealed record PrintVisitWindow(PrintSchedulePeriod Shift, int WalkMinut
     IReadOnlyDictionary<Guid, DateTime> ReadyAt, IReadOnlyCollection<(Guid PrinterId, string Sha256)> CachedFiles)
 {
     internal IReadOnlyList<PrintSchedulePeriod> Reservations { get; init; } = [];
+    internal IReadOnlyDictionary<Guid, Guid> GatewayByPrinter { get; init; } = new Dictionary<Guid, Guid>();
+    internal IReadOnlyDictionary<Guid, DateTime> GatewayTimes { get; init; } = new Dictionary<Guid, DateTime>();
     internal IReadOnlyList<PrintSchedulePeriod> Breaks { get; init; } = [];
     internal IEnumerable<PrintSchedulePeriod> Unavailable => Breaks.Count == 0 ? Reservations :
         Reservations.Concat(Breaks).OrderBy(r => r.Start);
@@ -72,7 +74,7 @@ internal sealed class PrintVisitSimulation
     private readonly HashSet<(Guid, string)> cache;
     private readonly HashSet<Guid> occupied;
     private DateTime available;
-    private DateTime gatewayFreeAt;
+    private Dictionary<Guid, DateTime> gatewayTimes;
 
     internal PrintVisitSimulation(PrintVisitWindow window)
     {
@@ -85,7 +87,7 @@ internal sealed class PrintVisitSimulation
         occupied = new(window.OccupiedBeds);
         cache = window.CachedFiles.Select(file => (file.PrinterId, file.Sha256.ToUpperInvariant())).ToHashSet();
         available = Later(window.Shift.Start, window.OperatorFreeAt);
-        gatewayFreeAt = window.GatewayFreeAt;
+        gatewayTimes = window.GatewayTimes.ToDictionary();
     }
 
     internal DateTime ReadyAt(Guid printerId) => ready[printerId];
@@ -120,7 +122,8 @@ internal sealed class PrintVisitSimulation
     {
         ReadyAt = ready.ToDictionary(), CachedFiles = cache.ToArray(),
         OccupiedBeds = occupied.ToArray(),
-        OperatorFreeAt = available, GatewayFreeAt = gatewayFreeAt
+        OperatorFreeAt = available, GatewayTimes = gatewayTimes.ToDictionary(),
+        GatewayFreeAt = gatewayTimes.GetValueOrDefault(Guid.Empty, window.GatewayFreeAt)
     };
 
     internal PrintVisitForecast? TryAppend(IReadOnlyList<PrintVisitJob> group, DateTime? calledAt = null,
@@ -172,7 +175,7 @@ internal sealed class PrintVisitSimulation
         occupied.UnionWith(simulation.occupied);
         cache.UnionWith(simulation.cache);
         available = simulation.available;
-        gatewayFreeAt = simulation.gatewayFreeAt;
+        gatewayTimes = simulation.gatewayTimes;
     }
 
     private PrintVisitForecast? AppendWithinWindow(IReadOnlyList<PrintVisitJob> group, DateTime? calledAt,
@@ -193,15 +196,16 @@ internal sealed class PrintVisitSimulation
         var walk = alreadyPresent ? 0 : window.WalkMinutes;
         if (window.Reservations.Count > 0 || window.Breaks.Count > 0)
         {
-            var transfer = group.Sum(job => Cached(job.PrinterId, job.Sha256)
-                ? 0 : TransferMinutes(job.FileBytes, window.BytesPerMinute));
+            var transfers = group.GroupBy(job => window.GatewayByPrinter.GetValueOrDefault(job.PrinterId))
+                .ToDictionary(g => g.Key, g => g.Sum(job => Cached(job.PrinterId, job.Sha256)
+                    ? 0 : TransferMinutes(job.FileBytes, window.BytesPerMinute)));
             foreach (var period in window.Unavailable)
             {
                 var serviceStart = Later(serviceReady, notify.AddMinutes(walk));
                 if (period.End <= (resumeCalled ? serviceStart : notify))
                     continue;
                 var service = serviceStart.AddMinutes(window.GroupMinutes(group.Count));
-                if ((period.Start - GatewayStart(service)).TotalMinutes >= transfer)
+                if (transfers.All(t => (period.Start - GatewayStart(service, t.Key)).TotalMinutes >= t.Value))
                     continue;
                 if (calledAt.HasValue)
                     return null;
@@ -213,7 +217,7 @@ internal sealed class PrintVisitSimulation
         if (serviceEnd > window.Shift.End)
             return null;
 
-        var gateway = GatewayStart(serviceEnd);
+        var next = gatewayTimes.ToDictionary();
         var cycles = new List<PrintVisitCycle>(group.Count);
         foreach (var job in group)
         {
@@ -224,11 +228,12 @@ internal sealed class PrintVisitSimulation
 
             var minutes = Cached(job.PrinterId, job.Sha256)
                 ? 0 : TransferMinutes(job.FileBytes, window.BytesPerMinute);
-            if (minutes > (window.Shift.End - gateway).TotalMinutes)
+            var id = window.GatewayByPrinter.GetValueOrDefault(job.PrinterId);
+            var start = Later(GatewayStart(serviceEnd, id), next.GetValueOrDefault(id));
+            if (minutes > (window.Shift.End - start).TotalMinutes)
                 return null;
 
-            var start = gateway;
-            gateway = start.AddMinutes(minutes);
+            var gateway = next[id] = start.AddMinutes(minutes);
             var printing = gateway.AddMinutes(job.PreparationMinutes);
             var finished = printing.AddMinutes(job.DurationMinutes);
             cycles.Add(new(job, start - serviceEnd, gateway - start, gateway, printing, finished));
@@ -245,7 +250,7 @@ internal sealed class PrintVisitSimulation
                 return null;
         }
         available = serviceEnd;
-        gatewayFreeAt = gateway;
+        gatewayTimes = next;
         foreach (var cycle in cycles)
         {
             ready[cycle.Job.PrinterId] = cycle.FinishedAt;
@@ -254,9 +259,9 @@ internal sealed class PrintVisitSimulation
         }
         return new(lastReady, notify, arrival, serviceEnd, cycles);
 
-        DateTime GatewayStart(DateTime service)
+        DateTime GatewayStart(DateTime service, Guid id)
         {
-            var earliest = Later(service, gatewayFreeAt);
+            var earliest = Later(service, gatewayTimes.GetValueOrDefault(id, window.GatewayFreeAt));
             if (window.BetweenRunsMinutes > 0 && group.Any(job => occupied.Contains(job.PrinterId)))
                 earliest = Later(earliest, service.AddMinutes(window.BetweenRunsMinutes));
             return earliest;

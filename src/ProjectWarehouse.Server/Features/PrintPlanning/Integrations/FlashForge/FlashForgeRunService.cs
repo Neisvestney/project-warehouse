@@ -61,6 +61,7 @@ internal sealed class FlashForgeRunService(
             return (null, problem);
 
         run.RemoteFileName = $"pw-{target.Sha256}.gcode";
+        run.AutomaticStartDeadline = request.AutomaticStartDeadline;
         run.RemoteStartPending = true;
         run.RemoteStartUnconfirmed = true;
         var after = await SaveAsync(run, before, "flashforge.start_requested", ct);
@@ -183,6 +184,12 @@ internal sealed class FlashForgeRunService(
             await locks.LockAsync<Printer>(target.PrinterId, ct);
             var before = await SnapshotAsync(id, ct);
             var printer = await db.PrintPrinters.AsNoTracking().SingleAsync(printer => printer.Id == target.PrinterId, ct);
+            if (run.AutomaticStartDeadline <= DateTime.UtcNow)
+            {
+                RejectStart(run, InvalidState("The automatic print start window has expired."));
+                await SaveAsync(run, before, "flashforge.start_expired", ct);
+                return false;
+            }
             var (response, gatewayError) = printer.IsActive && printer.WarehouseId == target.WarehouseId &&
                 printer.GatewayId == target.Printer.GatewayId && printer.SerialNumber == target.Printer.SerialNumber &&
                 GetCredentials(printer) is { } credentials
@@ -257,6 +264,7 @@ internal sealed class FlashForgeRunService(
 
     private static void RejectStart(PrintRun run, AppProblemDetails error)
     {
+        run.AutomaticStartDeadline = null;
         run.StartedAt = null;
         run.RemoteFileName = null;
         run.RemoteStartPending = false;
@@ -297,10 +305,11 @@ internal sealed class FlashForgeRunService(
 
     public async Task PollAsync(Guid id, CancellationToken ct)
     {
-        var (observation, runChanged) = await db.Database.ExecuteInTransactionAsync(
+        var (observation, runChanged, fileName) = await db.Database.ExecuteInTransactionAsync(
             "print.forge.reconcile", () => ReconcileAsync(id, ct), ct);
         if (observation is null)
             return;
+        PrintProgressForecast.Observe(id, fileName, observation.ObservedAt, observation.Detail);
         var printerChanged = await telemetry.SaveAsync(observation, ct);
         if (runChanged)
         {
@@ -310,7 +319,7 @@ internal sealed class FlashForgeRunService(
         }
     }
 
-    private async Task<(FlashForgePrinterTelemetry.Observation? Observation, bool RunChanged)> ReconcileAsync(
+    private async Task<(FlashForgePrinterTelemetry.Observation? Observation, bool RunChanged, string? FileName)> ReconcileAsync(
         Guid id, CancellationToken ct)
     {
         await locks.LockAsync<PrintRun>(id, ct);
@@ -341,20 +350,20 @@ internal sealed class FlashForgeRunService(
         var sawFirstLayer = (active || printerError) && detail is not null &&
             (detail.PrintLayer > 0 || detail.PrintDuration > 0);
         if (!acknowledged && !printerError && !reviewAfterGrace && !unavailableChanged)
-            return (observation, false);
+            return (observation, false, fileName);
 
         var hasPrinterError = printerError || run.RemotePrinterError && status != "printing" && terminal is null;
         var review = hasPrinterError || reviewAfterGrace || detail is null && run.RemoteNeedsReview;
         if (!unavailableChanged && terminal is null && (!active || !run.RemoteStartUnconfirmed) &&
             review == run.RemoteNeedsReview && hasPrinterError == run.RemotePrinterError &&
             (!sawFirstLayer || run.ObservedPrintingAt is not null))
-            return (observation, false);
+            return (observation, false, fileName);
 
         await locks.LockAsync<Printer>(target.PrinterId, ct);
         if (!await db.PrintPrinters.AnyAsync(printer => printer.Id == target.PrinterId &&
                 printer.WarehouseId == target.WarehouseId && printer.GatewayId == target.Printer.GatewayId &&
                 printer.Ip == target.Printer.Ip && printer.ProtectedCheckCode == target.Printer.ProtectedCheckCode, ct))
-            return (observation, false);
+            return (observation, false, null);
 
         var before = await SnapshotAsync(id, ct);
         run.RemoteUnavailableSince = unavailableSince;
@@ -385,7 +394,7 @@ internal sealed class FlashForgeRunService(
         await SaveAsync(run, before, "flashforge.telemetry", ct);
         logger.LogInformation("FlashForge run {PrintRunId} reconciled with {PrinterState}, review required: {NeedsReview}",
             id, detail?.Status, run.RemoteNeedsReview);
-        return (observation, true);
+        return (observation, true, fileName);
     }
 
     internal static PrintRunOutcome? ReadTerminalOutcome(string? status, bool startUnconfirmed) =>

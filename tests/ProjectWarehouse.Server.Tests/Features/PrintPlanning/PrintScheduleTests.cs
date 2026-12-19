@@ -27,6 +27,94 @@ public class PrintScheduleTests
     }
 
     [Fact]
+    public void SeventeenApprovalsQueueTogetherWithoutOperatorStarts()
+    {
+        var now = At(1, 9);
+        var ids = Enumerable.Range(0, 17).Select(_ => Guid.NewGuid()).ToArray();
+        var jobs = ids.Select((id, i) => Input(id, 30, plannedAt: now.AddMinutes(i + 1)))
+            .Select(row => row with { Run = row.Run with { CanStartRemotely = true } }).ToArray();
+        var manual = Input(Printer, 30, plannedAt: now);
+        PrintSchedulePeriod[] periods = [new(now, At(1, 17))];
+        var queue = PrintGatewayQueue.Empty with
+        {
+            GatewayByPrinter = ids.ToDictionary(id => id, _ => Warehouse),
+            TransferBytes = jobs.ToDictionary(row => row.Run.Id, _ => 100L),
+            FreeAt = new Dictionary<Guid, DateTime> { [Warehouse] = now.AddMinutes(2) },
+        };
+        var source = new PrintScheduleService.ScheduleSource(Warehouse, TimeZoneInfo.Utc, At(1, 0), At(2, 0),
+            now, true, periods, periods, ids.Select(id => new PrintSchedulePrinter(id, "Test",
+                PrinterType.FlashForgeAdventurer5M, true)).ToArray(), [manual, .. jobs], [],
+            new([], [], new Dictionary<Guid, long>(), [], [], new Dictionary<Guid, long>(), [], [],
+                DateOnly.FromDateTime(now), TimeZoneInfo.Utc, new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>>()),
+            WarehousePrintSettings.Default(true) with { RemovalMinutes = 1 }, new Dictionary<Guid, DateTime>(),
+            [], [], null, false) { ApprovedPrinters = ids.ToHashSet(), GatewayQueue = queue, TransferRate = 100 };
+        var plan = source.Build(false);
+        var candidates = PrinterReadinessService.Candidates(source);
+        Assert.Equal(17, candidates.Count);
+        for (var i = 0; i < jobs.Length; i++)
+        {
+            var row = plan.Runs.Single(row => row.Run.Id == candidates[ids[i]]);
+            Assert.Equal(now, row.Slot!.StartAt);
+            Assert.Null(row.Slot.OperatorStartEndsAt);
+            Assert.Equal(now.AddMinutes(13 + i), row.Slot.PrintStartAt);
+        }
+        var tasks = PrintScheduleService.RunTasks(source, plan, true, false);
+        Assert.Equal(manual.Run.Id, Assert.Single(tasks, t => t.Kind == PrintOperatorTaskKind.Start).Id);
+        Assert.Equal(candidates, PrinterReadinessService.Candidates(source with { AsOf = now.AddMinutes(1) }));
+        var pinned = jobs[0] with { Run = jobs[0].Run with { IsSchedulePinned = true } };
+        Assert.Empty(PrinterReadinessService.Candidates(source with { Inputs = [pinned] }));
+        Assert.Empty(PrinterReadinessService.Candidates(source with { AsOf = At(1, 16, 59) }));
+    }
+
+    [Fact]
+    public void ShiftSummaryKeepsOnlyManualWorkInCalledVisit()
+    {
+        var now = At(1, 9);
+        var window = new PrintVisitWindow(new(now, At(1, 17)), 5, 1, 100, now, now,
+            new Dictionary<Guid, DateTime> { [Printer] = now, [Alternative] = now }, []);
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var visit = new PrintVisitSimulation(window).TryAppend([
+            new(Printer, "a", 100, 1, 30, RunId: first),
+            new(Alternative, "b", 100, 1, 30, RunId: second)])!;
+        var json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Period = window.Shift,
+            Assignments = new { Visits = new[] { visit }, ManualPickups = Array.Empty<PrintVisitPickup>(),
+                Metrics = new { LaborMinutes = 7 } }
+        });
+        var settings = WarehousePrintSettings.Default(true) with { RemovalMinutes = 1 };
+        var automatic = new HashSet<Guid> { first };
+        var mixed = PrintScheduleService.ReadShiftPlan(json, now, automatic, settings)!;
+        Assert.Equal(Alternative, Assert.Single(Assert.Single(mixed.Visits).PrinterIds));
+        Assert.Equal(6m, mixed.LaborMinutes);
+        automatic.Add(second);
+        var unattended = PrintScheduleService.ReadShiftPlan(json, now, automatic, settings)!;
+        Assert.Empty(unattended.Visits);
+        Assert.Equal(0m, unattended.LaborMinutes);
+    }
+
+    [Fact]
+    public void GatewayQueuesRespectCacheRetryAndIndependentTransfers()
+    {
+        var now = At(1, 9);
+        var first = Guid.NewGuid();
+        var cached = Guid.NewGuid();
+        var retry = Guid.NewGuid();
+        var parallel = Guid.NewGuid();
+        var queue = PrintGatewayQueue.Forecast([
+            new(first, Printer, 300, now, null),
+            new(cached, Printer, 0, now.AddSeconds(1), null),
+            new(retry, Printer, 100, now, now.AddMinutes(5)),
+            new(parallel, Alternative, 100, now, null)
+        ], now, 100);
+        Assert.Equal(now, queue.PreparedAt[cached]);
+        Assert.Equal(now.AddMinutes(3), queue.PreparedAt[first]);
+        Assert.Equal(now.AddMinutes(6), queue.FreeAt[Printer]);
+        Assert.Equal(now.AddMinutes(1), queue.FreeAt[Alternative]);
+    }
+
+    [Fact]
     public void ApprovedPrinterWaitsForRunnableJobAndRespectsBreaks()
     {
         var now = At(1, 10);
@@ -948,6 +1036,149 @@ public class PrintScheduleTests
 
         Assert.Equal(At(1, 9, 50), preparing.Slot!.PrintEndAt);
         Assert.Equal(At(1, 9, 48), started.Slot!.PrintEndAt);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OvernightLivePrintKeepsItsBedWithoutDelayingAnApprovedPrinter(bool paused)
+    {
+        var now = At(2, 9);
+        var initial = Input(Printer, duration: paused ? 660 : 60, startedAt: At(1, 23));
+        var live = initial with
+        {
+            ObservedPrintingAt = At(1, 23),
+            Run = initial.Run with
+            {
+                TracksPrinterTelemetry = true,
+                IsPrinterActive = true,
+                IsPrinterPaused = paused,
+                EstimatedPrintEndAt = paused ? null : At(2, 8, 59),
+            },
+        };
+        var queued = Input(Alternative, duration: 30, plannedAt: now);
+        queued = queued with { Run = queued.Run with { CanStartRemotely = true } };
+        var sameBed = Input(Printer, duration: 30, plannedAt: now);
+        PrintSchedulePeriod[] periods = [new(now, At(2, 17))];
+        var source = new PrintScheduleService.ScheduleSource(Warehouse, TimeZoneInfo.Utc, At(1, 0), At(3, 0),
+            now, true, periods, periods,
+            [new(Printer, "Overnight", PrinterType.FlashForgeAdventurer5M, true),
+             new(Alternative, "Approved", PrinterType.FlashForgeAdventurer5M, true)],
+            [live, queued, sameBed], [], new([], [], new Dictionary<Guid, long>(), [], [],
+                new Dictionary<Guid, long>(), [], [], DateOnly.FromDateTime(now), TimeZoneInfo.Utc,
+                new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>>()),
+            WarehousePrintSettings.Default(true) with { RemovalMinutes = 1, OperatorCount = 1 },
+            new Dictionary<Guid, DateTime>(), [], [], null, false);
+        var visitInput = PrintVisitPlannerTests.Fixture(2);
+        visitInput = visitInput with { Window = visitInput.Window with
+        {
+            Shift = periods[0], OperatorFreeAt = now, GatewayFreeAt = now,
+            ReadyAt = new Dictionary<Guid, DateTime> { [Printer] = now, [Alternative] = now },
+        } };
+
+        foreach (var tick in new[] { now, now.AddMinutes(1) })
+        {
+            var current = source with { AsOf = tick };
+            var plan = current.Build(false);
+            var overnight = Assert.Single(plan.Placements, row => row.Input.Run.Id == live.Run.Id);
+            Assert.Null(overnight.Slot!.ReleaseAt);
+            Assert.Null(overnight.Slot.AvailableAt);
+            Assert.Null(Assert.Single(plan.Runs, row => row.Run.Id == sameBed.Run.Id).Slot);
+            Assert.Equal(tick, Assert.Single(plan.Runs, row => row.Run.Id == queued.Run.Id).Slot!.StartAt);
+            Assert.Equal(queued.Run.Id, PrinterReadinessService.Candidates(current)[Alternative]);
+            Assert.DoesNotContain(PrintScheduleService.RunTasks(current, plan, true, false),
+                task => task.Id == live.Run.Id && task.Kind == PrintOperatorTaskKind.RecordOutcome);
+
+            var snapshot = Assert.IsType<PrintVisitSnapshot>(PrintVisitSnapshot.TryCreate(visitInput, tick, [overnight]));
+            Assert.Contains(Printer, snapshot.Input.Window.OccupiedBeds);
+            Assert.False(snapshot.Input.Window.ReadyAt.ContainsKey(Printer));
+            Assert.Empty(snapshot.Input.Window.Reservations);
+        }
+
+        var stale = live with { Run = live.Run with
+        {
+            IsPrinterActive = false, IsPrinterPaused = false, EstimatedPrintEndAt = null,
+        } };
+        var staleSource = source with { AsOf = At(2, 10, 30), Inputs = [stale, queued] };
+        Assert.Contains(PrintScheduleService.RunTasks(staleSource, staleSource.Build(false), true, false),
+            task => task.Id == live.Run.Id && task.Kind == PrintOperatorTaskKind.RecordOutcome && task.IsReady);
+
+        var completed = stale with { Run = stale.Run with { Outcome = PrintRunOutcome.Completed, EndedAt = now } };
+        var terminal = source with { Inputs = [completed, queued] };
+        var terminalPlan = terminal.Build(false);
+        Assert.Equal(now.AddMinutes(1),
+            Assert.Single(terminalPlan.Runs, row => row.Run.Id == live.Run.Id).Slot!.ReleaseAt);
+        Assert.Equal(now.AddMinutes(1),
+            Assert.Single(terminalPlan.Runs, row => row.Run.Id == queued.Run.Id).Slot!.StartAt);
+        Assert.Empty(PrinterReadinessService.Candidates(terminal));
+        Assert.Contains(PrintScheduleService.RunTasks(terminal, terminalPlan, true, false),
+            task => task.Id == live.Run.Id && task.Kind == PrintOperatorTaskKind.ReleaseBed && task.IsReady);
+    }
+
+    [Fact]
+    public void ResumedPrintReservesRemovalAtItsUpdatedEstimate()
+    {
+        var now = At(2, 9);
+        var eta = At(2, 9, 20);
+        var initial = Input(Printer, duration: 60, startedAt: At(1, 23));
+        var live = initial with
+        {
+            ObservedPrintingAt = At(1, 23),
+            PlannedReleaseAt = now.AddMinutes(1),
+            Run = initial.Run with
+            {
+                TracksPrinterTelemetry = true, IsPrinterActive = true, EstimatedPrintEndAt = eta,
+            },
+        };
+        var queued = Input(Printer, duration: 30, plannedAt: now);
+        var planner = new PrintSchedulePlanner([new(now, At(2, 17))], TimeZoneInfo.Utc, now, At(3, 0),
+            WarehousePrintSettings.Default(true) with { RemovalMinutes = 1, BetweenRunsMinutes = 0 },
+            new Dictionary<Guid, int>());
+
+        var plan = planner.Build([live, queued], [], false);
+
+        var overnight = Assert.Single(plan, row => row.Input.Run.Id == live.Run.Id).Slot!;
+        Assert.Equal(eta, overnight.PrintEndAt);
+        Assert.Equal(eta.AddMinutes(1), overnight.ReleaseAt);
+        Assert.Equal(overnight.ReleaseAt, Assert.Single(plan, row => row.Input.Run.Id == queued.Run.Id).Slot!.StartAt);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 0)]
+    public void SavedStartOnAnotherPrinterRespectsTheUpdatedRemoval(int operatorCount, int delay)
+    {
+        var input = PrintVisitPlannerTests.Fixture(1);
+        var printer = Assert.Single(input.Window.ReadyAt.Keys);
+        var version = input.Files.Keys.First();
+        var visit = new PrintVisitSimulation(input.Window).TryAppend([new(printer, "a", 16_000_000, 5, 60, version)])!;
+        var empty = new Dictionary<Guid, long>();
+        var assignments = PrintVisitAssignments.Create(new(input, new HashSet<Guid>()),
+            new([visit], empty, empty, empty, empty, default, 0, null), new Dictionary<Guid, Guid>(), _ => Guid.NewGuid());
+        var (runId, saved) = Assert.Single(assignments.Prints);
+        var queued = Input(printer, 60, plannedAt: saved.Slot.StartAt);
+        queued = queued with { Run = queued.Run with { Id = runId, PlateVersionId = version } };
+        var started = visit.NotifyAt.AddHours(-10);
+        var overnight = Input(Printer, 60, startedAt: started);
+        overnight = overnight with
+        {
+            ObservedPrintingAt = started,
+            Run = overnight.Run with
+            {
+                TracksPrinterTelemetry = true, IsPrinterActive = true, EstimatedPrintEndAt = visit.NotifyAt,
+            },
+        };
+        var shift = input.Window.Shift;
+        var planner = new PrintSchedulePlanner([shift], TimeZoneInfo.Utc, visit.NotifyAt.AddMinutes(-1), shift.End,
+            WarehousePrintSettings.Default(true) with { RemovalMinutes = 1, OperatorCount = operatorCount },
+            new Dictionary<Guid, int>());
+
+        var plan = planner.Build([overnight, queued], [], false, assignments: assignments);
+
+        Assert.Equal(visit.NotifyAt.AddMinutes(1),
+            Assert.Single(plan, row => row.Input.Run.Id == overnight.Run.Id).Slot!.ReleaseAt);
+        Assert.Equal(visit.NotifyAt.AddMinutes(delay),
+            Assert.Single(plan, row => row.Input.Run.Id == queued.Run.Id).Slot!.StartAt);
     }
 
     [Theory]

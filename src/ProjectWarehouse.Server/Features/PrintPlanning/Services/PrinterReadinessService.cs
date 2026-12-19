@@ -112,6 +112,10 @@ internal sealed class PrinterReadinessService(ApplicationDbContext db, IEntityLo
         if (!source.Periods.Any(period => period.Start <= source.AsOf && source.AsOf < period.End))
             return [];
         var plan = source.Build(false);
+        if (source.ApprovedPrinters.Count > 0)
+            return plan.Placements.Where(p => p.Automatic)
+                .OrderBy(p => p.Input.Run.PlannedStartAt).ThenBy(p => p.Input.Run.Id)
+                .ToDictionary(p => p.Input.Run.PrinterId, p => p.Input.Run.Id);
         var runs = plan.Runs.Where(row => row.Run.CanStartRemotely && row.Slot?.PrinterId == row.Run.PrinterId)
             .ToDictionary(row => row.Run.Id, row => row.Run.PrinterId);
         return PrintScheduleService.RunTasks(source, plan, true, false)
@@ -123,51 +127,64 @@ internal sealed class PrinterReadinessService(ApplicationDbContext db, IEntityLo
     public async Task DispatchAsync(Guid warehouseId, CancellationToken ct)
     {
         var armed = await db.PrintPrinters.Where(p => p.WarehouseId == warehouseId && p.ReadyUntil > DateTime.UtcNow)
-            .Select(p => p.Id).ToListAsync(ct);
-        if (armed.Count == 0 ||
-            await schedule.LoadAsync(warehouseId, PrintScheduleService.Minute(DateTime.UtcNow), ct) is not { } source)
+            .Select(p => p.Id).ToHashSetAsync(ct);
+        if (armed.Count == 0)
             return;
 
-        foreach (var (id, runId) in Candidates(source).Where(pair => armed.Contains(pair.Key)))
+        await db.Database.ExecuteInTransactionAsync("print.ready_start", async () =>
         {
-            try
+            var ids = await db.PrintRuns.Where(r => r.WarehouseId == warehouseId && armed.Contains(r.PrinterId) &&
+                r.StartedAt == null && r.Outcome == null).Select(r => r.Id).ToHashSetAsync(ct);
+            if (ids.Count == 0)
+                return;
+            await locks.LockManyAsync<PrintRun>(ids, ct);
+            await locks.LockManyAsync<Printer>(armed, ct);
+            await locks.LockAsync<Warehouse>(warehouseId, ct);
+            var now = DateTime.UtcNow;
+            if (await schedule.LoadAsync(warehouseId, PrintScheduleService.Minute(now), ct) is not { } source ||
+                PrintScheduleService.ActiveShift(source, PrintScheduleService.NextShift(source)) is not { } shift ||
+                !source.Periods.Any(p => p.Start <= now && now < p.End))
+                return;
+
+            var window = source.Periods.Single(p => p.Start <= now && now < p.End);
+            if (source.ApprovedPrinters.Count == 0)
+                return;
+            var candidates = Candidates(source);
+            var printers = await db.PrintPrinters.AsNoTracking().Where(p => armed.Contains(p.Id) && p.IsActive &&
+                p.WarehouseId == warehouseId && p.ReadyUntil == shift.End).ToListAsync(ct);
+            var statuses = (await connections.GetStatusesAsync(printers, ct)).ToDictionary(s => s.Id);
+            foreach (var (printerId, runId) in candidates)
             {
-                await db.Database.ExecuteInTransactionAsync("print.ready_start", async () =>
+                if (!ids.Contains(runId))
+                    continue;
+                var printer = printers.FirstOrDefault(p => p.Id == printerId);
+                if (printer is null || !statuses.TryGetValue(printer.Id, out var status) ||
+                    !IsFree(status, DateTime.UtcNow) || DateTime.UtcNow >= shift.End)
+                    continue;
+                var run = await db.PrintRuns.FindAsync([runId], ct);
+                if (run is not { StartedAt: null, Outcome: null } || run.PrinterId != printer.Id)
+                    continue;
+                var claimed = await db.PrintPrinters.Where(p => p.Id == printer.Id && p.ReadyUntil == shift.End &&
+                        p.StatusObservedAt == printer.StatusObservedAt)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(p => p.ReadyUntil, shift.End), ct);
+                if (claimed == 0)
+                    continue;
+                var preparation = PrintCycleTiming.Preparation(printer.PreparationMinutes, source.Settings);
+                var deadline = source.Settings.AllowUnattendedPrinting ? window.End :
+                    shift.End.AddMinutes(-preparation - source.Inputs.Single(i => i.Run.Id == runId).Run.DurationMinutes -
+                        source.Settings.RemovalMinutes);
+                if (deadline > window.End)
+                    deadline = window.End;
+                if (DateTime.UtcNow >= deadline)
+                    continue;
+                var request = new StartPrintRunRequest(printer.Id, run.PlateVersionId, run.GCodeFileId)
                 {
-                    await locks.LockAsync<PrintRun>(runId, ct);
-                    await locks.LockAsync<Printer>(id, ct);
-                    await locks.LockAsync<Warehouse>(warehouseId, ct);
-                    var printer = await db.PrintPrinters.AsNoTracking().SingleOrDefaultAsync(p =>
-                        p.Id == id && p.WarehouseId == warehouseId && p.IsActive, ct);
-                    if (printer?.ReadyUntil is not { } end || end <= DateTime.UtcNow ||
-                        await schedule.CheckStartDuringReplanAsync(warehouseId, ct) is not null ||
-                        await schedule.LoadAsync(warehouseId, PrintScheduleService.Minute(DateTime.UtcNow), ct)
-                            is not { } current ||
-                        PrintScheduleService.ActiveShift(current, PrintScheduleService.NextShift(current))?.End != end ||
-                        Candidates(current).GetValueOrDefault(id) != runId)
-                        return;
-                    var run = await db.PrintRuns.FindAsync([runId], ct);
-                    if (run is not { StartedAt: null, Outcome: null } || run.PrinterId != id ||
-                        run.WarehouseId != warehouseId || end <= DateTime.UtcNow ||
-                        !IsFree((await connections.GetStatusesAsync([printer], ct)).Single(), DateTime.UtcNow))
-                        return;
-                    // Telemetry can revoke approval without taking the entity lock.
-                    var claimed = await db.PrintPrinters.Where(p => p.Id == id && p.ReadyUntil == end &&
-                            p.StatusObservedAt == printer.StatusObservedAt)
-                        .ExecuteUpdateAsync(setters => setters.SetProperty(p => p.ReadyUntil, end), ct);
-                    if (claimed == 0)
-                        return;
-                    await remote.QueueStartAsync(run, new(id, run.PlateVersionId, run.GCodeFileId), ct);
-                }, ct);
+                    AutomaticStartDeadline = deadline
+                };
+                var (_, error) = await remote.QueueStartAsync(run, request, ct);
+                if (error is not null)
+                    logger.LogWarning("Approved print run {PrintRunId} was not queued: {Error}", run.Id, error.Title);
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                logger.LogError(ex, "Could not queue approved print run {PrintRunId}", runId);
-            }
-            finally
-            {
-                db.ChangeTracker.Clear();
-            }
-        }
+        }, ct);
     }
 }

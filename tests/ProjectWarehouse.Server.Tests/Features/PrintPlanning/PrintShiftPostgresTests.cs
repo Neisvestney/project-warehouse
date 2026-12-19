@@ -35,7 +35,10 @@ public class PrintShiftPostgresTests
     [PostgresFact]
     public Task AutoPlanPersistsAndReplaysDevSnapshot() => RunAsync(true);
 
-    private static async Task RunAsync(bool autoplan)
+    [PostgresFact]
+    public Task PendingTransfersUseIndependentGatewayQueues() => RunAsync(true, queue: true);
+
+    private static async Task RunAsync(bool autoplan, bool queue = false)
     {
         var directory = Path.GetFullPath("../../../../../src/ProjectWarehouse.Server", AppContext.BaseDirectory);
         var config = new ConfigurationBuilder().SetBasePath(directory)
@@ -59,7 +62,14 @@ public class PrintShiftPostgresTests
         {
             await db.Database.ExecuteSqlRawAsync("""CREATE TABLE "AspNetUsers" ("Id" uuid PRIMARY KEY)""");
             if (autoplan)
+            {
                 await CopyTables(source);
+                if (queue)
+                {
+                    await CheckQueueAsync(db);
+                    return;
+                }
+            }
             else
                 await db.Database.ExecuteSqlRawAsync("""CREATE TABLE "Warehouses" ("Id" uuid PRIMARY KEY)""");
             var generator = db.GetService<IMigrationsSqlGenerator>();
@@ -138,8 +148,40 @@ public class PrintShiftPostgresTests
                     EXECUTE format('INSERT INTO %I SELECT * FROM public.%I', t, t);
                 END LOOP;
             END $$;
+            ALTER TABLE "PrintRuns" ADD COLUMN IF NOT EXISTS "AutomaticStartDeadline" timestamp with time zone;
             """);
         await copy.ExecuteNonQueryAsync();
+    }
+
+    private static async Task CheckQueueAsync(ApplicationDbContext db)
+    {
+        var warehouse = Guid.NewGuid();
+        var gateways = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var now = new DateTime(2026, 12, 19, 8, 0, 0, DateTimeKind.Utc);
+        var file = new DataFile
+        {
+            Id = Guid.NewGuid(), OriginalFileName = "test.gcode", StorageKey = Guid.NewGuid().ToString(),
+            ContentType = DataFile.PrintGCodeContentType, SizeBytes = 1_000, CreatedAt = now
+        };
+        for (var i = 0; i < 17; i++)
+        {
+            var printer = new Printer
+            {
+                Id = Guid.NewGuid(), WarehouseId = warehouse, GatewayId = gateways[i % 2],
+                Name = $"Batch-{i}", Type = PrinterType.FlashForgeAdventurer5M
+            };
+            db.PrintRuns.Add(new PrintRun
+            {
+                Id = Guid.NewGuid(), WarehouseId = warehouse, Printer = printer, GCodeFile = file,
+                CustomDurationMinutes = 30, CreatedAt = now, StartedAt = now, RemoteStartPending = true,
+                RemoteStartUnconfirmed = true, RemoteFileName = "test.gcode", AutomaticStartDeadline = now.AddHours(1)
+            });
+        }
+        await db.SaveChangesAsync();
+        var queue = await PrintGatewayQueue.LoadAsync(db, warehouse, now, 500, CancellationToken.None);
+        Assert.Equal(17, queue.PreparedAt.Count);
+        Assert.Equal(now.AddMinutes(18), queue.FreeAt[gateways[0]]);
+        Assert.Equal(now.AddMinutes(16), queue.FreeAt[gateways[1]]);
     }
 
     private static async Task Replay(DbContextOptions<ApplicationDbContext> options, IConfiguration config)

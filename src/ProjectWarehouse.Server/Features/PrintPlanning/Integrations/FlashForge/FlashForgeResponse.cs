@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
@@ -9,6 +10,24 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge
 internal sealed record FlashForgeDetail(string? Name, string? Status, string? PrintFileName,
     int PrintLayer, int PrintDuration, [property: JsonPropertyName("pid")] JsonElement? ProductId = null)
 {
+    public JsonElement? PrintProgress { get; init; }
+
+    internal double? ProgressRatio
+    {
+        get
+        {
+            double ratio = 0;
+            var parsed = PrintProgress switch
+            {
+                { ValueKind: JsonValueKind.Number } number => number.TryGetDouble(out ratio),
+                { ValueKind: JsonValueKind.String } text => double.TryParse(text.GetString(),
+                    NumberStyles.Float, CultureInfo.InvariantCulture, out ratio),
+                _ => false,
+            };
+            return parsed && ratio is >= 0 and <= 1 ? ratio : null;
+        }
+    }
+
     internal int? Pid => ProductId switch
     {
         null => null,

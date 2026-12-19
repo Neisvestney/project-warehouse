@@ -30,6 +30,14 @@ internal sealed partial class PrintScheduleService
             }).SingleOrDefaultAsync(ct);
         var initial = ReadShiftPlan(shift?.InitialPlanJson, shift?.CapturedAt);
         var current = ReadShiftPlan(shift?.CurrentPlanJson, shift?.PreliminaryAt ?? shift?.History.LastOrDefault()?.CreatedAt);
+        var now = Minute(DateTime.UtcNow);
+        if (current is not null && current.Period.Start <= now && now < current.Period.End &&
+            await LoadAsync(warehouseId, now, ct) is { } source)
+        {
+            var automatic = source.AutomaticStarts(source.Build(false));
+            if (automatic.Count > 0)
+                current = ReadShiftPlan(shift!.CurrentPlanJson, current.SavedAt, automatic, settings);
+        }
         var zone = WarehouseWorkSchedule.ResolveTimeZone(warehouse.TimeZoneId);
         var start = current?.Period.Start ?? PrintSchedulePlanner.ToUtc(date, TimeSpan.Zero, zone);
         var end = current?.Period.End ?? (date == DateOnly.MaxValue
@@ -86,7 +94,8 @@ internal sealed partial class PrintScheduleService
     private sealed record ShiftReportMetrics(Dictionary<Guid, long> RemovedKits, Dictionary<Guid, long> ProjectedKits,
         decimal LaborMinutes, Dictionary<Guid, decimal>? Carry, PrintVisitProfile? Profile, long? Shortfall);
 
-    internal static PrintShiftPlanSummary? ReadShiftPlan(string? json, DateTime? savedAt)
+    internal static PrintShiftPlanSummary? ReadShiftPlan(string? json, DateTime? savedAt,
+        IReadOnlySet<Guid>? automatic = null, WarehousePrintSettings? settings = null)
     {
         if (json is null || savedAt is null)
             return null;
@@ -99,11 +108,26 @@ internal sealed partial class PrintScheduleService
         var slots = (assignments?.Prints?.Values.Select(p => p.Slot) ?? [])
             .Concat(assignments?.ManualSlots?.Values.OfType<PrintScheduleSlot>() ?? []);
         var metrics = assignments?.Metrics;
+        var labor = metrics?.LaborMinutes;
+        if (automatic is not null && settings is not null)
+        {
+            visits = visits.Select(visit =>
+            {
+                var manual = visit.Cycles.Where(c => c.Job.RunId is not { } id || !automatic.Contains(id)).ToArray();
+                if (manual.Length == visit.Cycles.Count)
+                    return visit;
+                var walk = Math.Min(settings.WalkMinutes, (decimal)(visit.ArrivalAt - visit.NotifyAt).TotalMinutes);
+                decimal Cost(int count) => Math.Min(count, settings.OperatorCount) * walk + count * settings.RemovalMinutes;
+                labor -= Cost(visit.Cycles.Count) - Cost(manual.Length);
+                var rounds = (manual.Length + settings.OperatorCount - 1) / settings.OperatorCount;
+                return visit with { Cycles = manual, ServiceEnd = visit.ArrivalAt.AddMinutes(rounds * settings.RemovalMinutes) };
+            }).Where(v => v.Cycles.Count > 0).ToArray();
+        }
         return new(savedAt.Value, plan.Profile, plan.Period,
             visits.OrderBy(v => v.NotifyAt).Select(v => new PrintShiftVisit(v.NotifyAt, v.ArrivalAt, v.ServiceEnd,
                 v.Cycles.Select(c => c.Job.PrinterId).ToArray())).ToArray(), pickups,
             Quantities(assignments?.Metrics?.RemovedKits), Quantities(assignments?.Metrics?.ProjectedKits),
-            metrics?.LaborMinutes, plan.Breaks ?? [],
+            labor, plan.Breaks ?? [],
             slots.Count(s => s.ReleaseAt is null || s.ReleaseAt > plan.Period.End),
             metrics?.Shortfall, metrics?.Profile?.ReserveMinutes,
             (plan.Mix ?? []).Select(m => new PrintShiftShare(m.CatalogItemId, null, m.Percent,

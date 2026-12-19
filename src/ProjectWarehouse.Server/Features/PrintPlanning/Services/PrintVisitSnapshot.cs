@@ -32,7 +32,7 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
         {
             if (visit.BeforeBreak is { } before)
                 Collect(before);
-            reservations.Add(new(visit.NotifyAt, visit.Cycles[^1].PreparationAt));
+            reservations.Add(new(visit.NotifyAt, visit.Cycles.Max(c => c.PreparationAt)));
             foreach (var cycle in visit.Cycles)
             {
                 var printer = cycle.Job.PrinterId;
@@ -185,6 +185,7 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
         {
             OperatorFreeAt = Input.Window.OperatorFreeAt,
             GatewayFreeAt = Input.Window.GatewayFreeAt,
+            GatewayTimes = Input.Window.GatewayTimes,
             Reservations = window.Reservations.Concat(reservations).OrderBy(r => r.Start).ToArray()
         };
         var versions = Input.Versions.Select(v => v with
@@ -298,8 +299,8 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
             }
 
             var end = run.EndedAt ?? placement.Slot?.PrintEndAt;
-            if (!occupied.Add(id) || end is null || run.Outcome == PrintRunOutcome.Canceled ||
-                run.Outcome is null && end <= asOf)
+            if (!occupied.Add(id) || end is null || placement.HasUnknownLiveRelease ||
+                run.Outcome == PrintRunOutcome.Canceled || run.Outcome is null && end <= asOf)
             {
                 blocked.Add(id);
                 continue;
@@ -364,6 +365,7 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
             return true;
         if (call < window.Shift.Start || call < asOf || call < window.OperatorFreeAt ||
             slot.OperatorStartEndsAt is not { } serviced || serviced < window.GatewayFreeAt ||
+            serviced < window.GatewayTimes.GetValueOrDefault(window.GatewayByPrinter.GetValueOrDefault(run.PrinterId)) ||
             (run.PlateVersionId ?? run.GCodeFileId) is not { } version || !source.Files.TryGetValue(version, out var file) ||
             slot.ReleaseAt is not { } release)
             return false;

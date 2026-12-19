@@ -36,6 +36,11 @@ public sealed record PrintRunDto(
     internal string? ReleaseGroupId { get; init; }
     internal DateTime? ReleaseGroupNotifyAt { get; init; }
     public bool TracksPrinterTelemetry { get; init; }
+    internal string? RemoteFileName { get; init; }
+    internal bool AutomaticallyQueued { get; init; }
+    internal bool IsPrinterActive { get; init; }
+    internal bool IsPrinterPaused { get; init; }
+    internal DateTime? EstimatedPrintEndAt { get; init; }
     public bool RemoteStartPending { get; init; }
     public bool RemoteUploadPending { get; init; }
     public AppFieldError? RemoteStartError { get; init; }
@@ -66,6 +71,8 @@ public sealed record PrintRunDto(
             CanStartRemotely = run.Printer.Type == PrinterType.FlashForgeAdventurer5M && run.Printer.GatewayId != null &&
                 run.Printer.WarehouseId == run.WarehouseId && (run.PlateVersionId != null || run.GCodeFileId != null),
             TracksPrinterTelemetry = run.RemoteFileName != null,
+            RemoteFileName = run.RemoteFileName,
+            AutomaticallyQueued = run.AutomaticStartDeadline != null && run.StartedAt != null,
             ReleaseGroupId = run.ReleaseGroupId,
             ReleaseGroupNotifyAt = run.ReleaseGroupNotifyAt,
             RemoteStartPending = run.RemoteStartPending,
@@ -129,7 +136,10 @@ public sealed class ConfirmPrintRunNotStartedRequest
 public sealed record StartPrintRunRequest(
     [property: JsonRequired] Guid ExpectedPrinterId,
     [property: JsonRequired] Guid? ExpectedPlateVersionId,
-    Guid? ExpectedGCodeFileId = null);
+    Guid? ExpectedGCodeFileId = null)
+{
+    internal DateTime? AutomaticStartDeadline { get; init; }
+}
 
 public sealed class SetPrintRunOutcomeRequest
 {

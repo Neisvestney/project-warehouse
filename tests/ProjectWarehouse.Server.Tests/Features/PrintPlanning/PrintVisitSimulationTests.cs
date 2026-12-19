@@ -12,6 +12,23 @@ public class PrintVisitSimulationTests
     private static readonly PrintVisitJob Job = new(A, "ab", 8_000_001, 10, 128);
 
     [Fact]
+    public void SeparateGatewaysTransferInParallelAndKeepTheirOwnBacklog()
+    {
+        var window = new PrintVisitWindow(new(Start, Start.AddMinutes(420)), 5, 4, 8_000_000, Start, Start,
+            new Dictionary<Guid, DateTime> { [A] = Start, [B] = Start }, [])
+        {
+            GatewayByPrinter = new Dictionary<Guid, Guid> { [A] = A, [B] = B },
+            GatewayTimes = new Dictionary<Guid, DateTime> { [A] = Start.AddMinutes(30) }
+        };
+        var simulation = new PrintVisitSimulation(window);
+        var visit = simulation.TryAppend([Job, Job with { PrinterId = B }])!;
+        Assert.Equal(Start.AddMinutes(32), visit.Cycles[0].PreparationAt);
+        Assert.Equal(Start.AddMinutes(15), visit.Cycles[1].PreparationAt);
+        Assert.Equal(Start.AddMinutes(32), simulation.RemainingWindow().GatewayTimes[A]);
+        Assert.Equal(Start.AddMinutes(15), simulation.RemainingWindow().GatewayTimes[B]);
+    }
+
+    [Fact]
     public void AttendedJobsClearTheBedBeforeLunchAndRestartAfterwards()
     {
         var window = new PrintVisitWindow(new(Start, Start.AddMinutes(420)), 5, 4, 8_000_000, Start, Start,

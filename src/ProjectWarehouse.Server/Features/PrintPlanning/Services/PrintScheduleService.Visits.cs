@@ -157,6 +157,8 @@ internal sealed partial class PrintScheduleService
             source.LatestReleases, options.Value.GCodeTransferBytesPerMinute) with
         {
             Breaks = ShiftBreaks(source.Periods, shift),
+            GatewayByPrinter = source.GatewayQueue.GatewayByPrinter,
+            GatewayTimes = source.GatewayQueue.FreeAt,
             CachedFiles = cachedFiles.Select(file => (file.PrinterId, file.Sha256)).ToArray(),
             OccupiedBeds = anchored.Where(p => p.Input.Run is { StartedAt: not null, BedReleasedAt: null } &&
                     earlier?.ExistingReleases.ContainsKey(p.Input.Run.Id) != true)

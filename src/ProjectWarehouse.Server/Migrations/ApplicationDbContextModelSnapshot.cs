@@ -2929,6 +2929,9 @@ namespace ProjectWarehouse.Server.Migrations
                     b.Property<DateTime?>("AutoPlanShiftStartAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("AutomaticStartDeadline")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("BedReleasedAt")
                         .HasColumnType("timestamp with time zone");
 

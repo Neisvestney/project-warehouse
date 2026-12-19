@@ -16,7 +16,8 @@ internal sealed partial class PrintScheduleService
         var source = await LoadAsync(run.WarehouseId, Minute(DateTime.UtcNow), ct);
         if (source is null)
             return false;
-        var groups = OperatorGroups(source.Assignments).Where(group => group.Id == groupId);
+        var groups = OperatorGroups(source.Assignments, source.AutomaticStarts(source.Build(false)))
+            .Where(group => group.Id == groupId);
         if (start)
             return groups.Any(group => group.Starts.Contains(run.Id));
         var releases = PlannedGroupReleases(source.Assignments)[run.Id];
@@ -50,7 +51,8 @@ internal sealed partial class PrintScheduleService
         var outsideWarehouseHours = !source.WarehousePeriods.Any(period =>
             period.Start <= source.AsOf && source.AsOf < period.End);
         var tasks = new List<PrintOperatorTask>();
-        var groups = OperatorGroups(source.Assignments);
+        var automatic = source.AutomaticStarts(plan);
+        var groups = OperatorGroups(source.Assignments, automatic);
         var starts = groups.SelectMany(group => group.Starts.Select(id => (id, group)))
             .ToLookup(pair => pair.id, pair => pair.group);
         var calls = groups.SelectMany(group => group.Printers.Select(id => (id, group)))
@@ -78,7 +80,7 @@ internal sealed partial class PrintScheduleService
                 .FirstOrDefault(printer => printer.Id == slot.PrinterId)?.Name ?? run.PrinterName;
             if (run.StartedAt is null)
             {
-                if (BuildStartTask(row, printer, source.AsOf, occupied, canManage,
+                if (!automatic.Contains(run.Id) && BuildStartTask(row, printer, source.AsOf, occupied, canManage,
                         earlyStarts.Contains(run.Id), outsideWarehouseHours) is { } startTask)
                 {
                     var group = starts[run.Id].FirstOrDefault(v => v.NotifyAt == slot?.StartAt);
@@ -100,7 +102,7 @@ internal sealed partial class PrintScheduleService
             }
             if (run.RemoteNeedsReview)
                 tasks.Add(RemovalTask(PrintOperatorTaskKind.ReconcileRun, printer, null, true, canManage));
-            else if (run.Outcome is null && !run.RemoteStartPending)
+            else if (run.Outcome is null && !run.RemoteStartPending && !run.IsPrinterActive)
                 tasks.Add(RemovalTask(PrintOperatorTaskKind.RecordOutcome, printer, removalStartsAt ?? slot?.PrintEndAt,
                     !run.TracksPrinterTelemetry || slot?.PrintEndAt <= source.AsOf, canManage));
             if (run.BedReleasedAt is null)
@@ -177,8 +179,12 @@ internal sealed partial class PrintScheduleService
         return (outgoing.All(run => run.Outcome is not null), outgoing.Length == 0);
     }
 
-    private static PrintOperatorGroup[] OperatorGroups(IReadOnlyList<PrintVisitAssignments> assignments) =>
-        assignments.SelectMany(a => a.Visits.Select(v => new PrintOperatorGroup(
+    private static PrintOperatorGroup[] OperatorGroups(IReadOnlyList<PrintVisitAssignments> assignments,
+        IReadOnlySet<Guid> automatic) =>
+        assignments.SelectMany(a => a.Visits.Select(v => v with
+            {
+                Cycles = v.Cycles.Where(c => c.Job.RunId is not { } id || !automatic.Contains(id)).ToArray()
+            }).Where(v => v.Cycles.Count > 0).Select(v => new PrintOperatorGroup(
                 FormattableString.Invariant($"visit-{v.NotifyAt.Ticks}"), v.NotifyAt, v.ServiceEnd,
                 v.Cycles.Select(c => c.Job.PrinterId).ToArray(),
                 v.Cycles.Select(c => c.Job.RunId).OfType<Guid>().ToHashSet()))

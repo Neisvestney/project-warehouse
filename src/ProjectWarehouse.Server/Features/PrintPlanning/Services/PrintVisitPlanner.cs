@@ -89,7 +89,8 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
     {
         var window = input.Window;
         if (end <= now || end <= window.Shift.Start || end < window.OperatorFreeAt ||
-            end < window.GatewayFreeAt || window.Reservations.Any(r => r.End > end))
+            end < window.GatewayFreeAt || window.GatewayTimes.Values.Any(at => at > end) ||
+            window.Reservations.Any(r => r.End > end))
             return null;
         var updated = window with
         {
@@ -630,7 +631,11 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
         var shiftTotal = total - OpeningKits.Values.Sum();
         var deviation = products.Sum(p => Math.Abs(kits[p.CatalogItemId] - OpeningKits.GetValueOrDefault(p.CatalogItemId) -
             shiftTotal * (decimal)p.Percent / 100 - input.Carry.GetValueOrDefault(p.CatalogItemId)));
-        var end = visits.Count == 0 ? input.Window.OperatorFreeAt : visits[^1].Cycles[^1].PreparationAt;
+        var end = visits.Count == 0 ? input.Window.OperatorFreeAt :
+            visits.Max(v => v.Cycles.Max(c => c.PreparationAt));
+        foreach (var time in input.Window.GatewayTimes.Values)
+            if (time > end)
+                end = time;
         if (end < input.Window.Shift.Start)
             end = input.Window.Shift.Start;
         if (end < input.Window.GatewayFreeAt)

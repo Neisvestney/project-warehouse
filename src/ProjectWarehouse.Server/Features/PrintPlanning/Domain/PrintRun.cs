@@ -34,6 +34,7 @@ public sealed class PrintRun
     public bool RemoteUploadPending { get; set; }
     public int RemoteUploadAttempts { get; set; }
     public DateTime? RemoteUploadRetryAt { get; set; }
+    public DateTime? AutomaticStartDeadline { get; set; }
     public AppFieldError? RemoteStartError { get; set; }
     public bool RemoteStartUnconfirmed { get; set; }
     public DateTime? RemoteUnavailableSince { get; set; }
