@@ -26,6 +26,7 @@ typedef struct {
 typedef struct {
     char *data;
     size_t size;
+    size_t capacity;
 } gateway_reply_t;
 
 int64_t gateway_now_ms(void);

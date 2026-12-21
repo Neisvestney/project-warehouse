@@ -7,6 +7,7 @@
 | Инициатива | Этап | Действующая система |
 |---|---|---|
 | [Управление печатным производством](print-production/README.md) | Проектирование и проверка гипотез | [3D-печать](../domains/printing/README.md) |
+| [Шлюз для принтеров](warehouse-gateway/README.md) | Проверка устойчивости и подготовка к испытаниям на складе | [Спецификация шлюза](../warehouse-gateway-specification.md) |
 | [Приёмка возвратов FBS](return-receiving/README.md) | Черновик для обсуждения | [Возвраты](../marketplaces-returns-specification.md), [приёмка](../domains/warehouse/receipts.md) |
 | [Трассировка действий оператора](operation-tracing/README.md) | Предложено проверить покрытие | [Спаны операций](../observability-specification.md#спаны-операций) |
 

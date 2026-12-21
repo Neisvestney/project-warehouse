@@ -13,7 +13,7 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseG
 
 public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<WarehouseGatewayCommands> logger)
 {
-    public const int MaxFileSize = 32 * 1024 * 1024;
+    public const int MaxFileSize = Services.PrintGCodeService.MaxFileSizeBytes;
     private const int PrinterPort = 8898;
     private const bool LevelingBeforePrint = false;
 
@@ -35,7 +35,8 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(body, GatewayProtocol.Json);
         var command = new GatewayHttpCommand(Guid.NewGuid(), backgroundProbe ? 4000 : 10000, request.Ip, PrinterPort, "POST", path,
-            new Dictionary<string, string> { ["Content-Type"] = "application/json" }, payload.Length);
+            new Dictionary<string, string> { ["Content-Type"] = "application/json" }, payload.Length)
+            { PrinterSerial = request.SerialNumber };
         if (logger.IsEnabled(LogLevel.Debug))
             logger.LogDebug("Gateway request {GatewayRequestId} JSON: {PrinterRequest}", command.RequestId,
                 JsonSerializer.Serialize(new
@@ -50,15 +51,15 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
 
     public Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> UploadAsync(
         Guid warehouseId, Guid id, GatewayPrinterRequest request, IFormFile file, CancellationToken ct) =>
-        UploadAsync(warehouseId, id, request, file.FileName, file.Length, file.OpenReadStream, ct, extendedTimeout: false);
+        UploadAsync(warehouseId, id, request, file.FileName, file.Length, file.OpenReadStream, ct);
 
     public async Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> UploadAsync(
         Guid warehouseId, Guid id, GatewayPrinterRequest request, string fileName, long fileLength,
-        Func<Stream> openStream, CancellationToken ct, bool extendedTimeout = true)
+        Func<Stream> openStream, CancellationToken ct)
     {
         if (fileLength is <= 0 or > MaxFileSize)
             return (null, AppProblems.UnprocessableEntity("file", ErrorCode.ValidationError,
-                "The G-code file must contain between 1 byte and 32 MiB."));
+                "The G-code file must contain between 1 byte and 100 MiB."));
 
         if (fileName.Length is <= 6 or > 100 || !fileName.EndsWith(".gcode", StringComparison.OrdinalIgnoreCase) ||
             !fileName.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '-' or '_'))
@@ -79,8 +80,8 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
             ["printNow"] = "false",
             ["levelingBeforePrint"] = "false",
         };
-        var command = new GatewayHttpCommand(Guid.NewGuid(), extendedTimeout ? 900000 : 180000, request.Ip, PrinterPort, "POST", "/uploadGcode",
-            headers, prefix.Length + fileLength + suffix.Length);
+        var command = new GatewayHttpCommand(Guid.NewGuid(), 900000, request.Ip, PrinterPort, "POST", "/uploadGcode",
+            headers, prefix.Length + fileLength + suffix.Length) { PrinterSerial = request.SerialNumber };
 
         logger.LogInformation("Gateway upload {GatewayRequestId} for serial {PrinterSerialNumber}: {FileName}, {FileBytes} bytes",
             command.RequestId, Redact(request.SerialNumber, request.CheckCode), fileName, fileLength);
@@ -102,7 +103,7 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
             await SendChunkAsync(socket, suffix, token);
             logger.LogInformation("Gateway upload {GatewayRequestId} streamed with SHA-256 {FileSha256}",
                 command.RequestId, Convert.ToHexStringLower(hash.GetHashAndReset()));
-        }, request.CheckCode, ct);
+        }, request.CheckCode, ct, upload: new GatewayUploadBody(prefix, suffix, fileLength, openStream));
     }
 
     public async Task<(GatewayDatagram[]? Result, AppProblemDetails? Error)> DiscoverAsync(
@@ -119,18 +120,18 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
 
     private async Task<(GatewayHttpResult? Result, AppProblemDetails? Error)> ExecuteHttpAsync(
         Guid warehouseId, Guid id, GatewayHttpCommand command, Func<WebSocket, CancellationToken, Task> sendBody,
-        string checkCode, CancellationToken ct, bool backgroundProbe = false)
+        string checkCode, CancellationToken ct, bool backgroundProbe = false, GatewayUploadBody? upload = null)
     {
         if (!GatewayProtocol.IsPrivateIpv4(command.Ip))
             return (null, AppProblems.UnprocessableEntity("ip", ErrorCode.InvalidFormat,
                 "The printer address must be a private IPv4 address in dotted-decimal notation."));
-        var (reply, error) = await ExecuteAsync(warehouseId, id, command, sendBody, checkCode, ct, backgroundProbe);
+        var (reply, error) = await ExecuteAsync(warehouseId, id, command, sendBody, checkCode, ct, backgroundProbe, upload);
         return reply is null ? (null, error) : (new GatewayHttpResult(reply.StatusCode!.Value, reply.Headers!, reply.Body!), null);
     }
 
     private async Task<(GatewayReply? Reply, AppProblemDetails? Error)> ExecuteAsync(
         Guid warehouseId, Guid id, GatewayCommand command, Func<WebSocket, CancellationToken, Task>? sendBody,
-        string? checkCode, CancellationToken ct, bool backgroundProbe = false)
+        string? checkCode, CancellationToken ct, bool backgroundProbe = false, GatewayUploadBody? uploadBody = null)
     {
         var session = sessions.Find(warehouseId, id);
         if (session?.ExtendedUpload != true && command is GatewayHttpCommand { TimeoutMs: > 180000 } upload)
@@ -150,7 +151,7 @@ public sealed class WarehouseGatewayCommands(GatewaySessions sessions, ILogger<W
         try
         {
             (reply, error) = session is not null
-                ? await session.ExecuteAsync(command, sendBody, ct, backgroundProbe)
+                ? await session.ExecuteAsync(command, sendBody, ct, backgroundProbe, uploadBody)
                 : (null, GatewaySession.Offline());
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

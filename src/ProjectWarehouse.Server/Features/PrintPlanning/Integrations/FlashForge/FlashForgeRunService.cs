@@ -478,7 +478,7 @@ internal sealed class FlashForgeRunService(
 
     private static AppProblemDetails? CheckFileSize(Target target) =>
         target.FileBytes is <= 0 or > WarehouseGatewayCommands.MaxFileSize
-            ? AppProblems.UnprocessableEntity("file", ErrorCode.DataFileTooLarge, "The printer accepts G-code up to 32 MiB.")
+            ? AppProblems.UnprocessableEntity("file", ErrorCode.DataFileTooLarge, "The printer accepts G-code up to 100 MiB.")
             : null;
 
     private async Task<PrintRunDto?> SaveAsync(PrintRun run, PrintRunDto? before, string action, CancellationToken ct)

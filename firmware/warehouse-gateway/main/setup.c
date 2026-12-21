@@ -6,7 +6,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "driver/usb_serial_jtag.h"
+#include "driver/uart.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -36,7 +36,7 @@ static bool read_line(char *line, size_t capacity, bool echo)
     size_t excess = 0;
     while (true) {
         unsigned char byte;
-        if (usb_serial_jtag_read_bytes(&byte, 1, pdMS_TO_TICKS(250)) != 1) {
+        if (uart_read_bytes(UART_NUM_0, &byte, 1, pdMS_TO_TICKS(250)) != 1) {
             continue;
         }
         bool ignore = skip_lf && byte == '\n';
@@ -222,7 +222,6 @@ static void console_task(void *arg)
 
 void gateway_setup_start(void)
 {
-    usb_serial_jtag_driver_config_t config = { .tx_buffer_size = 512, .rx_buffer_size = 512 };
-    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&config));
+    ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0, 512, 0, 0, NULL, 0));
     ESP_ERROR_CHECK(xTaskCreate(console_task, "setup", 4096, NULL, 4, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 }

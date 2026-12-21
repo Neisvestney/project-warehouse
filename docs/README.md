@@ -73,7 +73,7 @@ tools/
 | [items-specification.md](items-specification.md) | Catalog items — types, `FullName`, inheritance, tags, images, listing rules |
 | [stock-forecast-specification.md](stock-forecast-specification.md) | Прогноз остатков — расчёт «на сколько дней хватит», окно расхода, пороги предупреждения |
 | [print-planning-specification.md](print-planning-specification.md) | Планировщик 3D-печати — принтеры, прогоны, выпуск, потребности, таймлайн и задачи оператора |
-| [warehouse-gateway-specification.md](warehouse-gateway-specification.md) | Шлюз ESP32-C3 для управляемых принтеров — подключение к WMS, HTTP-прокси, UDP-обнаружение и настройка через USB |
+| [warehouse-gateway-specification.md](warehouse-gateway-specification.md) | Шлюз ESP32-WROOM-32 — подключение к WMS, настройка через UART, поиск и эмуляция принтеров |
 | [Аналитика](domains/analytics/README.md) · [Указатель](analytics-specification.md) | Аналитика — сводка по каналам, выплаты маркетплейсов, ABC/XYZ-анализ |
 | [Маркетплейсы](domains/marketplaces/README.md) · [Указатель](marketplaces-specification.md) | Ozon, Wildberries, Яндекс Маркет и Avito. Генерация клиентов, доступы, синхронизация складов и карточек |
 | [organizations-specification.md](organizations-specification.md) | Организации — компания продавца над аккаунтами маркетплейсов, привязка по ИНН, основа для «Честного знака» |

@@ -9,7 +9,7 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
 public sealed class PrintGCodeService(IDataFileFactory files) : IPrintGCodeService
 {
-    public const int MaxFileSizeBytes = 32 * 1024 * 1024;
+    public const int MaxFileSizeBytes = 100 * 1024 * 1024;
 
     public async Task<(DataFile? File, string? Sha256, PrintGCodeMetadata? Metadata, AppProblemDetails? Error)> StoreAsync(
         IFormFile? input, Guid? createdById, CancellationToken ct)

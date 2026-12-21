@@ -2850,7 +2850,7 @@ export const printPlatesGetVersionsInfiniteOptions = (
  *
  * Requires unscoped `print_planning.manage`. Send `file` as multipart/form-data.
  * The upload is stored unchanged with a SHA-256 digest. Accepts text .gcode and .gco files
- * up to 32 MiB within a 33 MiB request limit.
+ * up to 100 MiB within a 101 MiB request limit.
  * Returns 404 `printPlateNotFound` for an unknown plate, or 422 `dataFileEmpty`,
  * `dataFileTooLarge`, `dataFileTypeNotAllowed` or `dataFileStorageError` for rejected uploads.
  */

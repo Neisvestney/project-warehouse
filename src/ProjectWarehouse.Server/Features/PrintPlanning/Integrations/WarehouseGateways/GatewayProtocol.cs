@@ -38,12 +38,21 @@ internal static class GatewayProtocol
     }
 }
 
-internal abstract record GatewayCommand(Guid RequestId, int TimeoutMs, string Type);
+internal abstract record GatewayCommand(Guid RequestId, int TimeoutMs, string Type)
+{
+    [JsonPropertyName("traceparent")]
+    public string? TraceParent { get; init; }
+}
 
 internal sealed record GatewayHttpCommand(
     Guid RequestId, int TimeoutMs, string Ip, int Port, string Method, string Path,
     Dictionary<string, string> Headers, long BodyLength)
-    : GatewayCommand(RequestId, TimeoutMs, "http.request");
+    : GatewayCommand(RequestId, TimeoutMs, "http.request")
+{
+    public string? BodySha256 { get; init; }
+    [JsonIgnore]
+    public string? PrinterSerial { get; init; }
+}
 
 internal sealed record GatewayDiscoveryCommand(
     Guid RequestId, int TimeoutMs, int Port, byte[] Payload, int WaitMs)

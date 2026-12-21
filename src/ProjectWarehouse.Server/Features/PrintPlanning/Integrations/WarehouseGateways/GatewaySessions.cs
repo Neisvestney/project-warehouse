@@ -11,9 +11,11 @@ using ProjectWarehouse.Server.Models;
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 
 public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicationLifetime lifetime, IRealtimeNotifier notifier,
-    ILogger<GatewaySessions> logger)
+    ILogger<GatewaySessions> logger) : IDisposable
 {
     private readonly ConcurrentDictionary<Guid, GatewaySession> _sessions = new();
+    private readonly GatewayTraceCache _traces = new();
+    private readonly GatewayPrinterReservations _printers = new();
 
     internal GatewaySession? Find(Guid warehouseId, Guid id) =>
         _sessions.TryGetValue(id, out var session) && session.WarehouseId == warehouseId ? session : null;
@@ -23,12 +25,9 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
     public async Task<AppProblemDetails?> ConnectAsync(HttpContext context)
     {
         var ct = context.RequestAborted;
-        if (!AuthenticationHeaderValue.TryParse(context.Request.Headers.Authorization, out var auth) ||
-            !auth.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) ||
-            auth.Parameter is not { Length: 64 } token || !token.All(char.IsAsciiHexDigit))
+        if (ReadTokenHash(context) is not { } tokenHash)
             return InvalidToken();
 
-        var tokenHash = HashToken(token);
         var gateway = await FindByTokenAsync(tokenHash, ct);
         if (gateway is null)
             return InvalidToken();
@@ -39,8 +38,9 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
                 "A WebSocket upgrade with the warehouse-gateway.v1 subprotocol is required.");
 
         var extendedUpload = context.Request.Headers["X-Warehouse-Gateway-Upload-Timeout"] == "900000";
-        var session = new GatewaySession(gateway.WarehouseId, extendedUpload, logger,
-            () => NotifyGatewayChangedAsync(gateway.Id));
+        var pullUpload = context.Request.Headers["X-Warehouse-Pull"] == "1";
+        var session = new GatewaySession(gateway.WarehouseId, gateway.Id, extendedUpload, logger, _traces,
+            () => NotifyGatewayChangedAsync(gateway.Id), pullUpload, _printers);
         if (!_sessions.TryAdd(gateway.Id, session))
             return AppProblems.Conflict(ErrorCode.WarehouseGatewayBusy, "The gateway already has a connection.");
 
@@ -50,6 +50,7 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
             if (await FindByTokenAsync(tokenHash, ct) is null)
                 return InvalidToken();
 
+            context.Response.Headers[GatewayTelemetry.Header] = "1";
             using var socket = await context.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext
             {
                 SubProtocol = GatewayProtocol.Subprotocol,
@@ -72,6 +73,27 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
                 await NotifyConnectionChangedAsync(gateway.Id, disconnectedAt);
         }
     }
+
+    public async Task<AppProblemDetails?> TransferAsync(HttpContext context, Guid requestId)
+    {
+        context.Response.Headers.CacheControl = "no-store, no-transform";
+        if (ReadTokenHash(context) is not { } tokenHash ||
+            await FindByTokenAsync(tokenHash, context.RequestAborted) is not { } gateway)
+            return InvalidToken();
+
+        var session = Find(gateway.WarehouseId, gateway.Id);
+        if (session is not null && await session.WriteTransferAsync(requestId, context))
+            return null;
+
+        return AppProblems.NotFound(ErrorCode.WarehouseGatewayNotFound, "The gateway transfer is unavailable.");
+    }
+
+    private static string? ReadTokenHash(HttpContext context) =>
+        AuthenticationHeaderValue.TryParse(context.Request.Headers.Authorization, out var auth) &&
+        auth.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) &&
+        auth.Parameter is { Length: 64 } token && token.All(char.IsAsciiHexDigit)
+            ? HashToken(token)
+            : null;
 
     private ValueTask NotifyGatewayChangedAsync(Guid id) =>
         notifier.PublishEntityChangedAsync(AppEntityType.WarehouseGateway, id, httpContext: null);
@@ -105,6 +127,8 @@ public sealed class GatewaySessions(IServiceScopeFactory scopes, IHostApplicatio
     }
 
     public static string GenerateToken() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+
+    public void Dispose() => _traces.Dispose();
 
     public static string HashToken(string token) =>
         Convert.ToHexStringLower(SHA256.HashData(Convert.FromHexString(token)));

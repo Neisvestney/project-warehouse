@@ -1,4 +1,6 @@
 #include "gateway.h"
+#include "indicator.h"
+#include "telemetry.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -37,6 +39,8 @@ typedef struct {
     unsigned char message[COMMAND_LIMIT + 1];
     size_t message_size;
     unsigned opcode;
+    bool telemetry;
+    int64_t next_batch;
     gateway_session_t commands;
 } tunnel_t;
 
@@ -198,6 +202,8 @@ static int read_upgrade(tunnel_t *tunnel, const char *expected, int64_t deadline
         }
         if (strcasecmp(line, "Upgrade") == 0) {
             upgrade |= has_token(value, "websocket");
+        } else if (strcasecmp(line, "X-Warehouse-Telemetry") == 0) {
+            tunnel->telemetry = strcmp(value, "1") == 0;
         } else if (strcasecmp(line, "Connection") == 0) {
             connection |= has_token(value, "Upgrade");
         } else if (strcasecmp(line, "Sec-WebSocket-Accept") == 0) {
@@ -251,6 +257,7 @@ static int connect_wms(tunnel_t *tunnel)
                       "Upgrade: websocket\r\nConnection: Upgrade\r\n"
                       "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\n"
                       "Sec-WebSocket-Protocol: " SUBPROTOCOL "\r\n"
+                      "X-Warehouse-Pull: 1\r\n"
                       "X-Warehouse-Gateway-Upload-Timeout: 900000\r\nAuthorization: Bearer %s\r\n\r\n",
                       server, (char *)key, tunnel->commands.settings->token);
     int64_t deadline = gateway_now_ms() + READ_TIMEOUT;
@@ -297,6 +304,25 @@ static bool send_frame(tunnel_t *tunnel, unsigned opcode, const void *payload, s
         }
         offset += count;
     }
+    return true;
+}
+
+static bool flush_events(tunnel_t *tunnel)
+{
+    if (!tunnel->telemetry || gateway_now_ms() < tunnel->next_batch) {
+        return true;
+    }
+    // The upper half is free even when a complete binary chunk is waiting for the printer.
+    _Static_assert(COMMAND_LIMIT >= CHUNK_LIMIT + 4096, "Telemetry buffer overlaps upload");
+    char *buffer = (char *)tunnel->message + CHUNK_LIMIT + 1;
+    size_t size = telemetry_batch(buffer);
+    if (size) {
+        if (!send_frame(tunnel, 1, buffer, size)) {
+            return false;
+        }
+        telemetry_sent();
+    }
+    tunnel->next_batch = gateway_now_ms() + 5000;
     return true;
 }
 
@@ -353,19 +379,29 @@ static bool read_frame(tunnel_t *tunnel)
         return true;
     }
     size_t length = tunnel->message_size + 1;
-    int queue_wait = tunnel->opcode == 2 ? UPLOAD_PRINTER_WRITE_IDLE_MS + 1000 : 3500;
+    bool binary = tunnel->opcode == 2;
+    int queue_wait = binary ? UPLOAD_PRINTER_WRITE_IDLE_MS + 1000 : 3500;
+    int64_t queue_deadline = gateway_now_ms() + queue_wait;
     tunnel->opcode = 0;
     tunnel->message_size = 0;
-    if (xMessageBufferSend(tunnel->commands.incoming, tunnel->message, length, pdMS_TO_TICKS(queue_wait)) != length) {
-        ESP_LOGW("gateway", "Printer command buffer stayed full");
-        return false;
+    while (queue_wait > 0) {
+        int slice = binary && queue_wait > 500 ? 500 : queue_wait;
+        if (xMessageBufferSend(tunnel->commands.incoming, tunnel->message, length, pdMS_TO_TICKS(slice)) == length) {
+            return true;
+        }
+        if (atomic_load(&tunnel->commands.stopped) || (binary && !flush_events(tunnel))) {
+            return false;
+        }
+        queue_wait = queue_deadline - gateway_now_ms();
     }
-    return true;
+    ESP_LOGW("gateway", "Printer command buffer stayed full");
+    return false;
 }
 
 static void exchange(tunnel_t *tunnel)
 {
     int64_t idle_until = gateway_now_ms() + 60000;
+    tunnel->next_batch = gateway_now_ms() + 5000;
     while (network_up(tunnel) && !atomic_load(&tunnel->commands.stopped) && gateway_now_ms() < idle_until) {
         gateway_reply_t reply;
         if (xQueueReceive(tunnel->commands.outgoing, &reply, 0) == pdPASS) {
@@ -374,6 +410,9 @@ static void exchange(tunnel_t *tunnel)
             if (!sent) {
                 break;
             }
+        }
+        if (!tunnel->opcode && !flush_events(tunnel)) {
+            break;
         }
         int ready = tunnel->read_offset < tunnel->read_size ? 1 : fill_input(tunnel, gateway_now_ms() + 40);
         if (ready < 0 || (ready > 0 && !read_frame(tunnel))) {
@@ -410,15 +449,20 @@ int gateway_run(const gateway_settings_t *settings, const esp_netif_ip_info_t *w
     if (status == 101) {
         tunnel->worker_done = xSemaphoreCreateBinary();
         tunnel->commands.incoming = xMessageBufferCreate(16384);
-        tunnel->commands.outgoing = xQueueCreate(1, sizeof(gateway_reply_t));
+        tunnel->commands.outgoing = xQueueCreate(2, sizeof(gateway_reply_t));
         if (tunnel->worker_done && tunnel->commands.incoming && tunnel->commands.outgoing &&
             xTaskCreate(printer_worker, "printer", 6144, tunnel, 5, NULL) == pdPASS) {
             ESP_LOGI("gateway", "Connected to WMS");
+            indicator_online(true);
             exchange(tunnel);
+            if (tunnel->telemetry) {
+                telemetry_disconnect(false, 0);
+            }
+            indicator_online(false);
             atomic_store(&tunnel->commands.stopped, true);
             xSemaphoreTake(tunnel->worker_done, portMAX_DELAY);
             gateway_reply_t reply;
-            if (xQueueReceive(tunnel->commands.outgoing, &reply, 0) == pdPASS) {
+            while (xQueueReceive(tunnel->commands.outgoing, &reply, 0) == pdPASS) {
                 free(reply.data);
             }
             ESP_LOGI("gateway", "WMS session closed");

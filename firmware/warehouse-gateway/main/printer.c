@@ -1,4 +1,9 @@
 #include "gateway.h"
+#include "indicator.h"
+#include "telemetry.h"
+#include "pull.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -9,13 +14,33 @@
 #include <strings.h>
 
 #include "cJSON.h"
+#include "esp_timer.h"
 #include "http_parser.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 #include "mbedtls/base64.h"
 
-#define MAX_UPLOAD (32 * 1024 * 1024 + 4096)
+#define MAX_UPLOAD (100 * 1024 * 1024 + 4096)
 #define DATAGRAM_LIMIT 1024
+#define UPLOAD_PROGRESS_MS 5000
+
+typedef struct {
+    bool active;
+    bool http_ok;
+    const char *traceparent;
+    uint32_t bytes;
+    uint32_t wait_us;
+    uint32_t write_us;
+    uint32_t response_us;
+    atomic_uint queue_bytes;
+    uint32_t open_ms, max_stall_ms;
+    int socket_error;
+    uint32_t *phase;
+    int64_t phase_started;
+    int64_t next_progress;
+    int64_t sampled_ms;
+    uint32_t sampled_bytes;
+} upload_metrics_t;
 
 typedef struct {
     gateway_session_t *session;
@@ -24,6 +49,9 @@ typedef struct {
     int64_t deadline;
     int write_idle_ms;
     const char *id;
+    upload_metrics_t upload;
+    cJSON *json;
+    SemaphoreHandle_t pull_slot;
 } command_t;
 
 typedef struct {
@@ -43,17 +71,48 @@ typedef struct {
     size_t tail_size;
 } http_response_t;
 
-static bool append(gateway_reply_t *reply, const char *format, ...)
+static bool reserve_reply(gateway_reply_t *reply, size_t needed)
 {
-    if (reply->size > REPLY_LIMIT) {
+    if (needed > REPLY_LIMIT + 1) {
         return false;
     }
-    size_t capacity = REPLY_LIMIT + 1 - reply->size;
+    if (needed <= reply->capacity) {
+        return true;
+    }
+    size_t capacity = reply->capacity ? reply->capacity : 1024;
+    while (capacity < needed) {
+        capacity *= 2;
+    }
+    if (capacity > REPLY_LIMIT) {
+        capacity = REPLY_LIMIT + 1;
+    }
+    char *data = realloc(reply->data, capacity);
+    if (!data) {
+        return false;
+    }
+    reply->data = data;
+    reply->capacity = capacity;
+    return true;
+}
+
+static bool append(gateway_reply_t *reply, const char *format, ...)
+{
+    if (!reserve_reply(reply, reply->size + 1)) {
+        reply->size = REPLY_LIMIT + 1;
+        return false;
+    }
+    size_t capacity = reply->capacity - reply->size;
     va_list args;
     va_start(args, format);
     int count = vsnprintf(reply->data + reply->size, capacity, format, args);
     va_end(args);
-    if (count < 0 || count >= capacity) {
+    if (count >= 0 && (size_t)count >= capacity && reserve_reply(reply, reply->size + count + 1)) {
+        capacity = reply->capacity - reply->size;
+        va_start(args, format);
+        count = vsnprintf(reply->data + reply->size, capacity, format, args);
+        va_end(args);
+    }
+    if (count < 0 || (size_t)count >= capacity) {
         reply->size = REPLY_LIMIT + 1;
         return false;
     }
@@ -67,9 +126,9 @@ static bool append_base64(gateway_reply_t *reply, const unsigned char *data, siz
         return true;
     }
     size_t encoded;
-    if (reply->size > REPLY_LIMIT ||
+    if (!reserve_reply(reply, reply->size + 4 * ((size + 2) / 3) + 1) ||
         mbedtls_base64_encode((unsigned char *)reply->data + reply->size,
-                              REPLY_LIMIT + 1 - reply->size, &encoded, data, size) != 0) {
+                              reply->capacity - reply->size, &encoded, data, size) != 0) {
         return false;
     }
     reply->size += encoded;
@@ -151,9 +210,54 @@ static bool bounded_json(const char *json, size_t size)
     return !depth && !quoted && !memchr(json, '\0', size);
 }
 
+static void report_upload(command_t *command, bool finished, bool ok)
+{
+    upload_metrics_t *upload = &command->upload;
+    if (!upload->active) {
+        return;
+    }
+    if (!command->pull_slot) {
+        size_t queued = xStreamBufferBytesAvailable(command->session->incoming);
+        if (queued > upload->queue_bytes) {
+            upload->queue_bytes = queued;
+        }
+    }
+    int64_t now = gateway_now_ms();
+    if (!finished && now < upload->next_progress) {
+        return;
+    }
+    if (upload->phase) {
+        int64_t phase_now = esp_timer_get_time();
+        *upload->phase += phase_now - upload->phase_started;
+        upload->phase_started = phase_now;
+    }
+    upload->next_progress = now + UPLOAD_PROGRESS_MS;
+    int64_t elapsed = now - upload->sampled_ms;
+    uint32_t rate = elapsed > 0 ? (uint64_t)(upload->bytes - upload->sampled_bytes) * 1000 / elapsed : 0;
+    upload->sampled_ms = now;
+    upload->sampled_bytes = upload->bytes;
+    telemetry_upload(upload->traceparent, finished, ok, upload->bytes, upload->wait_us / 1000,
+                     upload->write_us / 1000, upload->response_us / 1000, upload->queue_bytes,
+                     command->pull_slot != NULL, upload->open_ms, upload->max_stall_ms, upload->socket_error, rate);
+}
+
+static void set_upload_phase(command_t *command, uint32_t *phase)
+{
+    upload_metrics_t *upload = &command->upload;
+    if (upload->active) {
+        int64_t now = esp_timer_get_time();
+        if (upload->phase) {
+            *upload->phase += now - upload->phase_started;
+        }
+        upload->phase = phase;
+        upload->phase_started = now;
+    }
+}
+
 static size_t receive_message(command_t *command, int64_t deadline)
 {
     while (!atomic_load(&command->session->stopped) && gateway_now_ms() < deadline) {
+        report_upload(command, false, false);
         size_t size = xMessageBufferReceive(command->session->incoming, command->message,
                                             sizeof(command->message) - 1, pdMS_TO_TICKS(40));
         if (size) {
@@ -173,8 +277,19 @@ static int new_socket(int type)
     return fd;
 }
 
-static int wait_socket(const command_t *command, int fd, bool write, int64_t deadline)
+static int wait_socket(command_t *command, int fd, bool write, int64_t deadline)
 {
+    while (command->upload.active) {
+        report_upload(command, false, false);
+        int64_t progress = command->upload.next_progress;
+        if (progress >= deadline) {
+            break;
+        }
+        int ready = gateway_wait_socket(fd, write, progress, &command->session->stopped);
+        if (ready != 0) {
+            return ready;
+        }
+    }
     return gateway_wait_socket(fd, write, deadline, &command->session->stopped);
 }
 
@@ -200,7 +315,7 @@ static bool allowed_target(const gateway_session_t *session, const char *ip, str
            address->s_addr != session->wifi.ip.addr;
 }
 
-static bool connect_printer(const command_t *command, int fd, const struct sockaddr_in *target)
+static bool connect_printer(command_t *command, int fd, const struct sockaddr_in *target)
 {
     if (connect(fd, (const struct sockaddr *)target, sizeof(*target)) == 0) {
         return true;
@@ -213,17 +328,33 @@ static bool connect_printer(const command_t *command, int fd, const struct socka
            getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && error == 0;
 }
 
-static bool write_printer(const command_t *command, int fd, const void *input, size_t size)
+static bool write_printer(command_t *command, int fd, const void *input, size_t size, bool body)
 {
     const char *data = input;
-    int64_t idle = gateway_now_ms() + command->write_idle_ms;
-    while (size && wait_socket(command, fd, true, idle < command->deadline ? idle : command->deadline) > 0) {
+    int64_t last = gateway_now_ms();
+    while (size) {
+        int64_t idle = last + command->write_idle_ms;
+        int ready = wait_socket(command, fd, true, idle < command->deadline ? idle : command->deadline);
+        int error = errno;
+        int64_t now = gateway_now_ms();
+        if (now - last > command->upload.max_stall_ms) {
+            command->upload.max_stall_ms = now - last;
+        }
+        if (ready <= 0) {
+            command->upload.socket_error = !ready ? ETIMEDOUT :
+                (atomic_load(&command->session->stopped) ? ECANCELED : error);
+            return false;
+        }
         int count = send(fd, data, size, 0);
         if (count > 0) {
+            if (body && command->upload.active) {
+                command->upload.bytes += count;
+            }
             data += count;
             size -= count;
-            idle = gateway_now_ms() + command->write_idle_ms;
+            last = gateway_now_ms();
         } else if (count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
+            command->upload.socket_error = count == 0 ? EPIPE : errno;
             return false;
         }
     }
@@ -273,17 +404,17 @@ static bool write_headers(command_t *command, int fd, const char *ip, int port, 
     int count = snprintf(line, sizeof(command->message),
                          "%s %s HTTP/1.1\r\nHost: %s:%d\r\nContent-Length: %d\r\nConnection: close\r\n",
                          method, path, ip, port, length);
-    if (!write_printer(command, fd, line, count)) {
+    if (!write_printer(command, fd, line, count, false)) {
         return false;
     }
     const cJSON *header;
     cJSON_ArrayForEach(header, headers) {
         count = snprintf(line, sizeof(command->message), "%s: %s\r\n", header->string, header->valuestring);
-        if (!write_printer(command, fd, line, count)) {
+        if (!write_printer(command, fd, line, count, false)) {
             return false;
         }
     }
-    return write_printer(command, fd, "\r\n", 2);
+    return write_printer(command, fd, "\r\n", 2, false);
 }
 
 static int flush_header(http_response_t *response)
@@ -436,6 +567,7 @@ static const char *read_http_response(command_t *command, int fd, bool head)
         }
         http_parser_execute(&parser, &callbacks, (const char *)command->message, count);
         if (response.done) {
+            command->upload.http_ok = parser.status_code < 300;
             return NULL;
         }
         if (response.too_large || HTTP_PARSER_ERRNO(&parser) == HPE_HEADER_OVERFLOW) {
@@ -446,6 +578,91 @@ static const char *read_http_response(command_t *command, int fd, bool head)
         }
     }
     return gateway_now_ms() >= command->deadline ? "timeout" : "connection_failed";
+}
+
+enum { PULL_SLOTS = COMMAND_LIMIT / CHUNK_LIMIT };
+_Static_assert(PULL_SLOTS >= 2, "HTTPS upload requires at least two blocks");
+
+typedef struct {
+    command_t *command;
+    pull_t *pull;
+    SemaphoreHandle_t space, ready, done;
+    atomic_bool cancelled;
+    atomic_uint buffered;
+    int sizes[PULL_SLOTS];
+} download_t;
+
+static void download_task(void *arg)
+{
+    download_t *stream = arg;
+    unsigned slot = 0;
+    while (!atomic_load(&stream->cancelled)) {
+        if (!xSemaphoreTake(stream->space, pdMS_TO_TICKS(40))) {
+            continue;
+        }
+        unsigned char *block = stream->command->message + slot * CHUNK_LIMIT;
+        int size = pull_read(stream->pull, block, CHUNK_LIMIT, &stream->cancelled);
+        stream->sizes[slot] = size;
+        if (size > 0) {
+            unsigned buffered = atomic_fetch_add(&stream->buffered, size) + size;
+            if (buffered > stream->command->upload.queue_bytes) {
+                stream->command->upload.queue_bytes = buffered;
+            }
+        }
+        xSemaphoreGive(stream->ready);
+        if (size <= 0) {
+            break;
+        }
+        slot = (slot + 1) % PULL_SLOTS;
+    }
+    xSemaphoreGive(stream->done);
+    vTaskDelete(NULL);
+}
+
+static const char *stream_upload(command_t *command, pull_t *pull, int fd, int remaining)
+{
+    StaticSemaphore_t space, ready, done;
+    download_t stream = {
+        .command = command, .pull = pull,
+        .space = xSemaphoreCreateCountingStatic(PULL_SLOTS, PULL_SLOTS, &space),
+        .ready = xSemaphoreCreateCountingStatic(PULL_SLOTS, 0, &ready),
+        .done = xSemaphoreCreateBinaryStatic(&done),
+    };
+    if (xTaskCreate(download_task, "https_read", 6144, &stream, 5, NULL) != pdPASS) {
+        return "upload_unavailable";
+    }
+    const char *error = NULL;
+    unsigned slot = 0;
+    while (remaining > 0) {
+        set_upload_phase(command, &command->upload.wait_us);
+        while (!xSemaphoreTake(stream.ready, pdMS_TO_TICKS(40))) {
+            report_upload(command, false, false);
+            if (atomic_load(&command->session->stopped) || gateway_now_ms() >= command->deadline) {
+                error = "download_failed";
+                break;
+            }
+        }
+        set_upload_phase(command, NULL);
+        int count = error ? 0 : stream.sizes[slot];
+        if (count <= 0 || count > remaining) {
+            error = "download_failed";
+            break;
+        }
+        set_upload_phase(command, &command->upload.write_us);
+        bool written = write_printer(command, fd, command->message + slot * CHUNK_LIMIT, count, true);
+        set_upload_phase(command, NULL);
+        if (!written) {
+            error = "printer_write_failed";
+            break;
+        }
+        atomic_fetch_sub(&stream.buffered, count);
+        remaining -= count;
+        slot = (slot + 1) % PULL_SLOTS;
+        xSemaphoreGive(stream.space);
+    }
+    atomic_store(&stream.cancelled, true);
+    xSemaphoreTake(stream.done, portMAX_DELAY);
+    return error;
 }
 
 static const char *run_http(command_t *command, const cJSON *json)
@@ -465,12 +682,27 @@ static const char *run_http(command_t *command, const cJSON *json)
     struct sockaddr_in target = { .sin_family = AF_INET, .sin_port = htons(port) };
     int fd = -1;
     const char *error = NULL;
+    pull_t *pull = NULL;
     if (!allowed_target(command->session, ip, &target.sin_addr)) {
         error = "invalid_target";
     } else {
+        if (command->pull_slot) {
+            set_upload_phase(command, &command->upload.wait_us);
+            int64_t opening = gateway_now_ms();
+            pull = pull_open(command->session, command->id, string_field(json, "bodySha256"),
+                             remaining, command->deadline);
+            command->upload.open_ms = gateway_now_ms() - opening;
+            set_upload_phase(command, NULL);
+            if (!pull) {
+                return "download_failed";
+            }
+        }
         fd = new_socket(SOCK_STREAM);
-        if (fd < 0 || !connect_printer(command, fd, &target) ||
-            !write_headers(command, fd, ip, port, method, path, headers, remaining)) {
+        bool connected = fd >= 0 && connect_printer(command, fd, &target);
+        set_upload_phase(command, &command->upload.write_us);
+        bool headers_written = connected && write_headers(command, fd, ip, port, method, path, headers, remaining);
+        set_upload_phase(command, NULL);
+        if (!headers_written) {
             if (fd >= 0) {
                 close(fd);
                 fd = -1;
@@ -479,22 +711,37 @@ static const char *run_http(command_t *command, const cJSON *json)
         }
     }
 
-    while (remaining > 0) {
-        size_t count = receive_message(command, command->deadline);
-        if (!count || command->message[0] != 2 || count - 1 > remaining) {
+    if (pull && fd >= 0) {
+        error = stream_upload(command, pull, fd, remaining);
+    }
+    while (remaining > 0 && !command->pull_slot) {
+        set_upload_phase(command, &command->upload.wait_us);
+        int count = (int)receive_message(command, command->deadline) - 1;
+        set_upload_phase(command, NULL);
+        if (count <= 0 || count > remaining || command->message[0] != 2) {
             atomic_store(&command->session->stopped, true);
             break;
         }
-        remaining -= count - 1;
-        if (fd >= 0 && !write_printer(command, fd, command->message + 1, count - 1)) {
-            close(fd);
-            fd = -1;
-            error = "connection_failed";
+        remaining -= count;
+        if (fd >= 0) {
+            set_upload_phase(command, &command->upload.write_us);
+            bool written = write_printer(command, fd, command->message + 1, count, true);
+            set_upload_phase(command, NULL);
+            if (!written) {
+                close(fd);
+                fd = -1;
+                error = "printer_write_failed";
+            }
         }
     }
+    if (pull) {
+        pull_close(pull);
+    }
     if (fd >= 0) {
-        if (!atomic_load(&command->session->stopped)) {
+        if (!error && !atomic_load(&command->session->stopped)) {
+            set_upload_phase(command, &command->upload.response_us);
             error = read_http_response(command, fd, strcasecmp(method, "HEAD") == 0);
+            set_upload_phase(command, NULL);
         }
         close(fd);
     }
@@ -569,9 +816,43 @@ static const char *run_udp(command_t *command, const cJSON *json)
     return NULL;
 }
 
+static bool finish_command(command_t *command, const char *error)
+{
+    gateway_session_t *session = command->session;
+    if (error) {
+        command->reply.size = 0;
+        append(&command->reply, "{\"type\":\"error\",\"requestId\":\"%s\",\"code\":\"%s\"}", command->id, error);
+    }
+    bool queued = !atomic_load(&session->stopped) && command->reply.size && command->reply.size <= REPLY_LIMIT &&
+                  xQueueSend(session->outgoing, &command->reply, 0) == pdPASS;
+    report_upload(command, true, queued && !error && command->upload.http_ok);
+    cJSON_Delete(command->json);
+    if (!queued) {
+        free(command->reply.data);
+        atomic_store(&session->stopped, true);
+    }
+    return queued;
+}
+
+static void upload_task(void *arg)
+{
+    command_t *command = arg;
+    SemaphoreHandle_t slot = command->pull_slot;
+    indicator_upload(true);
+    const char *error = run_http(command, command->json);
+    indicator_upload(false);
+    finish_command(command, error);
+    free(command);
+    xSemaphoreGive(slot);
+    vTaskDelete(NULL);
+}
+
 void gateway_printer_task(void *arg)
 {
     gateway_session_t *session = arg;
+    StaticSemaphore_t storage;
+    SemaphoreHandle_t slot = xSemaphoreCreateBinaryStatic(&storage);
+    xSemaphoreGive(slot);
     command_t *command = calloc(1, sizeof(*command));
     if (!command) {
         atomic_store(&session->stopped, true);
@@ -591,36 +872,59 @@ void gateway_printer_task(void *arg)
         int timeout;
         const char *path = string_field(json, "path");
         bool upload = type && strcmp(type, "http.request") == 0 && path && strcmp(path, "/uploadGcode") == 0;
+        command->upload = (upload_metrics_t){
+            .active = upload,
+            .traceparent = upload ? string_field(json, "traceparent") : NULL,
+            .next_progress = started + UPLOAD_PROGRESS_MS,
+            .sampled_ms = started,
+        };
         if (!uuid(command->id) || !type || !number_field(json, "timeoutMs", 1, upload ? 900000 : 180000, &timeout)) {
+            report_upload(command, true, false);
             cJSON_Delete(json);
             break;
         }
         command->deadline = started + timeout;
         command->write_idle_ms = upload ? UPLOAD_PRINTER_WRITE_IDLE_MS : 2500;
-        command->reply = (gateway_reply_t){ .data = malloc(REPLY_LIMIT + 1) };
-        if (!command->reply.data) {
-            cJSON_Delete(json);
-            break;
+        command->reply = (gateway_reply_t){0};
+        command->json = json;
+        if (upload && cJSON_HasObjectItem(json, "bodySha256")) {
+            command_t *next = calloc(1, sizeof(*next));
+            if (next && xSemaphoreTake(slot, pdMS_TO_TICKS(100)) == pdPASS) {
+                command->pull_slot = slot;
+                if (xTaskCreate(upload_task, "https_upload", 8192, command, 5, NULL) == pdPASS) {
+                    command = next;
+                    command->session = session;
+                    continue;
+                }
+                command->pull_slot = NULL;
+                xSemaphoreGive(slot);
+            }
+            free(next);
+            finish_command(command, "upload_unavailable");
+            command->upload.active = false;
+            continue;
         }
         const char *error = NULL;
         if (strcmp(type, "http.request") == 0) {
+            if (upload) {
+                indicator_upload(true);
+            }
             error = run_http(command, json);
+            if (upload) {
+                indicator_upload(false);
+            }
         } else if (strcmp(type, "udp.discover") == 0) {
             error = run_udp(command, json);
         } else {
             atomic_store(&session->stopped, true);
         }
-        if (error) {
-            command->reply.size = 0;
-            append(&command->reply, "{\"type\":\"error\",\"requestId\":\"%s\",\"code\":\"%s\"}", command->id, error);
-        }
-        cJSON_Delete(json);
-        if (atomic_load(&session->stopped) || !command->reply.size || command->reply.size > REPLY_LIMIT ||
-            xQueueSend(session->outgoing, &command->reply, 0) != pdPASS) {
-            free(command->reply.data);
+        if (!finish_command(command, error)) {
             break;
         }
+        command->upload.active = false;
     }
     atomic_store(&session->stopped, true);
+    xSemaphoreTake(slot, portMAX_DELAY);
+    vSemaphoreDelete(slot);
     free(command);
 }

@@ -1,4 +1,6 @@
 #include "gateway.h"
+#include "indicator.h"
+#include "telemetry.h"
 
 #include <string.h>
 
@@ -23,20 +25,34 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t event, void *da
             atomic_fetch_add(&network_epoch, 1);
         }
         atomic_store(&has_address, true);
+        indicator_network(true);
     } else {
+        if (base == WIFI_EVENT && event == WIFI_EVENT_STA_DISCONNECTED) {
+            const wifi_event_sta_disconnected_t *disconnect = data;
+            telemetry_disconnect(true, disconnect->reason);
+            ESP_LOGW(TAG, "Wi-Fi disconnected, reason=%u", (unsigned)disconnect->reason);
+        }
         atomic_store(&has_address, false);
+        indicator_network(false);
         atomic_fetch_add(&network_epoch, 1);
     }
 }
 
 void app_main(void)
 {
-    ESP_ERROR_CHECK(nvs_flash_init());
+    indicator_start();
+    esp_err_t result = nvs_flash_init();
+    if (result != ESP_OK) {
+        ESP_LOGE(TAG, "NVS init failed: %s", esp_err_to_name(result));
+        indicator_fault();
+        return;
+    }
     gateway_setup_start();
     if (!gateway_settings_load(&settings)) {
         return;
     }
 
+    indicator_configured();
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_t *wifi = esp_netif_create_default_wifi_sta();
@@ -54,6 +70,7 @@ void app_main(void)
     memcpy(config.sta.password, settings.password, sizeof(config.sta.password));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &config));
     ESP_ERROR_CHECK(esp_wifi_start());
+    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     sntp.start = false;
@@ -87,6 +104,7 @@ void app_main(void)
         int64_t started = gateway_now_ms();
         int status = gateway_run(&settings, &ip, &network_epoch, epoch);
         if (status == 401) {
+            indicator_rejected();
             ESP_LOGW(TAG, "Device token rejected. Run setup with a valid token.");
             return;
         }
