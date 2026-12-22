@@ -51,10 +51,12 @@ import DeleteIcon from "@mui/icons-material/Delete";
 import LinkIcon from "@mui/icons-material/Link";
 import OrderMarketplaceItemsSection from "@/pages/OperationsPage/pages/OrderPage/OrderMarketplaceItemsSection.tsx";
 import PaymentsIcon from "@mui/icons-material/Payments";
+import {useAuth} from "@/hooks/useAuth";
 import {useDrawerSearchParamsState} from "@/hooks/useDrawerSearchParamsState";
 import OrderFinanceDialog from "./OrderFinanceDialog";
 
 function OrderPage() {
+  const {features} = useAuth();
   const {id} = useParams<{id: string}>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -243,7 +245,7 @@ function OrderPage() {
                 <OrderTypeChip type={order.type} />
                 <OrderStatusChip status={order.status} />
                 {order.isExternal && <Chip size="small" variant="outlined" label="Внешний" />}
-                {order.excludedFromAnalytics && (
+                {features?.analytics && order.excludedFromAnalytics && (
                   <Tooltip title="Заказ не учитывается в аналитике">
                     <Chip size="small" variant="outlined" label="Без аналитики" />
                   </Tooltip>

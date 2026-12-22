@@ -7,12 +7,14 @@ import {
 } from "@/api/@tanstack/react-query.gen";
 import type {OrderSummaryDto} from "@/api/types.gen";
 import type {BulkAction} from "@/components/BulkBar";
+import {useAuth} from "@/hooks/useAuth";
 import {useHasPermission} from "@/hooks/usePermission";
 import {useOperationMutation} from "@/hooks/useOperationMutation";
 import {byOperation} from "@/utils/queryKeys";
 
 /** Bulk «Исключить из аналитики» / «Вернуть в аналитику» for Direct orders. */
 export function useOrderAnalyticsExclusionBulkActions() {
+  const {features} = useAuth();
   const queryClient = useQueryClient();
   const canEditOrders = useHasPermission(["orders.edit", "orders.edit_assigned"]);
   const canEditAnalytics = useHasPermission("analytics.settings");
@@ -35,7 +37,7 @@ export function useOrderAnalyticsExclusionBulkActions() {
   );
 
   function getActions(orders: OrderSummaryDto[]): BulkAction[] {
-    if (!canEditOrders || !canEditAnalytics) return [];
+    if (!features?.analytics || !canEditOrders || !canEditAnalytics) return [];
 
     const toExclude = orders.filter((o) => !o.excludedFromAnalytics).map((o) => o.id);
     const toInclude = orders.filter((o) => o.excludedFromAnalytics).map((o) => o.id);

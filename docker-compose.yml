@@ -28,6 +28,7 @@ services:
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=projectwarehouse;Username=postgres;Password=${POSTGRES_PASSWORD};Maximum Pool Size=200
       Jwt__SecretKey: ${Jwt__SecretKey}
       Seed__AdminPassword: ${Seed__AdminPassword}
+      Features__Analytics__Enabled:
       Features__PrintPlanning__Enabled:
       Features__PrintPlanning__ReceiptTag:
       Features__PrintPlanning__AllowUnattendedPrinting:

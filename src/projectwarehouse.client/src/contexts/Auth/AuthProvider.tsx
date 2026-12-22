@@ -14,7 +14,8 @@ function readCachedFeatures(): AuthFeatures | undefined {
     const features: AuthFeatures | null = JSON.parse(
       localStorage.getItem(FEATURES_STORAGE_KEY) ?? "null",
     );
-    if (typeof features?.printPlanning === "boolean") return features;
+    if (typeof features?.printPlanning === "boolean" && typeof features.analytics === "boolean")
+      return features;
   } catch {
     return undefined;
   }

@@ -603,6 +603,7 @@ export type AssemblyVariantStepDto = {
 
 export type AuthFeatures = {
   printPlanning: boolean;
+  analytics: boolean;
 };
 
 export type AutoMapCardChangeDto = {

@@ -15,7 +15,7 @@ public class MeResponse : IHasIdentity
 
     /// <summary>Warehouses this user is assigned to — what every <c>_assigned</c> permission is scoped by.</summary>
     public IReadOnlyList<Guid> AssignedWarehouseIds { get; init; } = [];
-    public AuthFeatures Features { get; init; } = new(false);
+    public required AuthFeatures Features { get; init; }
 }
 
-public sealed record AuthFeatures(bool PrintPlanning);
+public sealed record AuthFeatures(bool PrintPlanning, bool Analytics);

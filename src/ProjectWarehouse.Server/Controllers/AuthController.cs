@@ -1,12 +1,10 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using ProjectWarehouse.Server.Domain;
-using ProjectWarehouse.Server.Features.PrintPlanning;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Models.Auth;
@@ -20,7 +18,7 @@ public class AuthController(
     ITokenService tokenService,
     IPermissionService permissionService,
     SecurityVersionStore versionStore,
-    IOptions<PrintPlanningOptions> printPlanning,
+    AuthFeatures features,
     ILogger<AuthController> logger) : AppControllerBase
 {
     // Verified against when the username is unknown, so that path spends the same single PBKDF2 the known
@@ -191,7 +189,7 @@ public class AuthController(
             Roles = roles.ToList(),
             Permissions = permissions,
             AssignedWarehouseIds = assignedWarehouseIds,
-            Features = new AuthFeatures(printPlanning.Value.Enabled),
+            Features = features,
         });
     }
 }

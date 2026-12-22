@@ -63,7 +63,7 @@ export const mainNavBlocks: MainNavNode[][] = [
       kind: "group",
       label: "Аналитика",
       icon: <InsightsIcon fontSize="small" />,
-      module: {basePath: "/analytics", sections: analyticsSections},
+      module: {basePath: "/analytics", sections: analyticsSections, requiredFeature: "analytics"},
     },
     {
       kind: "group",

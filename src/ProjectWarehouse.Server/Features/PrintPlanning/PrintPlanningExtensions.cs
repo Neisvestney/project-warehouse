@@ -1,12 +1,8 @@
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Options;
 using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge;
 using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Features.PrintPlanning.Services;
-using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.ChangeLog;
-using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning;
 
@@ -52,21 +48,5 @@ public static class PrintPlanningExtensions
         services.AddScoped<IChangeLogService<PrintPartStockDto>, PrintPartStockChangelogService>();
         services.AddScoped<IChangeLogService<PrintAssemblyReleaseDto>, PrintAssemblyReleaseChangelogService>();
         return services;
-    }
-
-    public static void UsePrintPlanning(this WebApplication app)
-    {
-        if (app.Services.GetRequiredService<IOptions<PrintPlanningOptions>>().Value.Enabled)
-            return;
-
-        app.UseWhen(context => context.Request.Path.StartsWithSegments(ApiPrefix), branch =>
-            branch.Run(context =>
-            {
-                var problem = AppProblems.NotFound(ErrorCode.RouteNotFound, "The requested API endpoint does not exist.");
-                var json = context.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value;
-                context.Response.StatusCode = StatusCodes.Status404NotFound;
-                return context.Response.WriteAsJsonAsync(
-                    problem, json.JsonSerializerOptions, "application/problem+json", context.RequestAborted);
-            }));
     }
 }

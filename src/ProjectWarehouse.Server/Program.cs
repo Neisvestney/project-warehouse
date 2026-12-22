@@ -40,6 +40,7 @@ using ProjectWarehouse.Server.Integrations.YandexMarket;
 using ProjectWarehouse.Server.Integrations.Sync;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Models.Analytics;
+using ProjectWarehouse.Server.Models.Auth;
 using ProjectWarehouse.Server.Models.Catalog;
 using ProjectWarehouse.Server.Models.Integrations;
 using ProjectWarehouse.Server.Models.Orders;
@@ -824,6 +825,9 @@ try
     builder.Services.AddScoped<IAnalyticsPayoutsService, AnalyticsPayoutsService>();
     builder.Services.AddScoped<IStocktakeDiffCalculator, StocktakeDiffCalculator>();
     builder.Services.AddPrintPlanning(builder.Configuration);
+    builder.Services.AddSingleton(provider => new AuthFeatures(
+        provider.GetRequiredService<IOptions<PrintPlanningOptions>>().Value.Enabled,
+        builder.Configuration.GetValue<bool>("Features:Analytics:Enabled")));
     var app = builder.Build();
 
     using (var scope = app.Services.CreateScope())
@@ -861,7 +865,14 @@ try
 
     app.UseHttpsRedirection();
     app.UseCors("CapacitorPolicy");
-    app.UsePrintPlanning();
+    var features = app.Services.GetRequiredService<AuthFeatures>();
+    if (!features.PrintPlanning)
+        app.Map(PrintPlanningExtensions.ApiPrefix, branch => branch.Run(ApiNotFound));
+    if (!features.Analytics)
+    {
+        app.Map("/api/analytics", branch => branch.Run(ApiNotFound));
+        app.Map("/api/orders/batch-set-analytics-exclusion", branch => branch.Run(ApiNotFound));
+    }
     app.UseWebSockets(new WebSocketOptions
     {
         KeepAliveInterval = TimeSpan.FromSeconds(20),
@@ -873,14 +884,15 @@ try
     app.UseAuthorization();
     app.MapControllers();
     app.MapGet("/health", () => Results.Ok(new { status = "ok" })).DisableHttpMetrics();
-    app.Map("/api/{**path}", (async ctx =>
+    app.Map("/api/{**path}", ApiNotFound);
+    static async Task ApiNotFound(HttpContext ctx)
     {
         var problem = AppProblems.NotFound(ErrorCode.RouteNotFound, "The requested API endpoint does not exist.");
         ctx.Response.StatusCode = StatusCodes.Status404NotFound;
-        ctx.Response.ContentType = "application/problem+json";
         await ctx.Response.WriteAsJsonAsync(problem, ctx.RequestServices
-            .GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions);
-    }));
+            .GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions,
+            "application/problem+json", ctx.RequestAborted);
+    }
     app.MapFallbackToFile("/index.html");
 
     app.Run();
