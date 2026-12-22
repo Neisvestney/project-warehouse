@@ -118,14 +118,15 @@ internal sealed partial class PrintScheduleService
                     return visit;
                 var walk = Math.Min(settings.WalkMinutes, (decimal)(visit.ArrivalAt - visit.NotifyAt).TotalMinutes);
                 decimal Cost(int count) => Math.Min(count, settings.OperatorCount) * walk + count * settings.RemovalMinutes;
-                labor -= Cost(visit.Cycles.Count) - Cost(manual.Length);
-                var rounds = (manual.Length + settings.OperatorCount - 1) / settings.OperatorCount;
+                var count = manual.Length + visit.ExtraPickups.Count;
+                labor -= Cost(visit.Cycles.Count + visit.ExtraPickups.Count) - Cost(count);
+                var rounds = (count + settings.OperatorCount - 1) / settings.OperatorCount;
                 return visit with { Cycles = manual, ServiceEnd = visit.ArrivalAt.AddMinutes(rounds * settings.RemovalMinutes) };
-            }).Where(v => v.Cycles.Count > 0).ToArray();
+            }).Where(v => v.Cycles.Count > 0 || v.ExtraPickups.Count > 0).ToArray();
         }
         return new(savedAt.Value, plan.Profile, plan.Period,
             visits.OrderBy(v => v.NotifyAt).Select(v => new PrintShiftVisit(v.NotifyAt, v.ArrivalAt, v.ServiceEnd,
-                v.Cycles.Select(c => c.Job.PrinterId).ToArray())).ToArray(), pickups,
+                v.Cycles.Select(c => c.Job.PrinterId).Concat(v.ExtraPickups).ToArray())).ToArray(), pickups,
             Quantities(assignments?.Metrics?.RemovedKits), Quantities(assignments?.Metrics?.ProjectedKits),
             labor, plan.Breaks ?? [],
             slots.Count(s => s.ReleaseAt is null || s.ReleaseAt > plan.Period.End),

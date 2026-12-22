@@ -200,7 +200,10 @@ internal sealed class PrintSchedulePlanner(
                     SavedSlot(id) is { } saved && saved.PrinterId == input.Run.PrinterId &&
                     saved.StartAt == input.Run.PlannedStartAt && saved.ReleaseAt == input.PlannedReleaseAt &&
                     cycle.Job.VersionId == (input.Run.PlateVersionId ?? input.Run.GCodeFileId) &&
-                    cycle.Job.DurationMinutes == input.Run.DurationMinutes &&
+                    (cycle.Job.DurationMinutes == input.Run.DurationMinutes ||
+                        input.Run.AutoPlanShiftStartAt.HasValue && snapshot.Prints.ContainsKey(id) &&
+                        saved.PrintStartAt == cycle.PrintingAt && saved.PrintEndAt == cycle.FinishedAt &&
+                        cycle.FinishedAt - cycle.PrintingAt == TimeSpan.FromMinutes(cycle.Job.DurationMinutes)) &&
                     (input.Run.StartedAt is not null || placements.GetValueOrDefault(id)?.Automatic == true ||
                         !placements.ContainsKey(id) && input.CompatiblePrinterIds.Contains(saved.PrinterId) &&
                         liveBeds[saved.PrinterId].All(bed => bed.Slot!.ReleaseAt is { } released &&

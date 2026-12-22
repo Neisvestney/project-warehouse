@@ -492,7 +492,12 @@ public class PrintVisitPlannerTests(ITestOutputHelper output)
         ready[id] = Start.AddMinutes(90);
         var changed = input with { Window = input.Window with { ReadyAt = ready } };
         var planner = new PrintVisitPlanner(changed);
-        Assert.Null(planner.Replan(original.Visits, true));
+        var partial = planner.Replan(original.Visits, true)!;
+        Assert.Equal(original.Visits[0].NotifyAt, partial.Visits[0].NotifyAt);
+        Assert.Equal(original.Visits[0].ArrivalAt, partial.Visits[0].ArrivalAt);
+        Assert.Equal(original.Visits[0].Cycles.Where(c => c.Job.PrinterId != id).Select(c => c.Job),
+            partial.Visits[0].Cycles.Select(c => c.Job));
+        Assert.True(partial.Visits.First(v => v.Cycles.Any(c => c.Job.PrinterId == id)).NotifyAt >= ready[id]);
         var revised = planner.Replan(original.Visits, false)!;
         Assert.True(revised.Visits.First(v => v.Cycles.Any(c => c.Job.PrinterId == id)).NotifyAt >= ready[id]);
     }
@@ -826,6 +831,30 @@ public class PrintVisitPlannerTests(ITestOutputHelper output)
             revised.Visits.SelectMany(v => v.Cycles).Select(c => c.Job.RunId));
         var called = planner.Replan(pending, true)!;
         Assert.Equal(pending[0].Cycles.Select(c => c.Job), called.Visits[0].Cycles.Select(c => c.Job));
+    }
+
+    [Fact]
+    public void MovesLongPrintToNightWithoutChangingOutputOrCalledVisit()
+    {
+        var input = Fixture(2) with { NextShiftStart = Start.AddDays(1) };
+        var ids = input.Window.ReadyAt.Keys.ToArray();
+        PrintVisitJob Job(int printer, int index)
+        {
+            var version = input.Versions[index];
+            var file = input.Files[version.Id];
+            return new(ids[printer], file.Sha256, file.Bytes, 10, version.DurationMinutes, version.Id, Guid.NewGuid());
+        }
+        var simulation = new PrintVisitSimulation(input.Window);
+        var day = simulation.TryAppend([Job(0, 5), Job(1, 0)])!;
+        var last = simulation.TryAppend([Job(0, 2), Job(1, 1)])!;
+        var planner = new PrintVisitPlanner(input);
+        var plan = planner.Evaluate([day, last]);
+        var result = planner.AdvanceLastVisit(input.Window, null, plan);
+
+        Assert.True(result.Visits[1].NotifyAt < last.NotifyAt);
+        Assert.Equal(day.Cycles[0].Job, result.Visits[1].Cycles.Single(c => c.Job.PrinterId == ids[0]).Job);
+        Assert.Equal(plan.ProjectedKits, result.ProjectedKits);
+        Assert.Same(plan, planner.AdvanceLastVisit(input.Window, day, plan));
     }
 
     internal static PrintVisitInput Fixture(int n)

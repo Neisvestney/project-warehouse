@@ -81,6 +81,13 @@ internal sealed partial class PrintScheduleService
         if (plan is null)
             throw new PrintVisitSnapshotException("Cannot preserve the called group or clear occupied beds.");
         var retained = plan.Visits.SelectMany(v => v.Cycles).Select(c => c.Job.RunId).OfType<Guid>().ToHashSet();
+        if (called && conflicted is null && allowConflict)
+        {
+            var missing = pending[0].Cycles.Where(c => c.Job.RunId is { } id && !retained.Contains(id) &&
+                !snapshot.Input.Window.ReadyAt.ContainsKey(c.Job.PrinterId)).ToArray();
+            if (missing.Length > 0)
+                conflicted = pending[0] with { Cycles = missing };
+        }
         if (conflicted is not null)
             retained.UnionWith(conflicted.Cycles.Select(cycle => cycle.Job.RunId).OfType<Guid>());
         var reusable = queue.Where(row => !retained.Contains(row.Run.Id))
@@ -92,7 +99,7 @@ internal sealed partial class PrintScheduleService
                 pool.TryDequeue(out var id) ? id : Guid.NewGuid());
         var window = snapshot.Input.Window;
         var labor = plan.LaborMinutes + snapshot.ManualVisits.Sum(v =>
-            window.LaborMinutes(v.Cycles.Count, (decimal)(v.ArrivalAt - v.NotifyAt).TotalMinutes)) +
+            window.LaborMinutes(v.Cycles.Count + v.ExtraPickups.Count, (decimal)(v.ArrivalAt - v.NotifyAt).TotalMinutes)) +
             snapshot.ManualPickups.Sum(p => window.LaborMinutes(p.Printers.Count, window.WalkMinutes));
         assignments = assignments with
         {
@@ -170,6 +177,8 @@ internal sealed partial class PrintScheduleService
         var input = new PrintVisitInput(window, preparation, files, demand.Versions, demand.Recipes, stock,
             source.Mix, carry, profile)
         {
+            NextShiftStart = DailyShifts(source.Periods, source.Zone).Where(p => p.Start >= shift.End)
+                .Min(p => (DateTime?)p.Start),
             DemandSource = demand,
             ShiftMixRuns = anchored.Select(p => p.Input.Run).Where(r => r.AutoPlanMixCatalogItemId.HasValue &&
                 r.AutoPlanShiftStartAt >= shift.Start && r.AutoPlanShiftStartAt < shift.End).Select(r => r.Id).ToHashSet()
@@ -187,14 +196,45 @@ internal sealed partial class PrintScheduleService
         var queue = anchored.Where(p => manual.Contains(p.Input.Run.Id)).ToArray();
         var after = queue.Where(p => prioritizeDemands &&
             p.Input.Run.ManualPriority == Domain.PrintRunManualPriority.AfterDemands).ToArray();
-        snapshot = snapshot.ScheduleManual(queue.Except(after).ToArray(), source.Zone);
+        var unavailable = source.LocalPrinters.Where(p => !p.IsAvailable).Select(p => p.Id).ToHashSet();
+        var pickups = commitments.Select(p => p.Input.Run).Where(r =>
+                unavailable.Contains(r.PrinterId) && r.StartedAt.HasValue && r.BedReleasedAt is null &&
+                r.Outcome == Domain.PrintRunOutcome.Completed && r.EndedAt <= window.OperatorFreeAt &&
+                !r.RemoteNeedsReview && !r.RemoteStartUnconfirmed && !r.RemotePrinterError)
+            .ToDictionary(r => r.PrinterId);
+        var extra = pickups.Keys.Order().ToArray();
+        snapshot = ScheduleWithPickups(snapshot, queue.Except(after).ToArray());
         if (after.Length > 0)
-            snapshot = snapshot.ReserveDemands(source.Zone).ScheduleManual(after, source.Zone);
+            snapshot = ScheduleWithPickups(snapshot.ReserveDemands(source.Zone), after);
         return snapshot with
         {
             BlockedPrinterIds = snapshot.BlockedPrinterIds.Concat(source.LocalPrinters
                 .Where(p => !window.ReadyAt.ContainsKey(p.Id)).Select(p => p.Id)).ToHashSet()
         };
+
+        PrintVisitSnapshot ScheduleWithPickups(PrintVisitSnapshot current, PrintSchedulePlacement[] rows)
+        {
+            if (extra.Length == 0 || rows.Length == 0 || current.ManualVisits.Any(v => v.ExtraPickups.Count > 0))
+                return current.ScheduleManual(rows, source.Zone);
+            var original = current.Input.Window;
+            var reduced = original with { OccupiedBeds = original.OccupiedBeds.Except(extra).ToArray() };
+            var trial = current with { Input = current.Input with { Window = reduced } };
+            var grouped = trial.ScheduleManual(rows, source.Zone, extra);
+            if (grouped.ManualVisits.FirstOrDefault(v => v.ExtraPickups.Count > 0) is not { } visit)
+                return current.ScheduleManual(rows, source.Zone);
+            var beds = (grouped.OpeningBeds ?? grouped.Input.BedRunIds).ToDictionary();
+            var lots = grouped.Input.ExpectedParts.ToList();
+            var handled = original.HandledAt(visit.ServiceEnd);
+            var day = PrintSchedulePlanner.LocalDate(handled, source.Zone);
+            foreach (var run in pickups.Values)
+            {
+                beds.Add(run.PrinterId, run.Id);
+                if (run.InspectedAt is null)
+                    foreach (var part in run.ExpectedOutputs)
+                        lots.Add(new(part.PartId, part.Quantity, day, run.Id, handled));
+            }
+            return grouped with { OpeningBeds = beds, Input = grouped.Input with { ExpectedParts = lots } };
+        }
     }
 
     internal static PrintVisitWindow VisitWindow(PrintSchedulePeriod shift, DateTime asOf,

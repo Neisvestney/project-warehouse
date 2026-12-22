@@ -35,6 +35,7 @@ const reasons: Record<string, string> = {
   ProfileChange: "Изменение загрузки",
   ShiftSettings: "Настройка смены",
   StartVisit: "Начало обхода",
+  SkipOptionalVisit: "Пропуск дополнительного обхода",
   Recovery: "Восстановление плана",
   InitialPlan: "Открытие смены",
   Recalculate: "Пересчёт",

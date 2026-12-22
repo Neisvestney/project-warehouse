@@ -11,6 +11,20 @@ public class PrintScheduleTests
     private static readonly Guid Alternative = Guid.NewGuid();
     private static readonly Guid Warehouse = Guid.NewGuid();
 
+    [Theory]
+    [InlineData(PrinterConnectionStatus.Online, "ready", 0, true)]
+    [InlineData(PrinterConnectionStatus.Online, "error", 0, false)]
+    [InlineData(PrinterConnectionStatus.PrinterUnavailable, null, 0, false)]
+    [InlineData(PrinterConnectionStatus.Online, "ready", 1, false)]
+    [InlineData(PrinterConnectionStatus.Online, "ready", null, false)]
+    public void RemoteStartRequiresCurrentGatewayObservation(PrinterConnectionStatus connection,
+        string? activity, int? reconnectMinutes, bool allowed)
+    {
+        var now = At(1, 10);
+        Assert.Equal(allowed, PrintScheduleService.AllowsRemoteStart(connection, activity, now,
+            reconnectMinutes is int minutes ? now.AddMinutes(minutes) : null));
+    }
+
     [Fact]
     public void ReadinessRequiresFreshIdleTelemetryAndFreeBed()
     {
@@ -1277,6 +1291,10 @@ public class PrintScheduleTests
         var planner = new PrintSchedulePlanner([window.Shift], TimeZoneInfo.Utc, window.Shift.Start,
             window.Shift.End, WarehousePrintSettings.Default(true), new Dictionary<Guid, int>());
         var placements = planner.Build(rows, [], false, assignments: loaded);
+        var nominal = rows.Select(r => r with
+            { Run = r.Run with { DurationMinutes = 75, AutoPlanShiftStartAt = window.Shift.Start } }).ToArray();
+        foreach (var row in planner.Build(nominal, [], false, assignments: loaded))
+            Assert.Equal(saved.Prints[row.Input.Run.Id].Slot, row.Slot);
         foreach (var placement in placements)
             Assert.Equal(saved.Prints[placement.Input.Run.Id].Slot, placement.Slot);
         var cycles = loaded.Visits.Single().Cycles;

@@ -59,6 +59,10 @@ public class PrintVisitLiveTests(ITestOutputHelper output)
             var asOf = Environment.GetEnvironmentVariable("PRINT_VISIT_AS_OF") is { } timestamp
                 ? DateTime.Parse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal)
                 : PrintSchedulePlanner.ToUtc(PrintSchedulePlanner.LocalDate(now, zone), TimeSpan.Zero, zone);
+            var source = await service.LoadAsync(warehouse.Id, asOf, CancellationToken.None);
+            Assert.NotNull(source);
+            Assert.Empty(source.RemotePrinters);
+            Assert.All(source.LocalPrinters, printer => Assert.Equal(printer.IsActive, printer.IsAvailable));
             var result = await service.CompareVisitsAsync(warehouse.Id, asOf, CancellationToken.None);
             output.WriteLine($"Zone={zone.Id} asOf={result.AsOf:O} shift={result.Shift} movable={result.MovableCount}");
             output.WriteLine($"Baseline runs={result.Baseline.Count} ms={result.BaselineTime.TotalMilliseconds:F2}");

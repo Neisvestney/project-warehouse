@@ -87,6 +87,9 @@ export default function PrintOperatorGroups({
         operation === "start" ? !startsPaused && task.canGroupStart : task.canGroupConfirm;
       const run = runs.get(task.id);
       if (!eligible || !run) continue;
+      const next = tasks.find(
+        (item) => item.kind === "start" && runs.get(item.id)?.printerId === run.printerId,
+      );
       candidates.set(run.id, {
         runId: run.id,
         printerName: run.printerName,
@@ -94,7 +97,7 @@ export default function PrintOperatorGroups({
         outsideHours: task.isOutsideWarehouseHours,
         acceptsParts: run.plateVersionId !== null,
         releasesBed: run.bedReleasedAt === null,
-        managed: run.printerType === "flashForgeAdventurer5M",
+        managed: next ? !!runs.get(next.id)?.canStartRemotely : run.canStartRemotely,
         request: {
           expectedPrinterId: run.printerId,
           expectedPlateVersionId: run.plateVersionId,
@@ -209,6 +212,9 @@ export default function PrintOperatorGroups({
               const release = runTasks.find((task) => task.kind === "releaseBed");
               const inspect = runTasks.find((task) => task.kind === "inspect");
               const canRelease = release?.isReady && release.canAct;
+              const manualStart = runTasks.find(
+                (task) => task.kind === "start" && !run.canStartRemotely,
+              );
               const canInspect =
                 !!run.plateVersionId && inspect?.canAct && (inspect.isReady || canRelease);
               const current =
@@ -226,14 +232,28 @@ export default function PrintOperatorGroups({
                     <Typography variant="body2" sx={{fontWeight: 600}}>
                       {run.printerName} · {run.plateName}
                     </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {current && getTaskStatus(current)}
+                    <Typography
+                      variant="caption"
+                      color={manualStart ? "warning.main" : "text.secondary"}
+                    >
+                      {manualStart
+                        ? "Удалённый запуск недоступен. Проверьте принтер перед ручным запуском."
+                        : current && getTaskStatus(current)}
                     </Typography>
                   </Stack>
                   <Stack
                     direction="row"
                     sx={{gap: 0.5, flexWrap: "wrap", alignItems: "center", minWidth: 0}}
                   >
+                    {manualStart?.canAct && manualStart.isReady && (
+                      <Button
+                        size="small"
+                        disabled={startsPaused}
+                        onClick={() => onAction(manualStart)}
+                      >
+                        Занять стол
+                      </Button>
+                    )}
                     {canInspect && run.outcome === "completed" && (
                       <Button size="small" variant="contained" onClick={() => onAction(inspect)}>
                         {canRelease ? "Освободить стол и принять" : "Принять детали"}

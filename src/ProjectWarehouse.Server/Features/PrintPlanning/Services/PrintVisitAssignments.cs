@@ -15,6 +15,9 @@ internal sealed record PrintVisitAssignments(
     IReadOnlyDictionary<Guid, DateTime> ExistingReleases)
 {
     public PrintVisitMetrics? Metrics { get; init; }
+    public IReadOnlyList<PrintRoundAnchor> Rounds { get; init; } = [];
+    public IReadOnlyDictionary<Guid, DateTime> MissedRemovals { get; init; } = new Dictionary<Guid, DateTime>();
+    public IReadOnlyList<Guid> SkippedRemovals { get; init; } = [];
     public PrintShiftProfile Profile { get; init; } = PrintShiftProfile.Normal;
     public int WalkMinutes { get; init; } = 5;
     public bool ProfileOverride { get; init; }
@@ -87,6 +90,8 @@ internal sealed record PrintVisitAssignments(
 
         void Place(PrintVisitForecast visit, bool isManual)
         {
+            foreach (var printer in visit.ExtraPickups)
+                Release(printer, visit.ServiceEnd);
             var cycles = new List<PrintVisitCycle>();
             foreach (var cycle in visit.Cycles)
             {

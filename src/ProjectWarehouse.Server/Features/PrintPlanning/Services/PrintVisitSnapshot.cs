@@ -128,7 +128,7 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
     }
 
     internal PrintVisitSnapshot ScheduleManual(IReadOnlyList<PrintSchedulePlacement> manual,
-        TimeZoneInfo zone)
+        TimeZoneInfo zone, IReadOnlyList<Guid>? extraPickups = null)
     {
         if (manual.Count == 0)
             return this;
@@ -141,45 +141,84 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
         var beds = Input.OnBeds.ToDictionary();
         var lots = Input.ExpectedParts.ToList();
         var owners = Input.BedRunIds.ToDictionary();
-        foreach (var placement in manual.OrderBy(p => p.Slot?.StartAt ?? DateTime.MaxValue)
-                     .ThenBy(p => p.Input.Run.CreatedAt).ThenBy(p => p.Input.Run.Id))
+        var queue = manual.OrderBy(p => p.Slot?.StartAt ?? DateTime.MaxValue)
+            .ThenBy(p => p.Input.Run.CreatedAt).ThenBy(p => p.Input.Run.Id).ToArray();
+        for (var index = 0; index < queue.Length; index++)
         {
-            var run = placement.Input.Run;
-            var id = run.PrinterId;
-            if (placement.Slot is not { } slot || blocked.Contains(id) || !window.ReadyAt.ContainsKey(id) ||
-                (run.PlateVersionId ?? run.GCodeFileId) is not { } version || !Input.Files.TryGetValue(version, out var file))
+            var placement = queue[index];
+            if (placement.Slot is not { } slot || GetJob(placement) is not { } job)
             {
-                waiting.Add(run.Id);
-                blocked.Add(id);
+                Wait(placement);
                 continue;
             }
             var earliest = slot.StartAt.AddMinutes(-window.WalkMinutes);
             if (!window.AllowUnattendedPrinting && window.Breaks.Any(b =>
                     b.Start >= window.OperatorFreeAt && b.End <= slot.StartAt))
                 ClearOccupied();
-            var simulation = new PrintVisitSimulation(window with
+            var visitWindow = window with
             {
                 OperatorFreeAt = earliest > window.OperatorFreeAt ? earliest : window.OperatorFreeAt
-            });
-            var job = new PrintVisitJob(id, file.Sha256, file.Bytes, Input.PreparationMinutes[id],
-                run.DurationMinutes, version, run.Id);
-            if (simulation.TryAppend([job]) is not { } visit)
+            };
+            var simulation = new PrintVisitSimulation(visitWindow);
+            var group = new List<PrintVisitJob> { job };
+            if (simulation.TryAppend(group) is not { } visit)
             {
-                waiting.Add(run.Id);
-                blocked.Add(id);
+                Wait(placement);
                 continue;
             }
-            visits.Add(visit);
+
+            IReadOnlyList<Guid> extras = [];
+            if (visits.Count == 0 && extraPickups is { Count: > 0 })
+            {
+                var pickupTrial = new PrintVisitSimulation(visitWindow);
+                if (pickupTrial.TryAppend(group, extraTables: extraPickups.Count) is { } withPickup &&
+                    withPickup.NotifyAt == visit.NotifyAt)
+                {
+                    simulation = pickupTrial;
+                    visit = withPickup;
+                    extras = extraPickups;
+                }
+            }
+
+            var first = index;
+            var printers = new HashSet<Guid> { job.PrinterId };
+            while (index + 1 < queue.Length)
+            {
+                var next = queue[index + 1];
+                // Legacy slots account for the earlier tables' service rounds.
+                var roundStart = visit.ArrivalAt.AddMinutes(window.GroupMinutes(group.Count + 1) - window.ServiceMinutes);
+                if (next.Slot is not { } nextSlot || nextSlot.StartAt > roundStart ||
+                    GetJob(next) is not { } candidate || printers.Contains(candidate.PrinterId) ||
+                    window.ReadyAt[candidate.PrinterId] > visit.NotifyAt)
+                    break;
+
+                group.Add(candidate);
+                var trial = new PrintVisitSimulation(visitWindow);
+                if (trial.TryAppend(group, extraTables: extras.Count) is not { } expanded ||
+                    expanded.NotifyAt != visit.NotifyAt)
+                    break;
+
+                simulation = trial;
+                visit = expanded;
+                printers.Add(candidate.PrinterId);
+                index++;
+            }
+
+            visits.Add(visit with { ExtraPickups = extras });
             window = simulation.RemainingWindow();
             if (visit.BeforeBreak is { } pickup)
                 Collect(pickup);
-            Remove(id, visit.ServiceEnd);
-            beds[id] = run.ExpectedOutputs;
-            owners[id] = run.Id;
+            for (var placed = first; placed <= index; placed++)
+            {
+                var run = queue[placed].Input.Run;
+                Remove(run.PrinterId, visit.ServiceEnd);
+                beds[run.PrinterId] = run.ExpectedOutputs;
+                owners[run.PrinterId] = run.Id;
+            }
         }
         if (!window.AllowUnattendedPrinting && visits.Count > 0)
             ClearOccupied();
-        var reservations = visits.Select(v => new PrintSchedulePeriod(v.NotifyAt, v.Cycles.Single().PreparationAt))
+        var reservations = visits.Select(v => new PrintSchedulePeriod(v.NotifyAt, v.Cycles.Max(c => c.PreparationAt)))
             .Concat(pickups.Select(p => new PrintSchedulePeriod(p.NotifyAt, p.ServiceEnd)));
         window = window with
         {
@@ -197,6 +236,22 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
             ManualVisits = [.. ManualVisits, .. visits], ManualPickups = [.. ManualPickups, .. pickups],
             Waiting = [.. Waiting, .. waiting], OpeningBeds = OpeningBeds ?? Input.BedRunIds, DemandRuns = DemandRuns
         };
+
+        PrintVisitJob? GetJob(PrintSchedulePlacement placement)
+        {
+            var run = placement.Input.Run;
+            var id = run.PrinterId;
+            return blocked.Contains(id) || !window.ReadyAt.ContainsKey(id) ||
+                   (run.PlateVersionId ?? run.GCodeFileId) is not { } version || !Input.Files.TryGetValue(version, out var file)
+                ? null
+                : new(id, file.Sha256, file.Bytes, Input.PreparationMinutes[id], run.DurationMinutes, version, run.Id);
+        }
+
+        void Wait(PrintSchedulePlacement placement)
+        {
+            waiting.Add(placement.Input.Run.Id);
+            blocked.Add(placement.Input.Run.PrinterId);
+        }
 
         void ClearOccupied()
         {

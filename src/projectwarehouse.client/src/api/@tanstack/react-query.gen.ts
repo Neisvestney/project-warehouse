@@ -206,6 +206,7 @@ import {
   printSchedulesGetShift,
   printSchedulesPreview,
   printSchedulesPreviewShiftProfile,
+  printSchedulesSkipOptionalVisit,
   printSchedulesUpdateSettings,
   realtimeAcquireLock,
   realtimeHeartbeat,
@@ -909,6 +910,9 @@ import type {
   PrintSchedulesPreviewShiftProfileData,
   PrintSchedulesPreviewShiftProfileError,
   PrintSchedulesPreviewShiftProfileResponse,
+  PrintSchedulesSkipOptionalVisitData,
+  PrintSchedulesSkipOptionalVisitError,
+  PrintSchedulesSkipOptionalVisitResponse,
   PrintSchedulesUpdateSettingsData,
   PrintSchedulesUpdateSettingsError,
   PrintSchedulesUpdateSettingsResponse,
@@ -3778,6 +3782,7 @@ export const printRunsReleaseBedMutation = (
  * Requires `print_planning.confirm_output` or its assigned variant. A repeated identical
  * inspection succeeds without adding stock again. Returns 409 `printOutputAlreadyInspected`
  * for a conflicting repeat. Setting releaseBed also requires edit access to the run if still occupied.
+ * Approving the next start returns 409 printerReadinessUnavailable outside the active shift or for an unsupported printer.
  */
 export const printRunsInspectMutation = (
   options?: Partial<Options<PrintRunsInspectData>>,
@@ -3805,6 +3810,8 @@ export const printRunsInspectMutation = (
 
 /**
  * Release completed group members' beds and confirm their expected good output.
+ *
+ * Each member may return printerReadinessUnavailable if next-start approval is unavailable. Uncheck readiness to confirm output only.
  */
 export const printRunsConfirmGroupMutation = (
   options?: Partial<Options<PrintRunsConfirmGroupData>>,
@@ -3935,6 +3942,33 @@ export const printSchedulesGetOptions = (options: Options<PrintSchedulesGetData>
     },
     queryKey: printSchedulesGetQueryKey(options),
   });
+
+/**
+ * Decline an available recovery window for this warehouse.
+ */
+export const printSchedulesSkipOptionalVisitMutation = (
+  options?: Partial<Options<PrintSchedulesSkipOptionalVisitData>>,
+): UseMutationOptions<
+  PrintSchedulesSkipOptionalVisitResponse,
+  PrintSchedulesSkipOptionalVisitError,
+  Options<PrintSchedulesSkipOptionalVisitData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    PrintSchedulesSkipOptionalVisitResponse,
+    PrintSchedulesSkipOptionalVisitError,
+    Options<PrintSchedulesSkipOptionalVisitData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await printSchedulesSkipOptionalVisit({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
 
 export const printSchedulesGetShiftQueryKey = (options: Options<PrintSchedulesGetShiftData>) =>
   createQueryKey("printSchedulesGetShift", options);

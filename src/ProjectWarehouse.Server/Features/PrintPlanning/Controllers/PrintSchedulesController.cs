@@ -32,6 +32,19 @@ public sealed class PrintSchedulesController(
         return result is null ? NotFound(ErrorCode.WarehouseNotFound, "Warehouse not found.") : Ok(result);
     }
 
+    /// <summary>Decline an available recovery window for this warehouse.</summary>
+    [HttpPost("optional-visits/{visitId}/skip")]
+    [PublishesEntityChanged(AppEntityType.Warehouse, routeKey: "warehouseId")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SkipOptionalVisit(Guid warehouseId, string visitId, CancellationToken ct)
+    {
+        if (AccessError(await Rule.CheckWarehouseAsync(User, AccessLevel.Edit, warehouseId, ct)) is { } denied)
+            return denied;
+        var error = await schedule.SkipOptionalVisitAsync(warehouseId, visitId, User, GetCurrentUserId(), ct);
+        return error is null ? NoContent() : Problem(error);
+    }
+
     /// <summary>Compare the initial and current plans with starts and placed output for a warehouse date.</summary>
     [HttpGet("shifts/{date}")]
     [ProducesResponseType<PrintShiftSummary>(StatusCodes.Status200OK)]

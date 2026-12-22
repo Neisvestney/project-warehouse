@@ -18,6 +18,7 @@ internal sealed record PrintVisitInput(PrintVisitWindow Window,
 {
     internal IReadOnlyDictionary<Guid, IReadOnlyList<PrintPartQuantityDto>> OnBeds { get; init; } =
         new Dictionary<Guid, IReadOnlyList<PrintPartQuantityDto>>();
+    internal DateTime? NextShiftStart { get; init; }
     internal PrintDemandService.ScheduleSource? DemandSource { get; init; }
     internal IReadOnlyList<PrintPartSupply> ExpectedParts { get; init; } = [];
     internal IReadOnlyDictionary<Guid, Guid> BedRunIds { get; init; } = new Dictionary<Guid, Guid>();
@@ -38,6 +39,7 @@ internal sealed record PrintVisitPlan(IReadOnlyList<PrintVisitForecast> Visits,
 
 internal sealed class PrintVisitPlanner(PrintVisitInput input)
 {
+    private const decimal RetainedVisitValue = 5m;
     internal IReadOnlyDictionary<Guid, long> OpeningKits { get; } = PrintVisitMix.OpeningKits(input);
     private readonly Dictionary<Guid, PrintVersionCandidate> versions = input.Versions
         .Where(v => input.Files.ContainsKey(v.Id))
@@ -72,16 +74,16 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
     {
         var window = input.Window;
         if (pending.Count == 0 || now < window.Shift.Start || now >= window.Shift.End ||
-            now < window.OperatorFreeAt || pending[0].Cycles.Count == 0 ||
-            pending[0].Cycles.Any(c => !confirmedReady.Contains(c.Job.PrinterId) ||
-                !window.ReadyAt.ContainsKey(c.Job.PrinterId)))
+            now < window.OperatorFreeAt)
             return null;
 
-        var jobs = Refresh(pending[0]);
+        var (ready, deferred) = SplitFirst(pending, id => confirmedReady.Contains(id) &&
+            window.ReadyAt.TryGetValue(id, out var time) && time <= now);
+        var jobs = Refresh(ready);
         var simulation = new PrintVisitSimulation(window with { OperatorFreeAt = now });
-        if (jobs is null || simulation.TryAppend(jobs, now, alreadyPresent: true) is not { } started)
+        if (jobs is not { Length: > 0 } || simulation.TryAppend(jobs, now, alreadyPresent: true) is not { } started)
             return null;
-        return Search(simulation.RemainingWindow(), started, pending.Skip(1).ToArray());
+        return Search(simulation.RemainingWindow(), started, deferred);
     }
 
     internal PrintVisitPlan? ChangeEnd(IReadOnlyList<PrintVisitForecast> pending, bool firstCalled,
@@ -109,13 +111,34 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
         if (pending.Count == 0)
             return null;
 
-        var simulation = new PrintVisitSimulation(input.Window);
-        var first = pending.First();
-        var jobs = Refresh(first);
-        if (jobs is null || simulation.TryAppend(jobs, first.NotifyAt,
-                alreadyPresent: first.ArrivalAt == first.NotifyAt, resumeCalled: true) is not { } locked)
+        var window = input.Window;
+        var first = pending[0];
+        var (ready, deferred) = SplitFirst(pending, id => window.ReadyAt.TryGetValue(id, out var time) &&
+            (time <= first.NotifyAt || !window.OccupiedBeds.Contains(id) &&
+                window.BedReleaseReadyAt.GetValueOrDefault(id) == time));
+        var simulation = new PrintVisitSimulation(window);
+        var jobs = Refresh(ready);
+        if (jobs is not { Length: > 0 } || simulation.TryAppend(jobs, ready.NotifyAt,
+                alreadyPresent: ready.ArrivalAt == ready.NotifyAt, resumeCalled: true) is not { } locked)
             return null;
-        return Search(simulation.RemainingWindow(), locked, pending.Skip(1).ToArray());
+        return Search(simulation.RemainingWindow(), locked, deferred);
+    }
+
+    private (PrintVisitForecast Ready, PrintVisitForecast[] Deferred) SplitFirst(
+        IReadOnlyList<PrintVisitForecast> pending, Func<Guid, bool> isReady)
+    {
+        var first = pending[0];
+        var ready = new List<PrintVisitCycle>();
+        var deferred = new List<PrintVisitCycle>();
+        foreach (var cycle in first.Cycles)
+            (isReady(cycle.Job.PrinterId) ? ready : deferred).Add(cycle);
+        var rest = pending.Skip(1).ToList();
+        if (deferred.Count > 0)
+        {
+            var notify = deferred.Min(c => input.Window.ReadyAt.GetValueOrDefault(c.Job.PrinterId, DateTime.MaxValue));
+            rest.Add(first with { NotifyAt = notify > first.NotifyAt ? notify : first.NotifyAt, Cycles = deferred });
+        }
+        return (first with { Cycles = ready }, rest.OrderBy(visit => visit.NotifyAt).ToArray());
     }
 
     internal PrintVisitPlan? ReplanAroundConflict(IReadOnlyList<PrintVisitForecast> pending)
@@ -203,17 +226,36 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
             var replay = new PrintVisitSimulation(window);
             var kept = best.Visits.ToList();
             var allowed = pool.CountBy(v => (v.Id, v.MixCatalogItemId)).ToDictionary();
+            var queue = new PriorityQueue<PrintVisitJob[], (DateTime NotifyAt, int Order)>();
+            var order = 0;
             foreach (var visit in pending)
+                if (Refresh(visit) is { } jobs)
+                    queue.Enqueue(jobs, (visit.NotifyAt, order++));
+            while (queue.TryDequeue(out var group, out var time))
             {
-                var jobs = Refresh(visit);
-                if (jobs is null || jobs.Any(job => !allowed.ContainsKey((job.VersionId, job.MixCatalogItemId)) ||
-                        --allowed[(job.VersionId, job.MixCatalogItemId)] < 0)
-                    || replay.TryAppend(jobs) is not { } next)
-                    break;
+                var target = time.NotifyAt > replay.AvailableAt ? time.NotifyAt : replay.AvailableAt;
+                var available = group.Where(job => replay.ReadyAt(job.PrinterId) <= target).ToArray();
+                if (available.Length < group.Length)
+                {
+                    var delayed = group.Where(job => replay.ReadyAt(job.PrinterId) > target).ToArray();
+                    var nextReady = delayed.Min(job => replay.ReadyAt(job.PrinterId));
+                    if (nextReady < window.Shift.End)
+                        queue.Enqueue(delayed, (nextReady, order++));
+                }
+                if (available.Length == 0)
+                    continue;
+                var required = available.CountBy(job => (job.VersionId, job.MixCatalogItemId)).ToArray();
+                if (required.Any(row => allowed.GetValueOrDefault(row.Key) < row.Value))
+                    continue;
+                var next = replay.TryAppend(available, notBefore: target) ?? replay.TryAppend(available);
+                if (next is null)
+                    continue;
+                foreach (var row in required)
+                    allowed[row.Key] -= row.Value;
                 kept.Add(next);
             }
             var existing = Evaluate(kept);
-            if (Better(existing, best))
+            if (Better(existing, best, pending))
                 best = existing;
         }
         for (var count = pool.Count; count > 0; count--)
@@ -222,17 +264,74 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
             var day = Math.Max(0, count - printers);
             if (sorted.Take(day).Sum(v => (long)v.DurationMinutes) > minutes * printers)
                 continue;
-            if (demand is null && UpperBound([.. sorted, .. fixedJobs]) <= best.Score)
+            if (demand is null && UpperBound([.. sorted, .. fixedJobs]) + pending.Count * RetainedVisitValue < best.Score)
                 break;
             if (priority.Count > 0)
                 sorted = pool.Take(count).ToArray();
             else
                 Array.Reverse(sorted, day, count - day);
-            var candidate = Optimize(window, locked, sorted, printers);
-            if (candidate is not null && (Better(candidate, best) || best.Visits.Count == 0 && best.Pickup is null))
+            var candidate = Optimize(window, locked, sorted, printers, pending);
+            if (candidate is not null && (Better(candidate, best, pending) || best.Visits.Count == 0 && best.Pickup is null))
                 best = candidate;
         }
+        best = PolishTiming(window, locked, best, pending);
+        best = AdvanceLastVisit(window, locked, best);
         return CompactOpeningVisits(window, locked, best);
+    }
+
+    internal PrintVisitPlan AdvanceLastVisit(PrintVisitWindow window, PrintVisitForecast? locked, PrintVisitPlan plan)
+    {
+        var visits = plan.Visits;
+        if (!window.AllowUnattendedPrinting || visits.Count < (locked is null ? 2 : 3) || plan.Pickup is not null)
+            return plan;
+
+        var day = visits[^2];
+        var last = visits[^1];
+        var night = last.Cycles.ToDictionary(c => c.Job.PrinterId, c => c.Job);
+        var finishes = last.Cycles.ToDictionary(c => c.Job.PrinterId, c => c.FinishedAt);
+        var swaps = new Dictionary<Guid, PrintVisitJob>();
+        var best = plan;
+        var idle = Idle(day, last);
+        foreach (var cycle in day.Cycles.OrderByDescending(c => c.FinishedAt))
+        {
+            var job = cycle.Job;
+            if (!night.TryGetValue(job.PrinterId, out var shorter))
+                continue;
+            if (shorter.DurationMinutes >= job.DurationMinutes)
+                break;
+            swaps.Add(job.PrinterId, job);
+            var simulation = new PrintVisitSimulation(window);
+            for (var i = locked is null ? 0 : 1; i < visits.Count - 2; i++)
+                if (simulation.TryAppend(visits[i].Cycles.Select(c => c.Job).ToArray(),
+                        notBefore: visits[i].NotifyAt) is not { } replay || replay.NotifyAt != visits[i].NotifyAt)
+                    return best;
+            var earlier = simulation.TryAppend(day.Cycles.Select(c => swaps.ContainsKey(c.Job.PrinterId)
+                ? night[c.Job.PrinterId] : c.Job).ToArray(), notBefore: day.NotifyAt);
+            if (earlier is null || earlier.NotifyAt != day.NotifyAt)
+                continue;
+            var final = simulation.TryAppend(last.Cycles.Select(c => swaps.GetValueOrDefault(c.Job.PrinterId, c.Job)).ToArray());
+            if (final is null || final.NotifyAt >= best.Visits[^1].NotifyAt || Idle(earlier, final) >= idle)
+                continue;
+            if (final.Cycles.Any(c => c.FinishedAt > finishes[c.Job.PrinterId] &&
+                    c.FinishedAt > (input.NextShiftStart ?? window.Shift.End)))
+                continue;
+            var candidate = Evaluate([.. visits.Take(visits.Count - 2), earlier, final]);
+            if (candidate.Pickup is not null || candidate.LaborMinutes > plan.LaborMinutes ||
+                candidate.Slack < plan.Slack || !SameCounts(candidate.ProjectedKits, plan.ProjectedKits) ||
+                !SameCounts(candidate.LeftoverParts, plan.LeftoverParts))
+                continue;
+            if (plan.DemandCoverage is { } previous && candidate.DemandCoverage is { } next &&
+                (next.AllocatedUnits < previous.AllocatedUnits ||
+                 previous.HandledInShift.Any(p => next.HandledInShift.GetValueOrDefault(p.Key) < p.Value) ||
+                 previous.Projected.Any(p => next.Projected.GetValueOrDefault(p.Key) < p.Value)))
+                continue;
+            best = candidate;
+            idle = Idle(earlier, final);
+        }
+        return best;
+
+        long Idle(PrintVisitForecast first, PrintVisitForecast second) =>
+            first.Cycles.Where(c => night.ContainsKey(c.Job.PrinterId)).Sum(c => (second.NotifyAt - c.FinishedAt).Ticks);
     }
 
     private PrintVisitPlan CompactOpeningVisits(PrintVisitWindow window, PrintVisitForecast? locked, PrintVisitPlan plan)
@@ -304,7 +403,7 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
                         return null;
                     jobs.Add(job with { PrinterId = id, PreparationMinutes = input.PreparationMinutes[id] });
                 }
-                if (simulation.TryAppend(jobs) is not { } next || next.NotifyAt != visit.NotifyAt ||
+                if (simulation.TryAppend(jobs, notBefore: visit.NotifyAt) is not { } next || next.NotifyAt != visit.NotifyAt ||
                     next.ServiceEnd != visit.ServiceEnd || !SamePickup(next.BeforeBreak, visit.BeforeBreak) ||
                     !next.Cycles.Zip(visit.Cycles).All(pair => pair.First == pair.Second with { Job = pair.First.Job }))
                     return null;
@@ -324,11 +423,13 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
             right is not null && left.NotifyAt == right.NotifyAt && left.ServiceEnd == right.ServiceEnd &&
             left.Printers.Count == right.Printers.Count;
 
-        static bool SameCounts(IReadOnlyDictionary<Guid, long> left, IReadOnlyDictionary<Guid, long> right) =>
-            left.Count == right.Count && left.All(row => right.TryGetValue(row.Key, out var value) && row.Value == value);
     }
 
-    private bool Better(PrintVisitPlan candidate, PrintVisitPlan current)
+    private static bool SameCounts(IReadOnlyDictionary<Guid, long> left, IReadOnlyDictionary<Guid, long> right) =>
+        left.Count == right.Count && left.All(row => right.TryGetValue(row.Key, out var value) && row.Value == value);
+
+    private bool Better(PrintVisitPlan candidate, PrintVisitPlan current,
+        IReadOnlyList<PrintVisitForecast>? pending = null)
     {
         if (candidate.DemandCoverage is { } next && current.DemandCoverage is { } previous)
         {
@@ -350,11 +451,103 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
             if (next.AllocatedUnits != previous.AllocatedUnits)
                 return next.AllocatedUnits > previous.AllocatedUnits;
         }
-        return candidate.Score > current.Score;
+        var comparison = candidate.Score - current.Score;
+        if (pending is { Count: > 0 })
+        {
+            var retained = RetainedTimes(candidate.Visits, pending) - RetainedTimes(current.Visits, pending);
+            if (retained != 0)
+            {
+                if (comparison == 0 || SameCounts(candidate.RemovedKits, current.RemovedKits) &&
+                    SameCounts(candidate.ProjectedKits, current.ProjectedKits) &&
+                    SameCounts(candidate.RemovedParts, current.RemovedParts) &&
+                    SameCounts(candidate.LeftoverParts, current.LeftoverParts))
+                {
+                    var adjusted = comparison + retained * RetainedVisitValue;
+                    return adjusted == 0 ? retained > 0 : adjusted > 0;
+                }
+            }
+        }
+        if (comparison != 0)
+            return comparison > 0;
+        return CadenceDeviation(candidate.Visits) < CadenceDeviation(current.Visits);
+    }
+
+    private static int RetainedTimes(IReadOnlyList<PrintVisitForecast> visits, IReadOnlyList<PrintVisitForecast> pending)
+    {
+        var index = 0;
+        var retained = 0;
+        foreach (var visit in visits)
+        {
+            while (index < pending.Count && pending[index].NotifyAt < visit.NotifyAt)
+                index++;
+            if (index < pending.Count && pending[index].NotifyAt == visit.NotifyAt)
+            {
+                retained++;
+                index++;
+            }
+        }
+        return retained;
+    }
+
+    internal static double CadenceDeviation(IReadOnlyList<PrintVisitForecast> visits)
+    {
+        if (visits.Count < 3)
+            return 0;
+        var target = (visits[^1].NotifyAt - visits[0].NotifyAt).TotalMinutes / (visits.Count - 1);
+        var deviation = 0d;
+        for (var index = 1; index < visits.Count; index++)
+            deviation += Math.Abs((visits[index].NotifyAt - visits[index - 1].NotifyAt).TotalMinutes - target);
+        return deviation / (visits.Count - 1);
+    }
+
+    private PrintVisitPlan PolishTiming(PrintVisitWindow window, PrintVisitForecast? locked,
+        PrintVisitPlan plan, IReadOnlyList<PrintVisitForecast> pending)
+    {
+        if (CadenceDeviation(plan.Visits) == 0)
+            return plan;
+
+        var savedTimes = pending.Select(visit => visit.NotifyAt).ToHashSet();
+        for (var index = 1; index < plan.Visits.Count - 1; index++)
+        {
+            var current = plan.Visits[index].NotifyAt;
+            if (savedTimes.Contains(current))
+                continue;
+            var previous = plan.Visits[index - 1].NotifyAt;
+            var next = plan.Visits[index + 1].NotifyAt;
+            var change = previous + (next - previous) / 2 - current;
+            while (change.Duration() >= TimeSpan.FromMinutes(1))
+            {
+                var adjusted = MoveVisit(index, current + change);
+                if (adjusted is not null && Better(adjusted, plan, pending))
+                {
+                    plan = adjusted;
+                    break;
+                }
+                change /= 2;
+            }
+        }
+        return plan;
+
+        PrintVisitPlan? MoveVisit(int moved, DateTime target)
+        {
+            var prefix = locked is null ? 0 : 1;
+            var simulation = new PrintVisitSimulation(window);
+            var visits = plan.Visits.Take(prefix).ToList();
+            for (var index = prefix; index < plan.Visits.Count; index++)
+            {
+                var old = plan.Visits[index];
+                var preferred = index == moved ? target : old.NotifyAt;
+                var visit = simulation.TryAppend(old.Cycles.Select(c => c.Job).ToArray(), notBefore: preferred);
+                if (visit is null || index != moved && visit.NotifyAt != preferred)
+                    return null;
+                visits.Add(visit);
+            }
+            return Evaluate(visits);
+        }
     }
 
     private PrintVisitPlan? Optimize(PrintVisitWindow window, PrintVisitForecast? locked,
-        PrintVersionCandidate[] sorted, int printers)
+        PrintVersionCandidate[] sorted, int printers, IReadOnlyList<PrintVisitForecast> pending)
     {
         var count = sorted.Length;
         var random = new Random(count);
@@ -453,7 +646,7 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
             if (locked is not null)
                 visits.Insert(0, locked);
             var plan = Evaluate(visits);
-            if (local is not null && !Better(plan, local))
+            if (local is not null && !Better(plan, local, pending))
                 return;
             local = plan;
             order = jobs;

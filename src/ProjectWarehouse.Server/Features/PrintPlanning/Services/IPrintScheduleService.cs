@@ -9,6 +9,8 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 public interface IPrintScheduleService
 {
     Task<PrintScheduleBoard?> GetAsync(Guid warehouseId, ClaimsPrincipal user, CancellationToken ct);
+    Task<AppProblemDetails?> SkipOptionalVisitAsync(Guid warehouseId, string visitId,
+        ClaimsPrincipal user, Guid? authorId, CancellationToken ct);
     Task<PrintShiftSummary?> GetShiftAsync(Guid warehouseId, DateOnly date, ClaimsPrincipal user, CancellationToken ct);
     Task<(PrintShiftProfilePreview? Value, AppProblemDetails? Error)> PreviewShiftProfileAsync(
         Guid warehouseId, DateOnly date, PreviewPrintShiftProfileRequest request, CancellationToken ct);

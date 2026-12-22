@@ -595,6 +595,9 @@ import type {
   PrintSchedulesPreviewShiftProfileData,
   PrintSchedulesPreviewShiftProfileErrors,
   PrintSchedulesPreviewShiftProfileResponses,
+  PrintSchedulesSkipOptionalVisitData,
+  PrintSchedulesSkipOptionalVisitErrors,
+  PrintSchedulesSkipOptionalVisitResponses,
   PrintSchedulesUpdateSettingsData,
   PrintSchedulesUpdateSettingsErrors,
   PrintSchedulesUpdateSettingsResponses,
@@ -2163,6 +2166,7 @@ export const printRunsReleaseBed = <ThrowOnError extends boolean = false>(
  * Requires `print_planning.confirm_output` or its assigned variant. A repeated identical
  * inspection succeeds without adding stock again. Returns 409 `printOutputAlreadyInspected`
  * for a conflicting repeat. Setting releaseBed also requires edit access to the run if still occupied.
+ * Approving the next start returns 409 printerReadinessUnavailable outside the active shift or for an unsupported printer.
  */
 export const printRunsInspect = <ThrowOnError extends boolean = false>(
   options: Options<PrintRunsInspectData, ThrowOnError>,
@@ -2178,6 +2182,8 @@ export const printRunsInspect = <ThrowOnError extends boolean = false>(
 
 /**
  * Release completed group members' beds and confirm their expected good output.
+ *
+ * Each member may return printerReadinessUnavailable if next-start approval is unavailable. Uncheck readiness to confirm output only.
  */
 export const printRunsConfirmGroup = <ThrowOnError extends boolean = false>(
   options: Options<PrintRunsConfirmGroupData, ThrowOnError>,
@@ -2256,6 +2262,22 @@ export const printSchedulesGet = <ThrowOnError extends boolean = false>(
   (options.client ?? client).get<PrintSchedulesGetResponses, PrintSchedulesGetErrors, ThrowOnError>(
     {url: "/api/print-planning/schedule/{warehouseId}", ...options},
   );
+
+/**
+ * Decline an available recovery window for this warehouse.
+ */
+export const printSchedulesSkipOptionalVisit = <ThrowOnError extends boolean = false>(
+  options: Options<PrintSchedulesSkipOptionalVisitData, ThrowOnError>,
+): RequestResult<
+  PrintSchedulesSkipOptionalVisitResponses,
+  PrintSchedulesSkipOptionalVisitErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PrintSchedulesSkipOptionalVisitResponses,
+    PrintSchedulesSkipOptionalVisitErrors,
+    ThrowOnError
+  >({url: "/api/print-planning/schedule/{warehouseId}/optional-visits/{visitId}/skip", ...options});
 
 /**
  * Compare the initial and current plans with starts and placed output for a warehouse date.

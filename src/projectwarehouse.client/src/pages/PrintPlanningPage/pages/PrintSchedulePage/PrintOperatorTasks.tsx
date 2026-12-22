@@ -1,25 +1,18 @@
-import {
-  Box,
-  Button,
-  Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  FormControlLabel,
-  Stack,
-  Switch,
-  Typography,
-  useMediaQuery,
-} from "@mui/material";
+import {Button, Chip, FormControlLabel, Stack, Switch, Typography} from "@mui/material";
+import {useMutation, useQueryClient} from "@tanstack/react-query";
 import {useEffect, useRef, useState} from "react";
 import {Link} from "react-router";
 import {useSnackbar} from "notistack";
+import {
+  printSchedulesGetQueryKey,
+  printSchedulesSkipOptionalVisitMutation,
+} from "@/api/@tanstack/react-query.gen";
 import type {PrintOperatorTask, PrintOperatorTaskKind, PrintScheduleBoard} from "@/api/types.gen";
 import {formatDateOnly} from "@/utils/dateOnly";
-import {useBackClosable} from "@/hooks/useBackClosable";
+import {extractErrorMessage} from "@/utils/errorUtils";
 import PrintOperatorGroups from "./PrintOperatorGroups";
 import PrintPrinterReadiness from "./PrintPrinterReadiness";
+import PrintVisitPlan from "./PrintVisitPlan";
 import PrintVisitStart from "./PrintVisitStart";
 import {issueLabels, scheduleDateTime} from "./scheduleTime";
 
@@ -44,22 +37,16 @@ const futureConditions: Partial<Record<PrintOperatorTaskKind, string>> = {
 type Props = {
   board: PrintScheduleBoard;
   warehouseId: string;
+  canEdit: boolean;
   startsPaused: boolean;
   onAction: (task: PrintOperatorTask, manual?: boolean) => void;
   onRefresh: () => Promise<unknown>;
 };
 
-type RoundAction = {time: number; kind: PrintOperatorTaskKind; tasks: PrintOperatorTask[]};
-
-const roundDelay = new Intl.NumberFormat("ru-RU", {
-  style: "unit",
-  unit: "minute",
-  unitDisplay: "short",
-});
-
 export default function PrintOperatorTasks({
   board,
   warehouseId,
+  canEdit,
   startsPaused,
   onAction,
   onRefresh,
@@ -67,14 +54,48 @@ export default function PrintOperatorTasks({
   const [now, setNow] = useState(Date.now);
   const [sound, setSound] = useState(false);
   const [desktop, setDesktop] = useState(false);
-  const [showShiftRounds, setShowShiftRounds] = useState(false);
-  useBackClosable(showShiftRounds, () => setShowShiftRounds(false));
-  const isPhone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
+  const client = useQueryClient();
   const audio = useRef<AudioContext | null>(null);
-  const checkedAt = useRef(now);
-  const readyReleases = useRef<Set<string> | null>(null);
-  const readyGroups = useRef<Set<string> | null>(null);
+  const announcedMain = useRef(new Set<string>());
+  const announcedOptional = useRef(new Set<string>());
+  const announcedUrgent = useRef(new Set<string>());
   const {enqueueSnackbar} = useSnackbar();
+  const skip = useMutation({
+    ...printSchedulesSkipOptionalVisitMutation(),
+    meta: {suppressGlobalError: true},
+    onSuccess: async (_, {path: {warehouseId, visitId}}) => {
+      const queryKey = printSchedulesGetQueryKey({path: {warehouseId}});
+      await client.cancelQueries({queryKey, exact: true});
+      client.setQueryData<PrintScheduleBoard>(
+        queryKey,
+        (current) =>
+          current && {
+            ...current,
+            optionalVisits: current.optionalVisits.filter(({id}) => id !== visitId),
+          },
+      );
+      enqueueSnackbar("Дополнительный обход пропущен", {variant: "success"});
+    },
+    onError: (error) => {
+      if (error.status === 409)
+        enqueueSnackbar("Дополнительный обход уже недоступен", {variant: "warning"});
+      else enqueueSnackbar(extractErrorMessage(error), {variant: "error"});
+    },
+    onSettled: async () => {
+      await onRefresh();
+    },
+  });
+
+  const next = board.mainVisits.find(({completed}) => !completed);
+  const readyMainTasks =
+    next && Date.parse(next.plannedAt) <= now
+      ? board.tasks.filter((task) => canActInVisit(task, next, startsPaused))
+      : [];
+  const optional = board.optionalVisits.filter(({latestAt}) => now < Date.parse(latestAt));
+  const urgent = board.tasks.filter((task) => isUrgentTask(task, now));
+  const releaseTasks = new Map(
+    board.tasks.filter(({kind}) => kind === "releaseBed").map((task) => [task.id, task]),
+  );
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -82,55 +103,48 @@ export default function PrintOperatorTasks({
   }, []);
 
   useEffect(() => {
-    const old = checkedAt.current;
-    checkedAt.current = now;
-    const previousReadyReleases = readyReleases.current;
-    const nextReadyReleases = new Set<string>();
-    const groups = new Map<string, Set<string>>();
-    for (const task of board.tasks) {
+    const messages: string[] = [];
+    for (const visit of board.mainVisits) {
       if (
-        !task.groupId ||
-        !task.isGroupReady ||
-        !task.canAct ||
-        !task.isReady ||
-        task.kind !== "releaseBed"
+        visit.completed ||
+        Date.parse(visit.plannedAt) > now ||
+        announcedMain.current.has(visit.id)
       )
         continue;
-      const subjects = groups.get(task.groupId) ?? new Set<string>();
-      subjects.add(task.subject);
-      groups.set(task.groupId, subjects);
+      if (!board.tasks.some((task) => canActInVisit(task, visit, startsPaused))) continue;
+      announcedMain.current.add(visit.id);
+      messages.push("Наступило время основного обхода");
     }
-    const newlyReady = [...groups].flatMap(([id, subjects]) =>
-      readyGroups.current && !readyGroups.current.has(id) ? [...subjects] : [],
-    );
-    readyGroups.current = new Set(groups.keys());
-    const due = board.tasks.filter((task) => {
-      if (!task.canAct || !isRoundTask(task)) return false;
-      if (task.groupId && task.kind === "releaseBed") return false;
-      const time = task.expectedAt ? Date.parse(task.expectedAt) : null;
-      const scheduledNow = time !== null && time > old && time <= now;
-      if (task.kind === "releaseBed") {
-        if (!task.isReady) return false;
-        nextReadyReleases.add(task.id);
-        return (
-          scheduledNow ||
-          ((time === null || time <= now) &&
-            previousReadyReleases !== null &&
-            !previousReadyReleases.has(task.id))
-        );
-      }
-      return scheduledNow;
-    });
-    readyReleases.current = nextReadyReleases;
-    const messages = due.map((task) => `${taskLabels[task.kind]}: ${task.subject}`);
-    if (newlyReady.length > 0)
-      messages.push(`Готовы к обходу: ${[...new Set(newlyReady)].join(", ")}`);
+    for (const visit of board.optionalVisits) {
+      if (
+        announcedOptional.current.has(visit.id) ||
+        now < Date.parse(visit.earliestAt) ||
+        now >= Date.parse(visit.latestAt)
+      )
+        continue;
+      if (
+        !board.tasks.some(
+          (task) =>
+            task.kind === "releaseBed" && canRelease(task) && visit.runIds.includes(task.id),
+        )
+      )
+        continue;
+      announcedOptional.current.add(visit.id);
+      messages.push(`Доступен дополнительный обход. ${visit.reason}`);
+    }
+    for (const task of board.tasks) {
+      if (!isUrgentTask(task, now)) continue;
+      const key = `${task.kind}:${task.id}`;
+      if (announcedUrgent.current.has(key)) continue;
+      announcedUrgent.current.add(key);
+      messages.push(`Срочная задача: ${taskLabels[task.kind]} · ${task.subject}`);
+    }
     if (messages.length === 0) return;
     const message = messages.join(" · ");
-    enqueueSnackbar(`Обход: ${message}`, {variant: "info"});
+    enqueueSnackbar(message, {variant: "info"});
     if (desktop && Notification.permission === "granted") {
       try {
-        new Notification("Обход 3D-печати", {body: message});
+        new Notification("3D-печать", {body: message});
       } catch {
         // The in-app alert is available on browsers without a notification constructor.
       }
@@ -146,7 +160,16 @@ export default function PrintOperatorTasks({
       tone.start(at);
       tone.stop(at + 0.3);
     }
-  }, [board.tasks, desktop, enqueueSnackbar, now, sound]);
+  }, [
+    board.mainVisits,
+    board.tasks,
+    desktop,
+    enqueueSnackbar,
+    now,
+    board.optionalVisits,
+    sound,
+    startsPaused,
+  ]);
 
   useEffect(
     () => () => {
@@ -169,125 +192,119 @@ export default function PrintOperatorTasks({
     }
     return Number(rightCurrent) - Number(leftCurrent);
   });
-  const scheduled = board.tasks
-    .flatMap((task) =>
-      task.expectedAt && isRoundTask(task) ? [{task, time: Date.parse(task.expectedAt)}] : [],
-    )
-    .sort((left, right) => left.time - right.time);
-  const nextAt = scheduled.find(({task, time}) => task.canAct && time > now)?.time;
-  const seconds = nextAt === undefined ? 0 : Math.ceil((nextAt - now) / 1000);
-  const countdown = `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  const shift = getRoundShift(board, now);
-  const shiftRounds = shift ? buildShiftRounds(board, scheduled, shift) : [];
   const printers = new Map(board.runs.map(({run}) => [run.id, run.printerName]));
-  const clock = new Intl.DateTimeFormat("ru-RU", {
-    timeZone: board.timeZoneId,
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const printerNames = new Map(board.printers.map(({id, name}) => [id, name]));
+  function renderTask(task: PrintOperatorTask) {
+    const issues = task.kind === "start" ? issuesByRun.get(task.id) : undefined;
+    const overdue = issues?.includes("startOverdue");
+    const blockers = issues
+      ?.filter((issue) => issue !== "startOverdue")
+      .map((issue) => issueLabels[issue])
+      .join(" · ");
+    const expected = task.expectedAt && format.format(new Date(task.expectedAt));
+    const earlyStart =
+      task.kind === "start" && task.expectedAt && Date.parse(task.expectedAt) > now;
+    const printerError = task.kind === "reconcileRun" && printerErrors.has(task.id);
+    const demand = task.demandId ? demandsById.get(task.demandId) : undefined;
+    const href =
+      task.kind === "assemble"
+        ? `/print-planning/output?warehouseId=${warehouseId}&tab=assembly&catalogItemId=${task.id}&assemblyTask=${task.demandId ?? task.id}`
+        : task.kind === "finishReceipt"
+          ? `/operations/receipts/${task.id}`
+          : null;
+    return (
+      <Stack
+        key={`${task.kind}:${task.demandId ?? task.id}`}
+        direction="row"
+        sx={{gap: 1, alignItems: "center", justifyContent: "space-between"}}
+      >
+        <Stack spacing={0.25} sx={{minWidth: 0, overflowWrap: "anywhere"}}>
+          <Typography variant="body2" color={task.isReady ? "text.primary" : "text.secondary"}>
+            {taskLabels[task.kind]}
+            {task.kind === "inspect" &&
+              printers.get(task.id) &&
+              ` с ${printers.get(task.id)}`} · {task.subject}
+          </Typography>
+          {demand && (
+            <Typography
+              variant="caption"
+              color={demand.priority === "urgent" ? "warning.main" : "text.secondary"}
+            >
+              {demand.priority === "urgent" ? "Срочная потребность" : "Обычная потребность"} · срок{" "}
+              {formatDateOnly(demand.dueDate)}
+            </Typography>
+          )}
+          {overdue && (
+            <Typography variant="caption" color="warning.main">
+              {issueLabels.startOverdue} · {expected}
+            </Typography>
+          )}
+          <Typography variant="caption" color={printerError ? "error.main" : "text.secondary"}>
+            {task.kind === "start" && task.isReady && startsPaused
+              ? "Запуск после пересчёта"
+              : printerError
+                ? "Ошибка принтера"
+                : task.isReady
+                  ? task.quantity
+                    ? `Доступно к сборке: ${task.quantity}`
+                    : earlyStart
+                      ? task.isOutsideWarehouseHours
+                        ? `Запуск вне графика склада · по плану ${expected}`
+                        : `Можно запустить раньше · по плану ${expected}`
+                      : task.kind === "recordOutcome" && expected
+                        ? `Ожидаемое окончание · ${expected}`
+                        : "Можно выполнить"
+                  : [!overdue && expected, blockers || futureConditions[task.kind]]
+                      .filter(Boolean)
+                      .join(" · ")}
+          </Typography>
+        </Stack>
+        {task.isReady && task.canAct ? (
+          href ? (
+            <Button component={Link} to={href} size="small">
+              Открыть
+            </Button>
+          ) : (
+            <Button
+              size="small"
+              disabled={task.kind === "start" && startsPaused}
+              onClick={() => onAction(task)}
+            >
+              {task.kind === "reconcileRun" ? "Сверить" : "Выполнить"}
+            </Button>
+          )
+        ) : (
+          <Chip size="small" label={task.isReady ? "Только просмотр" : "Ожидание"} />
+        )}
+      </Stack>
+    );
+  }
 
   return (
     <Stack spacing={2} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
       <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
         <Typography variant="h6" sx={{flexGrow: 1}}>
-          Следующий обход
+          Следующий основной обход
         </Typography>
         <PrintVisitStart
           board={board}
+          visit={next}
           warehouseId={warehouseId}
           now={now}
           startsPaused={startsPaused}
           onRefresh={onRefresh}
         />
-        <Button size="small" aria-haspopup="dialog" onClick={() => setShowShiftRounds(true)}>
-          Все обходы смены
-        </Button>
       </Stack>
-      {nextAt !== undefined ? (
-        <Stack direction="row" sx={{alignItems: "center", flexWrap: "wrap", gap: 1.5}}>
-          <Typography variant="h5" color="primary" sx={{fontVariantNumeric: "tabular-nums"}}>
-            {countdown}
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {format.format(nextAt)}
-          </Typography>
+      <PrintVisitPlan board={board} next={next} now={now} />
+      {readyMainTasks.length > 0 && (
+        <Stack direction="row" sx={{gap: 0.5, flexWrap: "wrap"}}>
+          {readyMainTasks.map((task) => (
+            <Button key={`${task.kind}:${task.id}`} size="small" onClick={() => onAction(task)}>
+              {taskLabels[task.kind]} · {printers.get(task.id) ?? task.subject}
+            </Button>
+          ))}
         </Stack>
-      ) : (
-        <Typography color="text.secondary">Будущих обходов нет</Typography>
       )}
-      <Dialog
-        open={showShiftRounds}
-        onClose={() => setShowShiftRounds(false)}
-        fullWidth
-        maxWidth="sm"
-        fullScreen={isPhone}
-      >
-        <DialogTitle>Все обходы смены</DialogTitle>
-        <DialogContent dividers>
-          <Stack spacing={1.5}>
-            {shift ? (
-              <>
-                <Typography variant="body2" color="text.secondary">
-                  {format.formatRange(shift.start, shift.end)}
-                </Typography>
-                {shiftRounds.length === 0 && (
-                  <Typography>На смену обходы не запланированы</Typography>
-                )}
-                {shiftRounds.map(([time, actions]) => {
-                  const ordered = [...actions.values()].sort((a, b) => a.time - b.time);
-                  const next = ordered.some((action) => action.time === nextAt);
-                  return (
-                    <Box
-                      key={time}
-                      aria-current={next ? "step" : undefined}
-                      sx={{borderLeft: 3, borderColor: next ? "primary.main" : "divider", pl: 1.5}}
-                    >
-                      <Stack
-                        direction="row"
-                        sx={{alignItems: "center", gap: 1, flexWrap: "wrap", mb: 0.5}}
-                      >
-                        <Typography variant="subtitle2">{clock.format(time)}</Typography>
-                        {next && (
-                          <Chip size="small" color="primary" variant="outlined" label="Ближайший" />
-                        )}
-                      </Stack>
-                      {ordered.map((action) => (
-                        <Box
-                          key={`${action.time}:${action.kind}`}
-                          sx={{
-                            display: "grid",
-                            gridTemplateColumns: {
-                              xs: "minmax(0, 1fr)",
-                              sm: "minmax(10rem, 2fr) minmax(0, 3fr)",
-                            },
-                            columnGap: 1,
-                            py: 0.75,
-                            "& + &": {borderTop: 1, borderColor: "divider"},
-                          }}
-                        >
-                          <Typography variant="body2" color="text.secondary">
-                            {taskLabels[action.kind]}
-                            {action.time > time &&
-                              ` · через ${roundDelay.format(Math.ceil((action.time - time) / 60_000))}`}
-                          </Typography>
-                          <Typography variant="body2" sx={{overflowWrap: "anywhere"}}>
-                            {action.tasks.map(({subject}) => subject).join(", ")}
-                          </Typography>
-                        </Box>
-                      ))}
-                    </Box>
-                  );
-                })}
-              </>
-            ) : (
-              <Typography>Рабочих смен по графику нет</Typography>
-            )}
-          </Stack>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setShowShiftRounds(false)}>Закрыть</Button>
-        </DialogActions>
-      </Dialog>
       <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
         <FormControlLabel
           label="Звук обхода"
@@ -305,7 +322,7 @@ export default function PrintOperatorTasks({
             />
           }
         />
-        {"Notification" in window && !desktop && (
+        {typeof Notification !== "undefined" && !desktop && (
           <Button
             size="small"
             onClick={async () => {
@@ -318,6 +335,67 @@ export default function PrintOperatorTasks({
           </Button>
         )}
       </Stack>
+      {optional.length > 0 && (
+        <Stack spacing={1.5}>
+          <Typography variant="h6">Дополнительные обходы</Typography>
+          {optional.map((visit) => {
+            const tasks = visit.runIds.map((id) => releaseTasks.get(id)).filter(canRelease);
+            const inWindow = now >= Date.parse(visit.earliestAt);
+            const skipping = skip.isPending && skip.variables?.path.visitId === visit.id;
+            return (
+              <Stack
+                key={visit.id}
+                spacing={0.75}
+                sx={{p: 1.5, border: 1, borderColor: "divider", borderRadius: 2}}
+              >
+                <Typography variant="subtitle2">
+                  {visit.printerIds.map((id) => printerNames.get(id) ?? id).join(", ")}
+                </Typography>
+                <Typography variant="body2">{visit.reason}</Typography>
+                <Typography variant="body2">{visit.benefit}</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {format.formatRange(Date.parse(visit.earliestAt), Date.parse(visit.latestAt))}
+                </Typography>
+                <Stack direction="row" sx={{gap: 0.5, flexWrap: "wrap"}}>
+                  {tasks.map((task) => (
+                    <Button
+                      size="small"
+                      key={task.id}
+                      disabled={!inWindow || skipping}
+                      onClick={() => onAction(task)}
+                    >
+                      {tasks.length === 1
+                        ? "Начать дополнительный обход"
+                        : `Освободить стол · ${printers.get(task.id) ?? task.subject}`}
+                    </Button>
+                  ))}
+                  {canEdit && (
+                    <Button
+                      size="small"
+                      disabled={skip.isPending}
+                      loading={skipping}
+                      onClick={() => skip.mutate({path: {warehouseId, visitId: visit.id}})}
+                    >
+                      Пропустить
+                    </Button>
+                  )}
+                  {inWindow && tasks.length === 0 && (
+                    <Typography variant="caption" color="text.secondary">
+                      Ожидается готовность столов
+                    </Typography>
+                  )}
+                </Stack>
+              </Stack>
+            );
+          })}
+        </Stack>
+      )}
+      {urgent.length > 0 && (
+        <Stack spacing={1.5}>
+          <Typography variant="h6">Срочные задачи</Typography>
+          {urgent.map(renderTask)}
+        </Stack>
+      )}
       <Typography variant="h6">Задачи оператора</Typography>
       <PrintPrinterReadiness
         key={warehouseId}
@@ -333,92 +411,7 @@ export default function PrintOperatorTasks({
         onAction={onAction}
       />
       {board.tasks.length === 0 && <Typography color="text.secondary">Задач пока нет</Typography>}
-      {operatorTasks.map((task) => {
-        const issues = task.kind === "start" ? issuesByRun.get(task.id) : undefined;
-        const overdue = issues?.includes("startOverdue");
-        const blockers = issues
-          ?.filter((issue) => issue !== "startOverdue")
-          .map((issue) => issueLabels[issue])
-          .join(" · ");
-        const expected = task.expectedAt && format.format(new Date(task.expectedAt));
-        const earlyStart =
-          task.kind === "start" && task.expectedAt && Date.parse(task.expectedAt) > now;
-        const printerError = task.kind === "reconcileRun" && printerErrors.has(task.id);
-        const demand = task.demandId ? demandsById.get(task.demandId) : undefined;
-        const href =
-          task.kind === "assemble"
-            ? `/print-planning/output?warehouseId=${warehouseId}&tab=assembly&catalogItemId=${task.id}&assemblyTask=${task.demandId ?? task.id}`
-            : task.kind === "finishReceipt"
-              ? `/operations/receipts/${task.id}`
-              : null;
-        return (
-          <Stack
-            key={`${task.kind}:${task.demandId ?? task.id}`}
-            direction="row"
-            sx={{gap: 1, alignItems: "center", justifyContent: "space-between"}}
-          >
-            <Stack spacing={0.25} sx={{minWidth: 0, overflowWrap: "anywhere"}}>
-              <Typography variant="body2" color={task.isReady ? "text.primary" : "text.secondary"}>
-                {taskLabels[task.kind]}
-                {task.kind === "inspect" &&
-                  printers.get(task.id) &&
-                  ` с ${printers.get(task.id)}`}{" "}
-                · {task.subject}
-              </Typography>
-              {demand && (
-                <Typography
-                  variant="caption"
-                  color={demand.priority === "urgent" ? "warning.main" : "text.secondary"}
-                >
-                  {demand.priority === "urgent" ? "Срочная потребность" : "Обычная потребность"} ·
-                  срок {formatDateOnly(demand.dueDate)}
-                </Typography>
-              )}
-              {overdue && (
-                <Typography variant="caption" color="warning.main">
-                  {issueLabels.startOverdue} · {expected}
-                </Typography>
-              )}
-              <Typography variant="caption" color={printerError ? "error.main" : "text.secondary"}>
-                {task.kind === "start" && task.isReady && startsPaused
-                  ? "Запуск после пересчёта"
-                  : printerError
-                    ? "Ошибка принтера"
-                    : task.isReady
-                      ? task.quantity
-                        ? `Доступно к сборке: ${task.quantity}`
-                        : earlyStart
-                          ? task.isOutsideWarehouseHours
-                            ? `Запуск вне графика склада · по плану ${expected}`
-                            : `Можно запустить раньше · по плану ${expected}`
-                          : task.kind === "recordOutcome" && expected
-                            ? `Ожидаемое окончание · ${expected}`
-                            : "Можно выполнить"
-                      : [!overdue && expected, blockers || futureConditions[task.kind]]
-                          .filter(Boolean)
-                          .join(" · ")}
-              </Typography>
-            </Stack>
-            {task.isReady && task.canAct ? (
-              href ? (
-                <Button component={Link} to={href} size="small">
-                  Открыть
-                </Button>
-              ) : (
-                <Button
-                  size="small"
-                  disabled={task.kind === "start" && startsPaused}
-                  onClick={() => onAction(task)}
-                >
-                  {task.kind === "reconcileRun" ? "Сверить" : "Выполнить"}
-                </Button>
-              )
-            ) : (
-              <Chip size="small" label={task.isReady ? "Только просмотр" : "Ожидание"} />
-            )}
-          </Stack>
-        );
-      })}
+      {operatorTasks.filter((task) => !isUrgentTask(task, now)).map(renderTask)}
     </Stack>
   );
 }
@@ -431,65 +424,27 @@ function isCurrentPrinterTask(task: PrintOperatorTask) {
   return task.isReady && (isRoundTask(task) || task.kind === "reconcileRun");
 }
 
-function buildShiftRounds(
-  board: PrintScheduleBoard,
-  scheduled: {task: PrintOperatorTask; time: number}[],
-  shift: {start: number; end: number},
-) {
-  const runs = new Map(board.runs.map((row) => [row.run.id, row]));
-  const service = board.settings.removalMinutes * 60_000;
-  const maxGap = service + board.settings.betweenRunsMinutes * 60_000;
-  const lastRemoval = new Map<string, number>();
-  const intervals = [];
-  for (const {task, time} of scheduled) {
-    if (time < shift.start || time >= shift.end) continue;
-    const row = runs.get(task.id);
-    const printerId = row?.slot?.printerId ?? row?.run.printerId;
-    let start = time;
-    let end = time;
-    if (printerId && task.kind === "releaseBed") {
-      lastRemoval.set(printerId, time);
-      end += service;
-    } else if (printerId && task.kind === "start") {
-      const removalTime = lastRemoval.get(printerId);
-      if (row?.slot?.operatorStartEndsAt) {
-        end = Date.parse(row.slot.operatorStartEndsAt);
-      } else if (removalTime !== undefined && time - removalTime <= maxGap) {
-        start = removalTime;
-      }
-      lastRemoval.delete(printerId);
-    }
-    intervals.push({task, time, start, end});
-  }
-  intervals.sort((left, right) => left.start - right.start || left.time - right.time);
-  const rounds: [number, Map<string, RoundAction>][] = [];
-  let until = -Infinity;
-  let actions = new Map<string, RoundAction>();
-  for (const {task, start, time, end} of intervals) {
-    if (start > until + service) {
-      actions = new Map();
-      rounds.push([start, actions]);
-    }
-    until = Math.max(until, end);
-    const key = `${time}:${task.kind}`;
-    const action = actions.get(key) ?? {time, kind: task.kind, tasks: []};
-    action.tasks.push(task);
-    actions.set(key, action);
-  }
-  return rounds;
+function isUrgentTask(task: PrintOperatorTask, now: number) {
+  return (
+    task.isReady &&
+    task.canAct &&
+    (task.kind === "reconcileRun" ||
+      (task.kind === "start" &&
+        !task.groupId &&
+        task.expectedAt != null &&
+        Date.parse(task.expectedAt) < now))
+  );
 }
 
-function getRoundShift(board: PrintScheduleBoard, now: number) {
-  const period = board.workPeriods.find(({end}) => Date.parse(end) > now);
-  if (!period) return;
+function canRelease(task: PrintOperatorTask | undefined): task is PrintOperatorTask {
+  return Boolean(task?.canAct && task.isReady);
+}
 
-  const start = Date.parse(period.start);
-  const end = Date.parse(period.end);
-  if (start <= now && end === Date.parse(board.endsAt)) {
-    const boundaries = board.dayBoundaries.map((boundary) => Date.parse(boundary));
-    const nextDay = boundaries.findIndex((boundary) => boundary > now);
-    if (nextDay > 0)
-      return {start: Math.max(start, boundaries[nextDay - 1]), end: boundaries[nextDay]};
-  }
-  return {start, end};
+function canActInVisit(task: PrintOperatorTask, visit: {runIds: string[]}, startsPaused: boolean) {
+  return (
+    task.canAct &&
+    task.isReady &&
+    visit.runIds.includes(task.id) &&
+    (task.kind === "releaseBed" || (task.kind === "start" && !startsPaused))
+  );
 }

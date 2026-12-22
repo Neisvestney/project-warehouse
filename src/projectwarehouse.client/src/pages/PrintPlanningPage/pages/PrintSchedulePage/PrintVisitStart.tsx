@@ -7,7 +7,11 @@ import {
   printSchedulesGetShiftOptions,
   printSchedulesPreviewShiftProfileMutation,
 } from "@/api/@tanstack/react-query.gen";
-import type {ApplyPrintShiftProfileRequest, PrintScheduleBoard} from "@/api/types.gen";
+import type {
+  ApplyPrintShiftProfileRequest,
+  PrintMainVisit,
+  PrintScheduleBoard,
+} from "@/api/types.gen";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import {useRetainedValue} from "@/hooks/useRetainedValue";
 import {byOperation} from "@/utils/queryKeys";
@@ -15,6 +19,7 @@ import {scheduleDateTime, warehouseWallTime} from "./scheduleTime";
 
 type Props = {
   board: PrintScheduleBoard;
+  visit: PrintMainVisit | undefined;
   warehouseId: string;
   now: number;
   startsPaused: boolean;
@@ -24,11 +29,19 @@ type Props = {
 type Confirmation = {
   path: {warehouseId: string; date: string};
   body: ApplyPrintShiftProfileRequest;
+  visitId: string;
   early: boolean;
   at: number;
 };
 
-export default function PrintVisitStart({board, warehouseId, now, startsPaused, onRefresh}: Props) {
+export default function PrintVisitStart({
+  board,
+  visit,
+  warehouseId,
+  now,
+  startsPaused,
+  onRefresh,
+}: Props) {
   const {enqueueSnackbar} = useSnackbar();
   const client = useQueryClient();
   const date = warehouseWallTime(new Date(now), board.timeZoneId).slice(0, 10);
@@ -40,7 +53,7 @@ export default function PrintVisitStart({board, warehouseId, now, startsPaused, 
     .sort((a, b) => Date.parse(a.groupNotifyAt!) - Date.parse(b.groupNotifyAt!))[0];
   const {data} = useQuery({
     ...printSchedulesGetShiftOptions({path}),
-    enabled: !!group,
+    enabled: !!group && !!visit?.runIds.includes(group.id),
     refetchInterval: 20000,
     meta: {suppressGlobalError: true},
   });
@@ -55,12 +68,13 @@ export default function PrintVisitStart({board, warehouseId, now, startsPaused, 
   const current = data?.current;
   const canStart =
     group?.isGroupReady &&
+    visit?.runIds.includes(group.id) &&
     current &&
     now < Date.parse(current.period.end) &&
     current.visits.some((v) => v.notifyAt === group.groupNotifyAt && now < Date.parse(v.arrivalAt));
 
   async function prepare() {
-    if (!current) return;
+    if (!current || !canStart || !visit || startsPaused) return;
     const at = Math.floor(now / 60000) * 60000;
     const early = at < Date.parse(current.period.start);
     const body = {
@@ -71,7 +85,7 @@ export default function PrintVisitStart({board, warehouseId, now, startsPaused, 
     };
     try {
       const {token} = await preview.mutateAsync({path, body});
-      setConfirmation({path, body: {...body, token}, early, at});
+      setConfirmation({path, body: {...body, token}, visitId: visit.id, early, at});
     } catch {
       enqueueSnackbar("Обход недоступен. Проверьте готовность столов, паузы и брони.", {
         variant: "warning",
@@ -81,7 +95,7 @@ export default function PrintVisitStart({board, warehouseId, now, startsPaused, 
   }
 
   async function confirm() {
-    if (!confirmation) return;
+    if (!confirmation || !canStart || startsPaused || confirmation.visitId !== visit?.id) return;
     try {
       await apply.mutateAsync({path: confirmation.path, body: confirmation.body});
       enqueueSnackbar("Обход начат", {variant: "success"});
@@ -115,7 +129,12 @@ export default function PrintVisitStart({board, warehouseId, now, startsPaused, 
         confirmText="Начать обход"
         isPending={apply.isPending}
         onConfirm={confirm}
-        confirmDisabled={startsPaused || shown?.path.warehouseId !== warehouseId}
+        confirmDisabled={
+          startsPaused ||
+          !canStart ||
+          shown?.visitId !== visit?.id ||
+          shown?.path.warehouseId !== warehouseId
+        }
       >
         {shown && (
           <>

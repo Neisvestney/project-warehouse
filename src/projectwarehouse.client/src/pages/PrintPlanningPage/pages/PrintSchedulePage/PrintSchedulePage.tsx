@@ -402,6 +402,7 @@ function WarehouseSchedule({
     <PrintOperatorTasks
       key={`operatorTasks:${warehouseId}`}
       warehouseId={warehouseId}
+      canEdit={canEdit}
       board={actual}
       startsPaused={startsPaused}
       onRefresh={invalidateSchedules}

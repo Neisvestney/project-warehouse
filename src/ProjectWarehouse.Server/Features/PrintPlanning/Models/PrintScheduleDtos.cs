@@ -75,6 +75,13 @@ public sealed record PrintOperatorTask(
     public bool CanGroupStart { get; init; }
 }
 
+public sealed record PrintMainVisit(string Id, DateTime PlannedAt, DateTime? ForecastAt,
+    IReadOnlyList<Guid> PrinterIds, IReadOnlyList<Guid> ReadyPrinterIds, IReadOnlyList<Guid> DelayedPrinterIds,
+    IReadOnlyList<Guid> RunIds, string? ChangeReason, bool Completed);
+
+public sealed record PrintOptionalVisit(string Id, DateTime EarliestAt, DateTime LatestAt,
+    IReadOnlyList<Guid> PrinterIds, IReadOnlyList<Guid> RunIds, string Reason, string Benefit);
+
 public sealed record PrintScheduleBoard(
     string TimeZoneId, DateTime StartsAt, DateTime EndsAt, DateTime AsOf,
     bool IsWorkScheduleConfigured, bool AllowsUnattendedPrinting,
@@ -83,7 +90,10 @@ public sealed record PrintScheduleBoard(
     IReadOnlyList<PrintScheduleRun> Runs, IReadOnlyList<PrintScheduleDemand> Demands,
     IReadOnlyList<PrintOperatorTask> Tasks, WarehousePrintSettings Settings)
 {
+    internal IReadOnlySet<Guid> RemotePrinters { get; init; } = new HashSet<Guid>();
     public PrintAutoPlanStatus? AutoPlan { get; init; }
+    public IReadOnlyList<PrintMainVisit> MainVisits { get; init; } = [];
+    public IReadOnlyList<PrintOptionalVisit> OptionalVisits { get; init; } = [];
 }
 
 public enum PrintMixLimit

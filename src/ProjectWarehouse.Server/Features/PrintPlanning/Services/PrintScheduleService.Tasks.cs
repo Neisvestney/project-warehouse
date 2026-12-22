@@ -184,9 +184,9 @@ internal sealed partial class PrintScheduleService
         assignments.SelectMany(a => a.Visits.Select(v => v with
             {
                 Cycles = v.Cycles.Where(c => c.Job.RunId is not { } id || !automatic.Contains(id)).ToArray()
-            }).Where(v => v.Cycles.Count > 0).Select(v => new PrintOperatorGroup(
+            }).Where(v => v.Cycles.Count > 0 || v.ExtraPickups.Count > 0).Select(v => new PrintOperatorGroup(
                 FormattableString.Invariant($"visit-{v.NotifyAt.Ticks}"), v.NotifyAt, v.ServiceEnd,
-                v.Cycles.Select(c => c.Job.PrinterId).ToArray(),
+                v.Cycles.Select(c => c.Job.PrinterId).Concat(v.ExtraPickups).ToArray(),
                 v.Cycles.Select(c => c.Job.RunId).OfType<Guid>().ToHashSet()))
             .Concat(a.ManualPickups.Concat(a.Visits.Select(v => v.BeforeBreak).Append(a.Pickup)
                 .OfType<PrintVisitPickup>()).Select(p => new PrintOperatorGroup(

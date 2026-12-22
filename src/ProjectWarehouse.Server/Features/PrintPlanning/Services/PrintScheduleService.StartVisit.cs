@@ -13,7 +13,9 @@ internal sealed partial class PrintScheduleService
         var original = source.Assignments.SelectMany(a => a.Visits)
             .Where(v => v.Cycles.Any(c => c.Job.RunId is { } id && waiting.Contains(id)))
             .MinBy(v => v.NotifyAt);
-        if (original is null || original.NotifyAt != first.NotifyAt || original.Cycles.Count != first.Cycles.Count ||
+        if (original is null || original.NotifyAt != first.NotifyAt ||
+            original.Cycles.Any(c => c.Job.RunId is { } id && waiting.Contains(id) &&
+                !first.Cycles.Any(current => current.Job.RunId == id)) ||
             original.ArrivalAt <= source.AsOf)
             return null;
 

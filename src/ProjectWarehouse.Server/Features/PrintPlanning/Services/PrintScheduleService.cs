@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.WarehouseGateways;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.Access;
@@ -30,7 +31,8 @@ internal sealed partial class PrintScheduleService(
     IChangeLogService<WarehouseDto> warehouseLog,
     IMapper mapper,
     PrintAutoPlanState autoPlanState,
-    IOptions<PrintPlanningOptions> options) : IPrintScheduleService
+    IOptions<PrintPlanningOptions> options,
+    GatewaySessions? sessions = null) : IPrintScheduleService
 {
     internal const int HorizonDays = 14;
     private const int ForecastHorizonDays = 366;

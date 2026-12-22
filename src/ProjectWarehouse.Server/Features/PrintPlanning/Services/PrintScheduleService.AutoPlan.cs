@@ -71,9 +71,7 @@ internal sealed partial class PrintScheduleService
             var activeQueue = source.Inputs.Where(row => !excluded.Contains(row.Run.Id) &&
                 row.Run.AutoPlanShiftStartAt <= source.AsOf && !row.Run.IsSchedulePinned && CanReplanVisit(row.Run))
                 .ToArray();
-            var expiredConflicts = await LoadExpiredVisitConflictsAsync(source, activeShift, activeQueue, ct);
             var removable = futureQueue.Concat(activeQueue).ToArray();
-            activeQueue = activeQueue.Where(row => !expiredConflicts.Contains(row.Run.Id)).ToArray();
             if (change?.OpeningEarly == true)
             {
                 var opening = futureQueue.Where(row => row.Run.AutoPlanShiftStartAt is { } at &&
@@ -82,15 +80,13 @@ internal sealed partial class PrintScheduleService
                 futureQueue = futureQueue.Except(opening).ToArray();
             }
             excluded.UnionWith(activeQueue.Select(row => row.Run.Id));
-            excluded.UnionWith(expiredConflicts);
             var anchored = source.Planner().Build(source.Inputs.Where(row => !excluded.Contains(row.Run.Id)).ToList(),
                 source.External, propose: false, latestReleases: source.LatestReleases, snapshots: source.Assignments);
             var history = shift is null ? new Dictionary<Guid, MixHistory>() : await LoadMixHistoryAsync(source, shift, ct);
             var inputsFingerprint = AutoPlanInputsFingerprint(source, shift);
             var signature = AutoPlanFingerprint(source, shift, inputsFingerprint, anchored, manual, removable, history,
                 conflictRetry: source.Assignments.Any(plan => plan.ConflictedVisit is not null));
-            if (change is null && previous.Fingerprint == signature && !previous.Status.HasError &&
-                expiredConflicts.Count == 0)
+            if (change is null && previous.Fingerprint == signature && !previous.Status.HasError)
                 return null;
 
             if (shift is null && (futureQueue.Length > 0 || activeShift is null))
@@ -109,7 +105,7 @@ internal sealed partial class PrintScheduleService
             PrintVisitAssignments? upcoming = null;
             if (shift is not null)
             {
-                var queue = activeShift is null ? removable.Where(row => !expiredConflicts.Contains(row.Run.Id)).ToArray() : futureQueue;
+                var queue = activeShift is null ? removable : futureQueue;
                 (upcoming, output) = await PlanVisitsAsync(source, shift, anchored, manual, queue, history, active, ct);
                 if (active is not null)
                     active = active.WithReleases(upcoming.ExistingReleases, ShiftBreaks(source.Periods, shift));
@@ -149,7 +145,7 @@ internal sealed partial class PrintScheduleService
             if (!await LockActiveVersionsAsync([.. activePrints, .. prints], ct) ||
                 (shift is not null && DateTime.UtcNow >= shift.Start) ||
                 (activeShift is not null && DateTime.UtcNow >= activeShift.End) ||
-                !await SaveAutoPlanAsync(source, shift, removable, upcoming, activeShift, active, expiredConflicts, ct))
+                !await SaveAutoPlanAsync(source, shift, removable, upcoming, activeShift, active, ct))
             {
                 if (change is null)
                     autoPlanState.Update(warehouseId, previous);
@@ -167,30 +163,6 @@ internal sealed partial class PrintScheduleService
             return new(updated, new(shift?.Start, shift?.End, DateTime.UtcNow, false, false, output),
                 source.MixRevision, inputsFingerprint);
         }, ct);
-
-    private async Task<HashSet<Guid>> LoadExpiredVisitConflictsAsync(ScheduleSource source, PrintSchedulePeriod? active,
-        IReadOnlyList<PrintScheduleRunInput> queue, CancellationToken ct)
-    {
-        var dates = queue.Where(row => row.Run.AutoPlanShiftStartAt < (active?.Start ?? source.AsOf))
-            .Select(row => PrintSchedulePlanner.LocalDate(row.Run.AutoPlanShiftStartAt!.Value, source.Zone)).Distinct().ToArray();
-        if (dates.Length == 0)
-            return [];
-        var snapshots = await db.PrintShifts.Where(shift => shift.WarehouseId == source.WarehouseId &&
-                dates.Contains(shift.Date) && shift.CurrentPlanJson != null)
-            .Select(shift => shift.CurrentPlanJson!).ToListAsync(ct);
-        var queued = queue.ToDictionary(row => row.Run.Id, row => row.Run.AutoPlanShiftStartAt);
-        var expired = new HashSet<Guid>();
-        foreach (var json in snapshots)
-        {
-            if (JsonSerializer.Deserialize<ScheduleSnapshot>(json) is not
-                { Period: { } period, Assignments.ConflictedVisit: { } conflict } || period.End > source.AsOf)
-                continue;
-            foreach (var cycle in conflict.Cycles)
-                if (cycle.Job.RunId is { } id && queued.GetValueOrDefault(id) == period.Start)
-                    expired.Add(id);
-        }
-        return expired;
-    }
 
     private async Task SaveShiftSnapshotAsync(ScheduleSource source, PrintSchedulePeriod period,
         PrintVisitAssignments assignments, CancellationToken ct, ProfileChange? change = null)
@@ -211,6 +183,17 @@ internal sealed partial class PrintScheduleService
                 run.PlannedStartAt, run.PlannedReleaseAt, run.DurationMinutes, run.StartedAt, run.BedReleasedAt
             }).ToArrayAsync(ct);
         var profile = assignments.Profile;
+        var previousPlan = shift?.CurrentPlanJson is { } previousJson
+            ? JsonSerializer.Deserialize<ScheduleSnapshot>(previousJson)?.Assignments : null;
+        var knownRuns = source.Inputs.Select(row => row.Run).ToDictionary(run => run.Id);
+        assignments = assignments with
+        {
+            Rounds = AnchorRounds(assignments, previousPlan?.Rounds ?? [], knownRuns, source.AsOf,
+                change?.Date == date ? change.StartVisit ? "Досрочное начало обхода" : "Изменены настройки смены" : null),
+            MissedRemovals = MissedRemovals(previousPlan, knownRuns, source.AsOf),
+            SkippedRemovals = previousPlan?.SkippedRemovals
+                .Where(id => knownRuns.GetValueOrDefault(id) is { BedReleasedAt: null }).ToArray() ?? []
+        };
         var breaks = ShiftBreaks(source.Periods, period);
         var dayBreaks = change?.Date == date ? source.SelectedBreaks :
             shift?.CurrentPlanJson is { } saved && (shift.Revision > 0 || assignments.ProfileOverride)
@@ -462,7 +445,7 @@ internal sealed partial class PrintScheduleService
 
     private async Task<bool> SaveAutoPlanAsync(ScheduleSource source, PrintSchedulePeriod? shift,
         IReadOnlyList<PrintScheduleRunInput> removable, PrintVisitAssignments? upcoming,
-        PrintSchedulePeriod? activeShift, PrintVisitAssignments? active, IReadOnlySet<Guid> expiredConflicts,
+        PrintSchedulePeriod? activeShift, PrintVisitAssignments? active,
         CancellationToken ct)
     {
         var manual = upcoming?.ManualSlots ?? new Dictionary<Guid, PrintScheduleSlot?>();
@@ -488,16 +471,6 @@ internal sealed partial class PrintScheduleService
             foreach (var (id, release) in plan.ExistingReleases)
                 if (active?.Prints.ContainsKey(id) != true)
                     releases.Add(id, release);
-        }
-        foreach (var id in expiredConflicts)
-        {
-            unused.Remove(id);
-            var run = rows[id];
-            run.AutoPlanShiftStartAt = null;
-            run.AutoPlanMixCatalogItemId = null;
-            run.AutoPlanMixRevision = null;
-            Assign(run, null);
-            changed.Add(id);
         }
         foreach (var (id, slot) in manual)
             Assign(rows[id], slot);

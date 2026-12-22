@@ -50,15 +50,21 @@ internal sealed partial class PrintScheduleService
         var settings = warehouse.PrintSettings ?? WarehousePrintSettings.Default(options.Value.AllowUnattendedPrinting);
         var (configured, periods, warehousePeriods) = await LoadPeriodsAsync(warehouseId, today, daysCount, endsAt, settings, ct);
 
-        var printers = await db.PrintPrinters.Where(printer => printer.WarehouseId == warehouseId)
+        var devices = await db.PrintPrinters.Where(printer => printer.WarehouseId == warehouseId)
             .OrderBy(printer => printer.Name).ThenBy(printer => printer.Id)
-            .Select(printer => new PrintSchedulePrinter(printer.Id, printer.Name, printer.Type, printer.IsActive,
-                printer.PreparationMinutes)
+            .Select(printer => new
             {
-                IsAvailable = printer.IsActive && printer.ObservedConnection != PrinterConnectionStatus.PrinterUnavailable &&
-                    printer.ObservedActivity != "error",
+                Printer = new PrintSchedulePrinter(printer.Id, printer.Name, printer.Type, printer.IsActive,
+                    printer.PreparationMinutes),
+                printer.GatewayId, printer.ObservedConnection, printer.ObservedActivity, printer.StatusObservedAt
             })
             .ToListAsync(ct);
+        var printers = devices.Select(d => d.Printer).ToList();
+        var connected = devices.Select(d => d.GatewayId).OfType<Guid>().Distinct()
+            .ToDictionary(id => id, id => sessions?.Find(warehouseId, id)?.ReadStatus().ConnectedAt);
+        var remotePrinters = devices.Where(d => d.Printer.IsActive && d.GatewayId is { } gateway &&
+                AllowsRemoteStart(d.ObservedConnection, d.ObservedActivity, d.StatusObservedAt, connected[gateway]))
+            .Select(d => d.Printer.Id).ToHashSet();
         var localPrinterIds = printers.Select(printer => printer.Id).ToList();
         var runs = db.PrintRuns.Where(run => run.WarehouseId == warehouseId &&
             ((run.StartedAt == null && run.Outcome == null) ||
@@ -130,7 +136,10 @@ internal sealed partial class PrintScheduleService
         }).ToList();
 
         var source = new ScheduleSource(warehouseId, zone, startsAt, endsAt, asOf, configured, periods, warehousePeriods, printers, inputs,
-            external, demand, settings, latestReleases, outcomes, mix, warehouse.PrintMixRevision, warehouse.PrintMix is not null);
+            external, demand, settings, latestReleases, outcomes, mix, warehouse.PrintMixRevision, warehouse.PrintMix is not null)
+        {
+            RemotePrinters = remotePrinters
+        };
         if (!loadAssignments)
             return source;
 
@@ -143,7 +152,7 @@ internal sealed partial class PrintScheduleService
             .Select(p => p.Id).ToArrayAsync(ct);
         source = source with
         {
-            ApprovedPrinters = approved.ToHashSet(),
+            ApprovedPrinters = approved.Where(remotePrinters.Contains).ToHashSet(),
             GatewayQueue = await PrintGatewayQueue.LoadAsync(db, warehouseId, asOf,
                 options.Value.GCodeTransferBytesPerMinute, ct),
             TransferRate = options.Value.GCodeTransferBytesPerMinute,
@@ -245,6 +254,10 @@ internal sealed partial class PrintScheduleService
         return windows;
     }
 
+    internal static bool AllowsRemoteStart(PrinterConnectionStatus? connection, string? activity,
+        DateTime? observedAt, DateTime? connectedAt) =>
+        connection == PrinterConnectionStatus.Online && activity != "error" && observedAt >= connectedAt;
+
     private async Task<PrintScheduleBoard> BoardAsync(
         ScheduleSource source, SchedulePlan plan, ClaimsPrincipal user, CancellationToken ct)
     {
@@ -269,11 +282,22 @@ internal sealed partial class PrintScheduleService
                 .Select(run => new PrintSchedulePrinter(run.PrinterId, run.PrinterName, run.PrinterType, false)))
             .ToList();
         var tasks = await TasksAsync(source, plan, user, ct);
-        return new PrintScheduleBoard(source.Zone.IanaId(), days[0], source.EndsAt, source.AsOf, configured,
+        var board = new PrintScheduleBoard(source.Zone.IanaId(), days[0], source.EndsAt, source.AsOf, configured,
             source.Settings.AllowUnattendedPrinting, days, periods, rows, runs, plan.Demands, tasks,
             source.Settings)
         {
+            RemotePrinters = source.RemotePrinters,
             AutoPlan = AutoPlanStatus(source),
+        };
+        board = await WithVisitsAsync(board, source, plan, ct);
+        var manualOnly = board.Runs.Where(r => r.Run.CanStartRemotely &&
+                !source.RemotePrinters.Contains(r.Run.PrinterId)).Select(r => r.Run.Id).ToHashSet();
+        return board with
+        {
+            Runs = board.Runs.Select(r => manualOnly.Contains(r.Run.Id)
+                ? r with { Run = r.Run with { CanStartRemotely = false } } : r).ToArray(),
+            Tasks = board.Tasks.Select(t => t.CanGroupStart && manualOnly.Contains(t.Id)
+                ? t with { CanGroupStart = false } : t).ToArray()
         };
     }
 
@@ -303,6 +327,7 @@ internal sealed partial class PrintScheduleService
         WarehousePrintMixItem[] Mix, Guid? MixRevision, bool HasMix)
     {
         internal bool StartVisit { get; init; }
+        internal IReadOnlySet<Guid> RemotePrinters { get; init; } = new HashSet<Guid>();
         internal IReadOnlySet<Guid> ApprovedPrinters { get; init; } = new HashSet<Guid>();
         internal PrintGatewayQueue GatewayQueue { get; init; } = PrintGatewayQueue.Empty;
         internal long TransferRate { get; init; } = 12_000_000;

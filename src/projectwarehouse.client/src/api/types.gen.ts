@@ -1771,7 +1771,6 @@ export type ErrorCode =
   | "warehouseHasPrintOutput"
   | "printPartStockChanged"
   | "printerNameUnavailable"
-  | "printerReadinessUnavailable"
   | "printDemandNotAssignedToWarehouse"
   | "printDemandNotFound"
   | "printDemandClosed"
@@ -1801,7 +1800,8 @@ export type ErrorCode =
   | "printPlateVersionInUse"
   | "printPlateAlreadyHasActiveVersion"
   | "printRemoteStartInterrupted"
-  | "printScheduleReplanning";
+  | "printScheduleReplanning"
+  | "printerReadinessUnavailable";
 
 export type EventDto = {
   appEntity: AppEntity;
@@ -3661,6 +3661,18 @@ export type PrintGCodeMetadata = {
   slicer: null | string;
 };
 
+export type PrintMainVisit = {
+  id: string;
+  plannedAt: string;
+  forecastAt: null | string;
+  printerIds: Array<string>;
+  readyPrinterIds: Array<string>;
+  delayedPrinterIds: Array<string>;
+  runIds: Array<string>;
+  changeReason: null | string;
+  completed: boolean;
+};
+
 export type PrintMixDto = {
   items: Array<PrintMixItemDto>;
 };
@@ -3698,6 +3710,16 @@ export type PrintOperatorTaskKind =
   | "assemble"
   | "finishReceipt"
   | "reconcileRun";
+
+export type PrintOptionalVisit = {
+  id: string;
+  earliestAt: string;
+  latestAt: string;
+  printerIds: Array<string>;
+  runIds: Array<string>;
+  reason: string;
+  benefit: string;
+};
 
 export type PrintPartBalanceDto = {
   id: string;
@@ -3900,6 +3922,8 @@ export type PrintScheduleBoard = {
   tasks: Array<PrintOperatorTask>;
   settings: WarehousePrintSettings;
   autoPlan?: null | PrintAutoPlanStatus;
+  mainVisits: Array<PrintMainVisit>;
+  optionalVisits: Array<PrintOptionalVisit>;
 };
 
 export type PrintScheduleDemand = {
@@ -8855,6 +8879,44 @@ export type PrintSchedulesGetResponses = {
 
 export type PrintSchedulesGetResponse =
   PrintSchedulesGetResponses[keyof PrintSchedulesGetResponses];
+
+export type PrintSchedulesSkipOptionalVisitData = {
+  body?: never;
+  path: {
+    warehouseId: string;
+    visitId: string;
+  };
+  query?: never;
+  url: "/api/print-planning/schedule/{warehouseId}/optional-visits/{visitId}/skip";
+};
+
+export type PrintSchedulesSkipOptionalVisitErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+};
+
+export type PrintSchedulesSkipOptionalVisitError =
+  PrintSchedulesSkipOptionalVisitErrors[keyof PrintSchedulesSkipOptionalVisitErrors];
+
+export type PrintSchedulesSkipOptionalVisitResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type PrintSchedulesSkipOptionalVisitResponse =
+  PrintSchedulesSkipOptionalVisitResponses[keyof PrintSchedulesSkipOptionalVisitResponses];
 
 export type PrintSchedulesGetShiftData = {
   body?: never;

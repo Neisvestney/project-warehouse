@@ -591,7 +591,8 @@ public sealed class PrintRunsController(
                     }
 
                     return tasks.FirstOrDefault(task => task.CanGroupConfirm) is { } confirmTask
-                        ? await ConfirmGroupRunAsync(run, confirmTask, readyRunIds?.Contains(id) == true, ct)
+                        ? await ConfirmGroupRunAsync(run, confirmTask, readyRunIds?.Contains(id) == true &&
+                            board!.RemotePrinters.Contains(run.PrinterId), ct)
                         : GroupStateProblem();
                 }, ct);
                 if (start is not null && problem is not null)
