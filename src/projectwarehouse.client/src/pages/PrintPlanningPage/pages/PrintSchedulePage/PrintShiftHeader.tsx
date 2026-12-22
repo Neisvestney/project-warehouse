@@ -25,7 +25,7 @@ type Props = {
   warehouseId: string;
   board: PrintScheduleBoard;
   canEdit: boolean;
-  onSaved: () => void;
+  onSaved: (replan: boolean) => void;
 };
 
 export default function PrintShiftHeader({warehouseId, board, canEdit, onSaved}: Props) {

@@ -330,6 +330,7 @@ internal sealed partial class PrintScheduleService
         WarehousePrintMixItem[] Mix, Guid? MixRevision, bool HasMix)
     {
         internal bool StartVisit { get; init; }
+        internal DateOnly? ReplanDate { get; init; }
         internal IReadOnlySet<Guid> ArmedPrinters { get; init; } = new HashSet<Guid>();
         internal IReadOnlySet<Guid> RemotePrinters { get; init; } = new HashSet<Guid>();
         internal IReadOnlySet<Guid> ApprovedPrinters { get; init; } = new HashSet<Guid>();

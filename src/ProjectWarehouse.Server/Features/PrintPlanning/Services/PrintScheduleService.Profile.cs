@@ -9,8 +9,9 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 internal sealed partial class PrintScheduleService
 {
     private sealed record ProfileChange(DateOnly Date, PrintShiftProfile? Profile, string? Token, Guid? AuthorId,
-        DateTime? Start, DateTime? End, bool StartVisit)
+        DateTime? Start, DateTime? End, bool StartVisit, bool Replan)
     {
+        internal string Reason => Replan ? "Replan" : StartVisit ? "StartVisit" : "ShiftSettings";
         internal bool Invalid { get; set; }
         internal bool OpeningEarly { get; set; }
         internal string? PreviousJson { get; set; }
@@ -20,7 +21,8 @@ internal sealed partial class PrintScheduleService
     public async Task<(PrintShiftProfilePreview? Value, AppProblemDetails? Error)> PreviewShiftProfileAsync(
         Guid warehouseId, DateOnly date, PreviewPrintShiftProfileRequest request, CancellationToken ct)
     {
-        var change = new ProfileChange(date, request.Profile, null, null, request.Start, request.End, request.StartVisit);
+        var change = new ProfileChange(date, request.Profile, null, null, request.Start, request.End,
+            request.StartVisit, request.Replan);
         await TryConfigureAsync(warehouseId, change, ct);
         if (change.Invalid)
             return (null, InvalidSlot());
@@ -31,7 +33,7 @@ internal sealed partial class PrintScheduleService
         ApplyPrintShiftProfileRequest request, Guid? authorId, CancellationToken ct)
     {
         var change = new ProfileChange(date, request.Profile, request.Token, authorId, request.Start, request.End,
-            request.StartVisit);
+            request.StartVisit, request.Replan);
         var updated = await TryConfigureAsync(warehouseId, change, ct);
         if (change.Invalid)
             return InvalidSlot();
@@ -60,7 +62,7 @@ internal sealed partial class PrintScheduleService
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
             source.WarehouseId, source.AsOf, source.PlanVersions, source.Assignments, signature,
-            change.Start, change.End, change.StartVisit, change.PreviousJson,
+            change.Start, change.End, change.StartVisit, change.Replan, change.PreviousJson,
             change.Date, change.Profile, proposed.Metrics, proposed.Pickup, proposed.ManualPickups,
             Visits = proposed.Visits.Select(v => new
             {

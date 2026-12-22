@@ -49,6 +49,10 @@ internal sealed partial class PrintScheduleService
     private static ScheduleSource? ConfigureShift(ScheduleSource source, ProfileChange change,
         PrintSchedulePeriod target, bool active)
     {
+        if (change.Replan)
+            return change.Profile is null && change.Start is null && change.End is null && !change.StartVisit
+                ? source with { ReplanDate = change.Date } : null;
+
         var date = change.Date;
         var zone = source.Zone;
         var defaults = ServiceWindows(source.WarehousePeriods, zone, source.Settings, source.EndsAt);

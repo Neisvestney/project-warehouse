@@ -69,7 +69,7 @@ internal sealed partial class PrintScheduleService
         var called = pending.Length > 0 && pending[0].NotifyAt <= source.AsOf;
         var plan = source.StartVisit && source.AsOf >= shift.Start && source.AsOf < shift.End
             ? StartVisit(source, planner, pending)
-            : planner.Replan(pending, called);
+            : planner.Replan(pending, called, resetFuture: source.ReplanDate == date);
         PrintVisitForecast? conflicted = null;
         if (plan is null && called && allowConflict)
         {

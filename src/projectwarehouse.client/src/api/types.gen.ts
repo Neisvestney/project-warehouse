@@ -442,6 +442,7 @@ export type ApplyPrintShiftProfileRequest = {
   start?: null | string;
   end?: null | string;
   startVisit: boolean;
+  replan: boolean;
 };
 
 export type AppProblemDetails = {
@@ -3491,6 +3492,7 @@ export type PreviewPrintShiftProfileRequest = {
   start?: null | string;
   end?: null | string;
   startVisit: boolean;
+  replan: boolean;
 };
 
 export type PrintAssemblyOptionDto = {

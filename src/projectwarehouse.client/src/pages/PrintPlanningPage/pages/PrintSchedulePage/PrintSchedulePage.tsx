@@ -468,9 +468,11 @@ function WarehouseSchedule({
         warehouseId={warehouseId}
         canEdit={canEdit}
         board={actual}
-        onSaved={() => {
+        onSaved={(replan) => {
           setProposal(null);
-          enqueueSnackbar("Настройки смены сохранены", {variant: "success"});
+          enqueueSnackbar(replan ? "Смена перепланирована" : "Настройки смены сохранены", {
+            variant: "success",
+          });
           invalidateSchedules();
         }}
       />

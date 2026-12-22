@@ -79,6 +79,7 @@ export default function PrintVisitStart({
     const early = at < Date.parse(current.period.start);
     const body = {
       startVisit: true,
+      replan: false,
       profile: current.profile,
       start: early ? new Date(at).toISOString() : current.period.start,
       end: current.period.end,

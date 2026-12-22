@@ -1,3 +1,4 @@
+import AutorenewIcon from "@mui/icons-material/Autorenew";
 import {
   Alert,
   Button,
@@ -5,6 +6,8 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  IconButton,
+  Tooltip,
   LinearProgress,
   MenuItem,
   Stack,
@@ -12,7 +15,7 @@ import {
   Typography,
 } from "@mui/material";
 import {useMutation, useQuery} from "@tanstack/react-query";
-import {useId, useState} from "react";
+import {type ReactNode, useId, useState} from "react";
 import {
   printSchedulesApplyShiftProfileMutation,
   printSchedulesGetShiftOptions,
@@ -38,7 +41,7 @@ type Props = {
   warehouseId: string;
   board: PrintScheduleBoard;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (replan: boolean) => void;
 };
 const descriptions: Record<PrintShiftProfile, string> = {
   light: "Частые обходы ради большего выпуска",
@@ -53,7 +56,7 @@ export default function PrintShiftSettingsDialog(props: Props) {
 }
 
 function SettingsContent({
-  date: openDate,
+  date: selectedDate,
   dates,
   warehouseId,
   board,
@@ -73,16 +76,42 @@ function SettingsContent({
   const apply = useMutation({
     ...printSchedulesApplyShiftProfileMutation(),
     meta: {suppressGlobalError: true},
-    onSuccess: () => {
-      onSaved();
+    onSuccess: (_, {body}) => {
+      onSaved(body.replan);
       onClose();
     },
     onError: () => void refetch(),
   });
-  const open = !!openDate;
+  const open = !!selectedDate;
   const pending = apply.isPending;
   useBackClosable(open && !pending, onClose);
   const editable = dates.includes(date);
+  const hasForm = editable && (data?.current || data?.defaultPeriod);
+  const dateField = (
+    <TextField
+      fullWidth
+      select
+      label="Дата смены"
+      size="small"
+      value={date}
+      disabled={pending}
+      onChange={(event) => {
+        apply.reset();
+        setDate(event.target.value);
+      }}
+    >
+      {!editable && (
+        <MenuItem disabled value={date}>
+          {formatDateOnly(date)}
+        </MenuItem>
+      )}
+      {dates.map((day) => (
+        <MenuItem key={day} value={day}>
+          {formatDateOnly(day)}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
   return (
     <Dialog
       open={open}
@@ -98,28 +127,7 @@ function SettingsContent({
       <DialogTitle id={titleId}>Настроить смену</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{pt: 1}}>
-          <TextField
-            select
-            label="Дата смены"
-            size="small"
-            value={date}
-            disabled={pending}
-            onChange={(event) => {
-              apply.reset();
-              setDate(event.target.value);
-            }}
-          >
-            {!editable && (
-              <MenuItem disabled value={date}>
-                {formatDateOnly(date)}
-              </MenuItem>
-            )}
-            {dates.map((day) => (
-              <MenuItem key={day} value={day}>
-                {formatDateOnly(day)}
-              </MenuItem>
-            ))}
-          </TextField>
+          {!hasForm && dateField}
           {isLoading && <LinearProgress />}
           {error && (
             <Alert
@@ -138,11 +146,12 @@ function SettingsContent({
             </Alert>
           )}
           {data &&
-            (editable && (data.current || data.defaultPeriod) ? (
+            (hasForm ? (
               <SettingsForm
                 key={date}
                 shift={data}
                 board={board}
+                dateField={dateField}
                 pending={pending}
                 resetError={apply.reset}
                 onApply={(body) => apply.mutate({path, body})}
@@ -168,12 +177,14 @@ function SettingsContent({
 function SettingsForm({
   shift,
   board,
+  dateField,
   pending,
   onApply,
   resetError,
 }: {
   shift: PrintShiftSummary;
   board: PrintScheduleBoard;
+  dateField: ReactNode;
   pending: boolean;
   onApply: (body: ApplyPrintShiftProfileRequest) => void;
   resetError: () => void;
@@ -208,9 +219,46 @@ function SettingsForm({
       Date.parse(end) > Date.parse(defaultPeriod.end));
   const disabled = pending || preview.isPending;
   const result = preview.data;
-  if (closed) return <Alert severity="info">Смена завершена. Итоги доступны в сводке.</Alert>;
+  const replan = preview.variables?.body.replan === true;
+  const dirty =
+    restore ||
+    from !== time(period.start) ||
+    to !== time(period.end) ||
+    profile !== (current?.profile ?? defaultProfile);
+  if (closed)
+    return (
+      <>
+        {dateField}
+        <Alert severity="info">Смена завершена. Итоги доступны в сводке.</Alert>
+      </>
+    );
   return (
     <>
+      <Stack direction="row" spacing={1} sx={{alignItems: "center"}}>
+        {dateField}
+        <Tooltip
+          title={
+            dirty ? "Сначала примените или отмените изменения настроек" : "Перепланировать смену"
+          }
+        >
+          <span>
+            <IconButton
+              aria-label="Перепланировать смену"
+              disabled={disabled || dirty}
+              loading={replan && preview.isPending}
+              onClick={() => {
+                resetError();
+                preview.mutate({
+                  path: {warehouseId, date},
+                  body: {profile: null, startVisit: false, replan: true},
+                });
+              }}
+            >
+              <AutorenewIcon />
+            </IconButton>
+          </span>
+        </Tooltip>
+      </Stack>
       <Stack direction="row" spacing={1}>
         <TextField
           type="time"
@@ -276,23 +324,31 @@ function SettingsForm({
             Вернуть значения склада
           </Button>
         )}
-        <Button
-          variant="outlined"
-          disabled={disabled || !valid}
-          loading={preview.isPending}
-          onClick={() => {
-            resetError();
-            preview.mutate({
-              path: {warehouseId, date},
-              body: restore
-                ? {profile: null, startVisit: false}
-                : {profile, start, end, startVisit: false},
-            });
-          }}
-        >
-          Сравнить планы
-        </Button>
+        {!replan && (
+          <Button
+            variant="outlined"
+            disabled={disabled || !valid}
+            loading={preview.isPending}
+            onClick={() => {
+              resetError();
+              preview.mutate({
+                path: {warehouseId, date},
+                body: restore
+                  ? {profile: null, startVisit: false, replan: false}
+                  : {profile, start, end, startVisit: false, replan: false},
+              });
+            }}
+          >
+            Сравнить планы
+          </Button>
+        )}
       </Stack>
+      {replan && result && (
+        <Alert severity="info">
+          Будущие обходы рассчитаны заново. Текущий вызов сохранится, но неготовые принтеры могут
+          перейти в следующий обход. При применении планировщик также обновит связанную смену.
+        </Alert>
+      )}
       {restore && (
         <Typography variant="body2">
           После применения смена будет использовать настройки склада.
@@ -301,7 +357,9 @@ function SettingsForm({
       {preview.error && (
         <Alert severity="error">
           {isAppProblemDetails(preview.error) && preview.error.status === 422
-            ? "В это время нельзя завершить смену безопасно. Проверьте границы смены, перерывы, начатые работы и брони."
+            ? replan
+              ? "Не удалось построить план. Проверьте текущий вызов и занятые столы, затем повторите сравнение."
+              : "В это время нельзя завершить смену безопасно. Проверьте границы смены, перерывы, начатые работы и брони."
             : extractErrorMessage(preview.error)}
         </Alert>
       )}
@@ -319,7 +377,7 @@ function SettingsForm({
             preview.reset();
           }}
         >
-          Применить изменения
+          {replan ? "Применить план" : "Применить изменения"}
         </Button>
       )}
     </>

@@ -402,6 +402,25 @@ public class PrintVisitPlannerTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void ReplanIgnoresFutureCallsAndKeepsTheCalledGroup()
+    {
+        var input = Fixture(18);
+        var planner = new PrintVisitPlanner(input);
+        var original = planner.Build();
+        var first = original.Visits[0];
+        var shifted = original.Visits.Select(v => v with { NotifyAt = v.NotifyAt.AddMinutes(1) }).ToArray();
+        var fresh = planner.Replan(shifted, false, resetFuture: true)!;
+        Assert.Equal(original.Visits.Select(v => v.NotifyAt), fresh.Visits.Select(v => v.NotifyAt));
+
+        shifted[0] = first;
+        var called = planner.Replan(shifted, true, resetFuture: true)!;
+        Assert.Equal(first.NotifyAt, called.Visits[0].NotifyAt);
+        Assert.Equal(first.Cycles.Select(c => c.Job), called.Visits[0].Cycles.Select(c => c.Job));
+        Assert.Equal(planner.Replan([first], true)!.Visits.Select(v => v.NotifyAt),
+            called.Visits.Select(v => v.NotifyAt));
+    }
+
+    [Fact]
     public void DelayedOperatorKeepsCalledGroupAndDoesNotWalkTwice()
     {
         var input = Fixture(18);

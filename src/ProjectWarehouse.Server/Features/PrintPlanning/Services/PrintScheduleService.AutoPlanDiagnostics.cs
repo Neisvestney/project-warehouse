@@ -35,7 +35,7 @@ internal sealed partial class PrintScheduleService
     private static string AutoPlanTrigger(PrintAutoPlanState.Entry previous, ProfileChange? change, bool readinessReplan)
     {
         if (change is not null)
-            return change.StartVisit ? "StartVisit" : "ShiftSettings";
+            return change.Reason;
         if (previous.Status.HasError)
             return "RetryAfterError";
         if (previous.Fingerprint is null)

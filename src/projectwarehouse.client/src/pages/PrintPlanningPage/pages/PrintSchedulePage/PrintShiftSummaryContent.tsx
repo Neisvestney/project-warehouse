@@ -34,6 +34,7 @@ import {scheduleDateTime, warehouseWallTime} from "./scheduleTime";
 const reasons: Record<string, string> = {
   ProfileChange: "Изменение загрузки",
   ShiftSettings: "Настройка смены",
+  Replan: "Перепланирование смены",
   StartVisit: "Начало обхода",
   SkipOptionalVisit: "Пропуск дополнительного обхода",
   Recovery: "Восстановление плана",

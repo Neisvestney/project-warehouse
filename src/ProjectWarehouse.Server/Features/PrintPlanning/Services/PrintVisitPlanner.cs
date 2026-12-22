@@ -102,18 +102,18 @@ internal sealed class PrintVisitPlanner(PrintVisitInput input)
         return new PrintVisitPlanner(input with { Window = updated }).Replan(pending, firstCalled);
     }
 
-    internal PrintVisitPlan? Replan(IReadOnlyList<PrintVisitForecast> pending, bool firstCalled)
+    internal PrintVisitPlan? Replan(IReadOnlyList<PrintVisitForecast> pending, bool firstCalled, bool resetFuture = false)
     {
         if (!input.Window.CanClearBeds())
             return null;
         if (!firstCalled)
-            return Search(input.Window, null, pending);
+            return Search(input.Window, null, resetFuture ? [] : pending);
         if (pending.Count == 0)
             return null;
 
         var window = input.Window;
         var first = pending[0];
-        var (ready, deferred) = SplitFirst(pending, id => window.ReadyAt.TryGetValue(id, out var time) &&
+        var (ready, deferred) = SplitFirst(resetFuture ? [first] : pending, id => window.ReadyAt.TryGetValue(id, out var time) &&
             (time <= first.NotifyAt || !window.OccupiedBeds.Contains(id) &&
                 window.BedReleaseReadyAt.GetValueOrDefault(id) == time));
         var simulation = new PrintVisitSimulation(window);

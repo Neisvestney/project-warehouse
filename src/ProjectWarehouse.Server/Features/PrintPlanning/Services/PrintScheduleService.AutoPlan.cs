@@ -258,13 +258,14 @@ internal sealed partial class PrintScheduleService
         assignments = assignments with
         {
             Rounds = AnchorRounds(assignments, previousPlan?.Rounds ?? [], knownRuns, source.AsOf,
-                change?.Date == date ? change.StartVisit ? "Досрочное начало обхода" : "Изменены настройки смены" : null),
+                change?.Date != date ? null : change.Replan ? "Перепланирование смены" :
+                    change.StartVisit ? "Досрочное начало обхода" : "Изменены настройки смены"),
             MissedRemovals = MissedRemovals(previousPlan, knownRuns, source.AsOf),
             SkippedRemovals = previousPlan?.SkippedRemovals
                 .Where(id => knownRuns.GetValueOrDefault(id) is { BedReleasedAt: null }).ToArray() ?? []
         };
         var breaks = ShiftBreaks(source.Periods, period);
-        var dayBreaks = change?.Date == date ? source.SelectedBreaks :
+        var dayBreaks = change?.Date == date && !change.Replan ? source.SelectedBreaks :
             shift?.CurrentPlanJson is { } saved && (shift.Revision > 0 || assignments.ProfileOverride)
                 ? JsonSerializer.Deserialize<WindowSnapshot>(saved)?.DayBreaks : null;
         var json = JsonSerializer.Serialize(new
@@ -291,7 +292,7 @@ internal sealed partial class PrintScheduleService
             {
                 var last = await db.PrintShiftRevisions.Where(r => r.ShiftId == shift.Id)
                     .MinAsync(r => (int?)r.Number, ct) ?? 0;
-                shift.RecordPreliminaryChange(last - 1, previous, change.AuthorId);
+                shift.RecordPreliminaryChange(last - 1, previous, change.AuthorId, change.Reason);
             }
             return;
         }
@@ -305,8 +306,7 @@ internal sealed partial class PrintScheduleService
                 shift.TryRecover(period.Start, profile, json, now);
         }
         else if (!JsonNode.DeepEquals(JsonNode.Parse(shift.CurrentPlanJson!), JsonNode.Parse(json)))
-            shift.TryRevise(shift.Revision, profile, json, change?.Date != date ? "Recalculate" :
-                change.StartVisit ? "StartVisit" : "ShiftSettings",
+            shift.TryRevise(shift.Revision, profile, json, change?.Date != date ? "Recalculate" : change.Reason,
                 now, change?.Date == date ? change.AuthorId : null);
     }
 

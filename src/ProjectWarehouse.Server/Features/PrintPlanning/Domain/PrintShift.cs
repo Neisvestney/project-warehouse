@@ -37,12 +37,12 @@ public sealed class PrintShift(Guid warehouseId, DateOnly date)
         return true;
     }
 
-    public void RecordPreliminaryChange(int number, PrintShiftProfile? previous, Guid? authorId)
+    public void RecordPreliminaryChange(int number, PrintShiftProfile? previous, Guid? authorId, string reason = "ShiftSettings")
     {
         if (number >= 0 || Revision != 0 || PreliminaryAt is null || Profile is null || CurrentPlanJson is null)
             throw new InvalidOperationException("Expected a preliminary shift plan.");
         revisions.Add(new PrintShiftRevision(Id, number, previous, Profile.Value, CurrentPlanJson,
-            "ShiftSettings", PreliminaryAt.Value, authorId));
+            reason, PreliminaryAt.Value, authorId));
     }
 
     public bool TryRecover(DateTime opensAt, PrintShiftProfile profile, string planJson, DateTime recoveredAt)
