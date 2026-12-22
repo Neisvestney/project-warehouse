@@ -959,6 +959,39 @@ public class PrintScheduleTests
 
         Assert.Null(row.Slot);
         Assert.Contains(PrintScheduleIssue.NoSlot, row.Issues);
+        Assert.Equal("MissingPlannedStart", row.NoSlotReason);
+    }
+
+    [Fact]
+    public void UnscheduledRunsDistinguishUnavailablePrinterAndMissingRemovalWindow()
+    {
+        var planner = Planner(At(1, 9), false, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+        var unavailable = Input(Printer, 60, plannedAt: At(1, 10), compatible: [Alternative]);
+        var late = Input(Alternative, 60, plannedAt: At(1, 16, 30));
+        var rows = planner.Build([unavailable, late], [], false).ToDictionary(row => row.Input.Run.Id);
+
+        Assert.Equal("PrinterUnavailable", rows[unavailable.Run.Id].NoSlotReason);
+        Assert.Equal("NoRemovalWindow", rows[late.Run.Id].NoSlotReason);
+        Assert.All(rows.Values, row => Assert.Null(row.Slot));
+    }
+
+    [Fact]
+    public void UnconfirmedStartIdentifiesTheRunBlockingTheNextSlot()
+    {
+        var planner = Planner(At(1, 9), true, new PrintSchedulePeriod(At(1, 9), At(1, 17)));
+        var active = Input(Printer, 60, startedAt: At(1, 8));
+        active = active with { Run = active.Run with { RemoteStartUnconfirmed = true } };
+        var next = Input(Printer, 60, plannedAt: At(1, 10));
+        var row = Assert.Single(planner.Build([active, next], [], false), p => p.Slot is null);
+
+        Assert.Equal(next.Run.Id, row.Input.Run.Id);
+        Assert.Equal("UnconfirmedStart", row.NoSlotReason);
+        Assert.Equal(active.Run.Id, row.BlockingRunId);
+
+        var external = new PrintScheduleOccupancy(Printer, At(1, 8), null, 60, null, true, true) { RunId = Guid.NewGuid() };
+        var blocked = Assert.Single(planner.Build([next], [external], false));
+        Assert.Equal("ExternalUnconfirmedStart", blocked.NoSlotReason);
+        Assert.Equal(external.RunId, blocked.BlockingRunId);
     }
 
     [Fact]
@@ -1291,6 +1324,12 @@ public class PrintScheduleTests
         var planner = new PrintSchedulePlanner([window.Shift], TimeZoneInfo.Utc, window.Shift.Start,
             window.Shift.End, WarehousePrintSettings.Default(true), new Dictionary<Guid, int>());
         var placements = planner.Build(rows, [], false, assignments: loaded);
+        var conflict = loaded with { Visits = [], ConflictedVisit = loaded.Visits.Single() };
+        Assert.All(planner.Build(rows, [], false, assignments: conflict), row =>
+        {
+            Assert.Null(row.Slot);
+            Assert.Equal("VisitConflict", row.NoSlotReason);
+        });
         var nominal = rows.Select(r => r with
             { Run = r.Run with { DurationMinutes = 75, AutoPlanShiftStartAt = window.Shift.Start } }).ToArray();
         foreach (var row in planner.Build(nominal, [], false, assignments: loaded))

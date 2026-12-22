@@ -4,6 +4,7 @@ using System.Text.Json;
 using AutoMapper;
 using AutoMapper.QueryableExtensions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
@@ -32,7 +33,10 @@ internal sealed partial class PrintScheduleService(
     IMapper mapper,
     PrintAutoPlanState autoPlanState,
     IOptions<PrintPlanningOptions> options,
-    GatewaySessions? sessions = null) : IPrintScheduleService
+    GatewaySessions? sessions = null,
+    TimeProvider? autoPlanTime = null,
+    ILogger<PrintScheduleService>? logger = null,
+    IMemoryCache? cache = null) : IPrintScheduleService
 {
     internal const int HorizonDays = 14;
     private const int ForecastHorizonDays = 366;
@@ -41,7 +45,48 @@ internal sealed partial class PrintScheduleService(
     public async Task<PrintScheduleBoard?> GetAsync(Guid warehouseId, ClaimsPrincipal user, CancellationToken ct)
     {
         var source = await LoadAsync(warehouseId, Minute(DateTime.UtcNow), ct);
-        return source is null ? null : await BoardAsync(source, source.Build(false), user, ct);
+        if (source is null)
+            return null;
+        var plan = source.Build(false);
+        var board = await BoardAsync(source, plan, user, ct);
+        LogUnscheduled(source, plan);
+        return board;
+    }
+
+    private void LogUnscheduled(ScheduleSource source, SchedulePlan plan)
+    {
+        if (logger?.IsEnabled(LogLevel.Information) != true)
+            return;
+
+        var rows = plan.Placements.Where(row => row.Slot is null).OrderBy(row => row.Input.Run.Id).ToArray();
+        var key = (nameof(PrintScheduleService), source.WarehouseId);
+        var previous = cache?.Get<string>(key);
+        if (rows.Length == 0)
+        {
+            if (previous is not null)
+            {
+                cache!.Remove(key);
+                logger.LogInformation("Print schedule at warehouse {WarehouseId} has no unscheduled runs", source.WarehouseId);
+            }
+            return;
+        }
+
+        var signature = string.Join(';', rows.Select(row =>
+            $"{row.Input.Run.Id}:{row.Input.Run.PrinterId}:{row.NoSlotReason}:{row.BlockingRunId}"));
+        if (previous == signature)
+            return;
+        cache?.Set(key, signature, TimeSpan.FromMinutes(5));
+        logger.LogInformation("Print schedule at warehouse {WarehouseId} has {UnscheduledCount} unscheduled runs at {AsOf}, horizon {Horizon}",
+            source.WarehouseId, rows.Length, source.AsOf, source.EndsAt);
+        foreach (var row in rows)
+        {
+            var run = row.Input.Run;
+            logger.LogInformation(
+                "Unscheduled print run {PrintRunId} at warehouse {WarehouseId} on printer {PrinterId}: {NoSlotReason}, blocking run {BlockingRunId}, version {PlateVersionId}, shift {ShiftStartAt}, planned start {PlannedStartAt}, release {PlannedReleaseAt}, updated {ScheduleUpdatedAt}, duration {DurationMinutes} min, compatible printers {CompatibleCount}",
+                run.Id, source.WarehouseId, run.PrinterId, row.NoSlotReason, row.BlockingRunId, run.PlateVersionId,
+                run.AutoPlanShiftStartAt, run.PlannedStartAt, row.Input.PlannedReleaseAt, row.Input.ScheduleUpdatedAt, run.DurationMinutes,
+                row.Input.CompatiblePrinterIds.Count);
+        }
     }
 
     public async Task<(WarehousePrintSettings? Value, AppProblemDetails? Error)> UpdateSettingsAsync(

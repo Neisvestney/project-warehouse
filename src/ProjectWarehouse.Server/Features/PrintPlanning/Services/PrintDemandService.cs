@@ -196,7 +196,7 @@ public sealed class PrintDemandService(
         var printers = db.PrintPrinters.Where(printer => printer.WarehouseId == warehouseId && printer.IsActive);
         if (lockedPrinters is not null)
             printers = printers.Where(printer => lockedPrinters.Contains(printer.Id));
-        var active = await printers.Select(printer => new
+        var active = await printers.OrderBy(printer => printer.Id).Select(printer => new
             { printer.Id, printer.Name, printer.PreparationMinutes, printer.Type })
             .ToListAsync(ct);
         if (active.Count == 0 || partIds.Count == 0)

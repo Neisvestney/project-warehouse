@@ -56,7 +56,8 @@ internal sealed partial class PrintScheduleService
             {
                 Printer = new PrintSchedulePrinter(printer.Id, printer.Name, printer.Type, printer.IsActive,
                     printer.PreparationMinutes),
-                printer.GatewayId, printer.ObservedConnection, printer.ObservedActivity, printer.StatusObservedAt
+                printer.GatewayId, printer.ObservedConnection, printer.ObservedActivity, printer.StatusObservedAt,
+                printer.ReadyUntil
             })
             .ToListAsync(ct);
         var printers = devices.Select(d => d.Printer).ToList();
@@ -85,7 +86,7 @@ internal sealed partial class PrintScheduleService
             .OrderBy(run => run.PrinterId)
             .Select(run => new PrintScheduleOccupancy(run.PrinterId, run.StartedAt!.Value, run.EndedAt,
                 run.DurationMinutes, run.ObservedPrintingAt,
-                run.RemoteFileName != null, run.RemoteStartUnconfirmed || run.RemoteNeedsReview))
+                run.RemoteFileName != null, run.RemoteStartUnconfirmed || run.RemoteNeedsReview) { RunId = run.Id })
             .ToListAsync(ct);
         var latestReleases = await db.PrintRuns.Where(run => localPrinterIds.Contains(run.PrinterId) &&
                 run.BedReleasedAt != null)
@@ -152,6 +153,8 @@ internal sealed partial class PrintScheduleService
             .Select(p => p.Id).ToArrayAsync(ct);
         source = source with
         {
+            ArmedPrinters = devices.Where(d => active is not null && d.Printer.IsActive && d.ReadyUntil == active.End)
+                .Select(d => d.Printer.Id).ToHashSet(),
             ApprovedPrinters = approved.Where(remotePrinters.Contains).ToHashSet(),
             GatewayQueue = await PrintGatewayQueue.LoadAsync(db, warehouseId, asOf,
                 options.Value.GCodeTransferBytesPerMinute, ct),
@@ -327,6 +330,7 @@ internal sealed partial class PrintScheduleService
         WarehousePrintMixItem[] Mix, Guid? MixRevision, bool HasMix)
     {
         internal bool StartVisit { get; init; }
+        internal IReadOnlySet<Guid> ArmedPrinters { get; init; } = new HashSet<Guid>();
         internal IReadOnlySet<Guid> RemotePrinters { get; init; } = new HashSet<Guid>();
         internal IReadOnlySet<Guid> ApprovedPrinters { get; init; } = new HashSet<Guid>();
         internal PrintGatewayQueue GatewayQueue { get; init; } = PrintGatewayQueue.Empty;

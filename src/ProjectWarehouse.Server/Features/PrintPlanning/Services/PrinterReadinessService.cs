@@ -14,7 +14,7 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 
 internal sealed class PrinterReadinessService(ApplicationDbContext db, IEntityLockService locks,
     PrintScheduleService schedule, IPrinterConnectionService connections, IFlashForgeRunService remote,
-    IRealtimeNotifier notifier, ILogger<PrinterReadinessService> logger) : IPrinterReadinessService
+    IRealtimeNotifier notifier, ILogger<PrinterReadinessService> logger, PrintAutoPlanState autoPlanState) : IPrinterReadinessService
 {
     internal static bool IsFree(PrinterStatusDto status, DateTime now) =>
         status is { Connection: PrinterConnectionStatus.Online, Activity: "ready", BedOccupied: false,
@@ -63,35 +63,40 @@ internal sealed class PrinterReadinessService(ApplicationDbContext db, IEntityLo
         {
             try
             {
-                var error = await db.Database.ExecuteInTransactionAsync<string?>("print.readiness", async () =>
+                var (error, approvedAt) = await db.Database.ExecuteInTransactionAsync<(string?, DateTime?)>(
+                    "print.readiness", async () =>
                 {
                     await locks.LockAsync<Printer>(id, ct);
                     await locks.LockAsync<Warehouse>(request.WarehouseId, ct);
                     var printer = await db.PrintPrinters.SingleOrDefaultAsync(p => p.Id == id &&
                         p.WarehouseId == request.WarehouseId, ct);
+                    DateTime? confirmedAt = null;
                     if (request.Ready)
                     {
                         if (printer is not { IsActive: true } ||
                             !IsFree((await connections.GetStatusesAsync([printer], ct)).Single(), DateTime.UtcNow) ||
                             await ShiftEndAsync(request.WarehouseId, ct) is not { } end || end <= DateTime.UtcNow)
-                            return "notReady";
+                            return ("notReady", null);
                         var confirmed = await db.PrintPrinters.Where(p => p.Id == id && p.IsActive &&
                                 p.ObservedConnection == PrinterConnectionStatus.Online &&
                                 p.ObservedActivity == "ready" && p.StatusObservedAt == printer.StatusObservedAt)
                             .ExecuteUpdateAsync(setters => setters.SetProperty(p => p.ReadyUntil, end), ct);
                         if (confirmed == 0)
-                            return "notReady";
+                            return ("notReady", null);
+                        confirmedAt = DateTime.UtcNow;
                     }
                     else
                     {
                         if (printer?.ReadyUntil is not { } until || until <= DateTime.UtcNow)
-                            return "notArmed";
+                            return ("notArmed", null);
                         printer.ReadyUntil = null;
                     }
                     await db.SaveChangesAsync(ct);
                     await notifier.PublishEntityChangedAsync(AppEntityType.Printer, id, httpContext: null, ct: ct);
-                    return null;
+                    return (null, confirmedAt);
                 }, ct);
+                if (approvedAt is { } at)
+                    autoPlanState.ConfirmReadiness(request.WarehouseId, id, at);
                 results.Add(new(id, error is null, error));
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)

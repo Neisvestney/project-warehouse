@@ -62,6 +62,8 @@ internal sealed class FlashForgeRunService(
 
         run.RemoteFileName = $"pw-{target.Sha256}.gcode";
         run.AutomaticStartDeadline = request.AutomaticStartDeadline;
+        run.RemoteUploadAttempts = 0;
+        run.RemoteUploadRetryAt = null;
         run.RemoteStartPending = true;
         run.RemoteStartUnconfirmed = true;
         var after = await SaveAsync(run, before, "flashforge.start_requested", ct);

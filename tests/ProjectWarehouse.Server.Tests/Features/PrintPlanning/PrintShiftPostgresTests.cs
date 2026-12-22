@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
@@ -30,15 +31,23 @@ public class PrintShiftPostgresTests
     }
 
     [PostgresFact]
-    public Task ConcurrentRecoveryKeepsOneInitialSnapshotAndOneCurrentPlan() => RunAsync(false);
+    public Task ConcurrentRecoveryKeepsOneInitialSnapshotAndOneCurrentPlan() => RunAsync();
 
     [PostgresFact]
-    public Task AutoPlanPersistsAndReplaysDevSnapshot() => RunAsync(true);
+    public Task AutoPlanPersistsAndReplaysDevSnapshot() => RunAsync(Replay);
 
     [PostgresFact]
-    public Task PendingTransfersUseIndependentGatewayQueues() => RunAsync(true, queue: true);
+    public Task PendingTransfersUseIndependentGatewayQueues() => RunAsync(queue: true);
 
-    private static async Task RunAsync(bool autoplan, bool queue = false)
+    [PostgresFact]
+    public Task LateReadinessRecalculatesEachCalledVisitOnce() => RunAsync((options, config) => ReplayLateShift(options, config));
+
+    [PostgresFact]
+    public Task ReadinessInArrivalMinutePreventsLaterApprovalFromMovingVisit() =>
+        RunAsync((options, config) => ReplayLateShift(options, config, onTime: true));
+
+    private static async Task RunAsync(Func<DbContextOptions<ApplicationDbContext>, IConfiguration, Task>? replay = null,
+        bool queue = false)
     {
         var directory = Path.GetFullPath("../../../../../src/ProjectWarehouse.Server", AppContext.BaseDirectory);
         var config = new ConfigurationBuilder().SetBasePath(directory)
@@ -61,7 +70,7 @@ public class PrintShiftPostgresTests
         try
         {
             await db.Database.ExecuteSqlRawAsync("""CREATE TABLE "AspNetUsers" ("Id" uuid PRIMARY KEY)""");
-            if (autoplan)
+            if (replay is not null || queue)
             {
                 await CopyTables(source);
                 if (queue)
@@ -75,9 +84,9 @@ public class PrintShiftPostgresTests
             var generator = db.GetService<IMigrationsSqlGenerator>();
             foreach (var command in generator.Generate(new AddPrintShifts().UpOperations))
                 await db.Database.ExecuteSqlRawAsync(command.CommandText);
-            if (autoplan)
+            if (replay is not null)
             {
-                await Replay(options, config);
+                await replay(options, config);
                 return;
             }
             var warehouse = Guid.NewGuid();
@@ -191,14 +200,7 @@ public class PrintShiftPostgresTests
             .OrderByDescending(g => g.Count()).Select(g => g.Key).FirstAsync();
         var settings = config.GetSection(PrintPlanningOptions.SectionName).Get<PrintPlanningOptions>() ?? new();
         var state = new PrintAutoPlanState();
-        PrintScheduleService Service(ApplicationDbContext context)
-        {
-            var inventory = new InventoryService(context, new HttpContextAccessor());
-            var demand = new PrintDemandService(context, null!, null!, inventory, null!, null!);
-            return new PrintScheduleService(context, new WarehouseWorkScheduleService(context), demand,
-                null!, null!, null!, new EntityLockService(context), new RunLog(), null!, null!, state,
-                Options.Create(settings));
-        }
+        PrintScheduleService Service(ApplicationDbContext context) => CreateService(context, settings, state);
 
         async Task<PrintAutoPlanState.Entry?> Plan(PrintAutoPlanState.Entry previous)
         {
@@ -272,6 +274,191 @@ public class PrintShiftPostgresTests
         Assert.Equal(2, saved.Revisions.Count);
         Assert.Equal(original.DefaultProfile, saved.Profile);
         Assert.Equal(originalWindow, PrintScheduleService.ReadShiftPlan(saved.CurrentPlanJson, saved.PreliminaryAt)!.Period);
+    }
+
+    private static async Task ReplayLateShift(DbContextOptions<ApplicationDbContext> options, IConfiguration config,
+        bool onTime = false)
+    {
+        await using var db = new ApplicationDbContext(options);
+        var warehouse = await db.PrintPrinters.Where(p => p.IsActive).GroupBy(p => p.WarehouseId)
+            .OrderByDescending(g => g.Count()).Select(g => g.Key).FirstAsync();
+        var settings = config.GetSection(PrintPlanningOptions.SectionName).Get<PrintPlanningOptions>() ?? new();
+        var state = new PrintAutoPlanState();
+        var clock = new ShiftClock { Now = PrintScheduleService.Minute(DateTime.UtcNow) };
+        var logger = new AutoPlanLogger();
+        await db.PrintRuns.Where(run => run.WarehouseId == warehouse && run.AutoPlanShiftStartAt == null &&
+            run.StartedAt == null && run.Outcome == null).ExecuteDeleteAsync();
+        var source = (await CreateService(db, settings, state, clock).LoadAsync(warehouse, clock.Now,
+            CancellationToken.None, includeMix: true))!;
+        Assert.All(source.Demand.Versions, version =>
+            Assert.Equal(version.Printers.Select(p => p.Id).Order(), version.Printers.Select(p => p.Id)));
+        var shift = PrintScheduleService.NextShift(source)!;
+        var date = PrintSchedulePlanner.LocalDate(shift.Start, source.Zone);
+        clock.Now = shift.Start;
+        var opening = Assert.IsType<PrintAutoPlanState.Entry>(await Plan(state.Read(warehouse)));
+        Assert.Equal("InitialPlan", Assert.Single(logger.Calculations)["Trigger"]);
+        var first = (await Assignments()).Visits.First();
+        var firstPrinter = first.Cycles.First().Job.PrinterId;
+        var firstRun = first.Cycles.First().Job.RunId!.Value;
+        var before = await RunSchedules();
+        Assert.NotEmpty(logger.StartChanges);
+        var printer = db.PrintPrinters.Where(p => p.Id == firstPrinter);
+
+        var late = first.NotifyAt.AddMinutes(90);
+        clock.Now = late;
+        await printer.ExecuteUpdateAsync(setters => setters.SetProperty(p => p.StatusObservedAt, late));
+        logger.Events.Clear();
+        Assert.Null(await Plan(opening));
+        Assert.Empty(logger.Events);
+        Assert.Equal(first.ArrivalAt, (await Assignments()).Visits.First().ArrivalAt);
+
+        await Confirm(firstPrinter);
+        var resumed = Assert.IsType<PrintAutoPlanState.Entry>(await Plan(opening));
+        var readinessCalculation = Assert.Single(logger.Calculations);
+        Assert.Equal("Readiness", readinessCalculation["Trigger"]);
+        var after = await RunSchedules();
+        Assert.Equal(before[firstRun].Start, after[firstRun].Start);
+        var expected = before.Keys.Union(after.Keys)
+            .Where(id => before.GetValueOrDefault(id).Start != after.GetValueOrDefault(id).Start)
+            .Select(id => new LoggedStartChange(id, after.TryGetValue(id, out var current) ? current.Printer : before[id].Printer,
+                before.GetValueOrDefault(id).Start, current.Start, current.Updated));
+        Assert.Equal(expected.OrderBy(change => change.PrintRunId), logger.StartChanges.OrderBy(change => change.PrintRunId));
+        var saved = Assert.Single(logger.Events, fields => fields.ContainsKey("@UpdatedRunIds"));
+        Assert.Equal(readinessCalculation["AutoPlanCalculationId"], saved["AutoPlanCalculationId"]);
+        Assert.Contains(firstRun, Assert.IsAssignableFrom<IEnumerable<Guid>>(saved["@UpdatedRunIds"]));
+        Assert.DoesNotContain(firstRun, Assert.IsAssignableFrom<IEnumerable<Guid>>(saved["@AddedRunIds"]));
+        Assert.DoesNotContain(firstRun, Assert.IsAssignableFrom<IEnumerable<Guid>>(saved["@DeletedRunIds"]));
+        var updated = await Assignments();
+        Assert.Equal(first.NotifyAt, updated.Visits[0].NotifyAt);
+        Assert.Equal(late, updated.Visits[0].ArrivalAt);
+        Assert.Equal(first.Cycles.Select(c => c.Job), updated.Visits[0].Cycles.Select(c => c.Job));
+        Assert.All(updated.Visits.Skip(1), visit => Assert.True(visit.NotifyAt >= updated.Visits[0].ServiceEnd));
+
+        Assert.IsType<PrintAutoPlanState.Entry>(await Plan(new PrintAutoPlanState().Read(warehouse)));
+        Assert.Equal(updated.Visits.Select(v => v.NotifyAt), (await Assignments()).Visits.Select(v => v.NotifyAt));
+        clock.Now = late.AddMinutes(1);
+        Assert.Null(await Plan(resumed));
+        await printer.ExecuteUpdateAsync(setters => setters.SetProperty(p => p.ReadyUntil, (DateTime?)null));
+        Assert.Null(await Plan(resumed));
+        clock.Now = late.AddMinutes(2);
+        await Confirm(firstPrinter);
+        Assert.Null(await Plan(resumed));
+
+        var firstRuns = updated.Visits[0].Cycles.Select(c => c.Job.RunId!.Value).ToArray();
+        var firstFinished = updated.Visits[1].NotifyAt.AddMinutes(-15);
+        Assert.True(firstFinished >= updated.Visits[0].ServiceEnd);
+        clock.Now = firstFinished;
+        await db.PrintRuns.Where(r => firstRuns.Contains(r.Id)).ExecuteUpdateAsync(setters => setters
+            .SetProperty(r => r.StartedAt, late).SetProperty(r => r.EndedAt, firstFinished)
+            .SetProperty(r => r.Outcome, PrintRunOutcome.Completed).SetProperty(r => r.BedReleasedAt, firstFinished)
+            .SetProperty(r => r.InspectedAt, firstFinished));
+        logger.Events.Clear();
+        var afterFirst = Assert.IsType<PrintAutoPlanState.Entry>(await Plan(resumed));
+        var recalculation = Assert.Single(logger.Calculations);
+        Assert.Equal("InputsChanged", recalculation["Trigger"]);
+        Assert.Contains("Outcomes", Assert.IsType<string[]>(recalculation["@ChangedInputs"]));
+        var second = (await Assignments()).Visits.First(v => v.NotifyAt > updated.Visits[0].NotifyAt);
+        var secondPrinter = second.Cycles[0].Job.PrinterId;
+        if (onTime)
+        {
+            clock.Now = PrintScheduleService.Minute(second.ArrivalAt).AddSeconds(30);
+            await Confirm(secondPrinter);
+            var arrived = Assert.IsType<PrintAutoPlanState.Entry>(await Plan(afterFirst));
+            Assert.Equal(afterFirst.Status, arrived.Status);
+            Assert.Equal(afterFirst.Fingerprint, arrived.Fingerprint);
+            clock.Now = second.ArrivalAt.AddMinutes(10);
+            await Confirm(secondPrinter);
+            Assert.Null(await Plan(arrived));
+            Assert.Equal(second.ArrivalAt, (await Assignments()).Visits.First().ArrivalAt);
+            return;
+        }
+        clock.Now = second.ArrivalAt.AddMinutes(10);
+        Assert.Null(await Plan(afterFirst));
+        Assert.Equal(second.ArrivalAt, (await Assignments()).Visits.First().ArrivalAt);
+
+        await Confirm(secondPrinter);
+        var secondResumed = Assert.IsType<PrintAutoPlanState.Entry>(await Plan(afterFirst));
+        var midpoint = (await Assignments()).Visits.First();
+        Assert.Equal(second.NotifyAt, midpoint.NotifyAt);
+        Assert.Equal(clock.Now, midpoint.ArrivalAt);
+        Assert.Equal(second.Cycles.Select(c => c.Job), midpoint.Cycles.Select(c => c.Job));
+
+        clock.Now = clock.Now.AddMinutes(1);
+        await Confirm(secondPrinter);
+        Assert.Null(await Plan(secondResumed));
+
+        async Task Confirm(Guid printerId)
+        {
+            await db.PrintPrinters.Where(p => p.Id == printerId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(p => p.ReadyUntil, shift.End));
+            state.ConfirmReadiness(warehouse, printerId, clock.Now);
+        }
+
+        async Task<PrintAutoPlanState.Entry?> Plan(PrintAutoPlanState.Entry previous)
+        {
+            await using var context = new ApplicationDbContext(options);
+            return await CreateService(context, settings, state, clock, logger)
+                .UpdateAutoPlanAsync(warehouse, previous, CancellationToken.None);
+        }
+
+        async Task<Dictionary<Guid, (Guid Printer, DateTime? Start, DateTime? Updated)>> RunSchedules() =>
+            await db.PrintRuns.Where(run => run.WarehouseId == warehouse)
+                .Select(run => new { run.Id, run.PrinterId, run.PlannedStartAt, run.ScheduleUpdatedAt })
+                .ToDictionaryAsync(run => run.Id, run => (run.PrinterId, run.PlannedStartAt, run.ScheduleUpdatedAt));
+
+        async Task<PrintVisitAssignments> Assignments()
+        {
+            var json = await db.PrintShifts.Where(s => s.WarehouseId == warehouse && s.Date == date)
+                .Select(s => s.CurrentPlanJson).SingleAsync();
+            return JsonSerializer.Deserialize<JsonElement>(json!).GetProperty("Assignments")
+                .Deserialize<PrintVisitAssignments>()!;
+        }
+    }
+
+    private static PrintScheduleService CreateService(ApplicationDbContext context, PrintPlanningOptions settings,
+        PrintAutoPlanState state, TimeProvider? clock = null, ILogger<PrintScheduleService>? logger = null)
+    {
+        var inventory = new InventoryService(context, new HttpContextAccessor());
+        var demand = new PrintDemandService(context, null!, null!, inventory, null!, null!);
+        return new PrintScheduleService(context, new WarehouseWorkScheduleService(context), demand,
+            null!, null!, null!, new EntityLockService(context), new RunLog(), null!, null!, state,
+            Options.Create(settings), autoPlanTime: clock, logger: logger);
+    }
+
+    private sealed record LoggedStartChange(Guid PrintRunId, Guid PrinterId,
+        DateTime? PreviousPlannedStartAt, DateTime? PlannedStartAt, DateTime? ScheduleUpdatedAt);
+
+    private sealed class AutoPlanLogger : ILogger<PrintScheduleService>
+    {
+        internal List<Dictionary<string, object?>> Events { get; } = [];
+
+        internal IEnumerable<Dictionary<string, object?>> Calculations =>
+            Events.Where(fields => fields.ContainsKey("@ChangedInputs"));
+
+        internal IEnumerable<LoggedStartChange> StartChanges =>
+            Events.Where(fields => fields.ContainsKey("PrintRunId")).Select(fields => new LoggedStartChange(
+                (Guid)fields["PrintRunId"]!, (Guid)fields["PrinterId"]!,
+                (DateTime?)fields["PreviousPlannedStartAt"], (DateTime?)fields["PlannedStartAt"],
+                (DateTime?)fields["ScheduleUpdatedAt"]))
+            .Concat(Events.Where(fields => fields.ContainsKey("@PlannedStartChanges")).SelectMany(fields =>
+                JsonSerializer.SerializeToElement(fields["@PlannedStartChanges"]).Deserialize<LoggedStartChange[]>()!));
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Information;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (state is IReadOnlyList<KeyValuePair<string, object?>> fields &&
+                fields.Any(field => field.Key is "@ChangedInputs" or "@UpdatedRunIds" or
+                    "PreviousPlannedStartAt" or "@PlannedStartChanges"))
+                Events.Add(fields.ToDictionary());
+        }
+    }
+
+    private sealed class ShiftClock : TimeProvider
+    {
+        public DateTime Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     private sealed class RunLog : IChangeLogService<PrintRunDto>

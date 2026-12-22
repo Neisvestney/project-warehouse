@@ -62,9 +62,7 @@ internal sealed partial class PrintScheduleService
             manual.Select(row => row.Run.Id).ToHashSet(), earlier, prioritizeDemands: true);
         var planner = new PrintVisitPlanner(snapshot.Input);
         var ids = queue.Select(row => row.Run.Id).ToHashSet();
-        var pending = source.Assignments.SelectMany(a => a.ConflictedVisit is { } conflict
-                ? a.Visits.Prepend(conflict) : a.Visits)
-            .Where(v => v.NotifyAt >= shift.Start && v.NotifyAt < shift.End)
+        var pending = SavedVisits(source, shift)
             .Select(v => v with { Cycles = v.Cycles.Where(c => c.Job.RunId is { } id && ids.Contains(id)).ToArray() })
             .Where(v => v.Cycles.Count > 0)
             .OrderBy(v => v.NotifyAt).ToArray();
@@ -127,6 +125,11 @@ internal sealed partial class PrintScheduleService
         }).ToArray();
         return (assignments, output);
     }
+
+    private static IEnumerable<PrintVisitForecast> SavedVisits(ScheduleSource source, PrintSchedulePeriod shift) =>
+        source.Assignments.SelectMany(assignment => assignment.ConflictedVisit is { } conflict
+                ? assignment.Visits.Prepend(conflict) : assignment.Visits)
+            .Where(visit => visit.NotifyAt >= shift.Start && visit.NotifyAt < shift.End);
 
     internal async Task<PrintVisitSnapshot> LoadVisitSnapshotAsync(ScheduleSource source, PrintSchedulePeriod shift,
         IReadOnlyList<PrintSchedulePlacement> anchored, IReadOnlyDictionary<Guid, decimal> carry,

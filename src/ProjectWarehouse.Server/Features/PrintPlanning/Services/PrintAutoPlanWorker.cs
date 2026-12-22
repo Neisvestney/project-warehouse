@@ -11,14 +11,29 @@ namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
 internal sealed class PrintAutoPlanState
 {
     private readonly ConcurrentDictionary<Guid, Entry> entries = new();
+    private readonly ConcurrentDictionary<(Guid Warehouse, Guid Printer), DateTime> approvals = new();
 
     internal sealed record Entry(string? Fingerprint, PrintAutoPlanStatus Status,
-        Guid? MixRevision = null, string? InputsFingerprint = null);
+        Guid? MixRevision = null, string? InputsFingerprint = null, DateTime? ResumedVisitNotifyAt = null,
+        IReadOnlyDictionary<string, string>? InputSections = null);
 
     internal Entry Read(Guid id) => entries.GetValueOrDefault(id) ??
         new(null, new(null, null, null, false, false, []));
 
     internal void Update(Guid id, Entry state) => entries[id] = state;
+
+    internal void ConfirmReadiness(Guid warehouse, Guid printer, DateTime at) =>
+        approvals.AddOrUpdate((warehouse, printer), at, (_, previous) => at > previous ? at : previous);
+
+    internal KeyValuePair<Guid, DateTime>[] ReadApprovals(Guid warehouse) => approvals
+        .Where(approval => approval.Key.Warehouse == warehouse)
+        .Select(approval => KeyValuePair.Create(approval.Key.Printer, approval.Value)).ToArray();
+
+    internal void ConsumeApprovals(Guid warehouse, IReadOnlyList<KeyValuePair<Guid, DateTime>> observed)
+    {
+        foreach (var (printer, at) in observed)
+            approvals.TryRemove(KeyValuePair.Create((warehouse, printer), at));
+    }
 }
 
 internal sealed class PrintAutoPlanWorker(IServiceScopeFactory scopes, PrintAutoPlanState state,
@@ -72,7 +87,8 @@ internal sealed class PrintAutoPlanWorker(IServiceScopeFactory scopes, PrintAuto
                 if (updated is null)
                     continue;
                 state.Update(warehouseId, updated);
-                await NotifyAsync(warehouseId, ct);
+                if (updated.Status != before.Status || updated.Fingerprint != before.Fingerprint)
+                    await NotifyAsync(warehouseId, ct);
             }
             catch (Exception error) when (!ct.IsCancellationRequested)
             {

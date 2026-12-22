@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
@@ -14,14 +13,23 @@ internal sealed partial class PrintScheduleService
 {
     private const int MixHistoryDays = 14;
 
+    private DateTime AutoPlanNow() => (autoPlanTime ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
     internal Task<PrintAutoPlanState.Entry?> UpdateAutoPlanAsync(
         Guid warehouseId, PrintAutoPlanState.Entry previous, CancellationToken ct) =>
         CalculateAutoPlanAsync(warehouseId, previous, null, ct);
 
-    private Task<PrintAutoPlanState.Entry?> CalculateAutoPlanAsync(Guid warehouseId,
-        PrintAutoPlanState.Entry previous, ProfileChange? change, CancellationToken ct) =>
-        db.Database.ExecuteInTransactionAsync<PrintAutoPlanState.Entry?>("print.autoplan", async () =>
+    private async Task<PrintAutoPlanState.Entry?> CalculateAutoPlanAsync(Guid warehouseId,
+        PrintAutoPlanState.Entry previous, ProfileChange? change, CancellationToken ct)
+    {
+        var approvals = change is null ? autoPlanState.ReadApprovals(warehouseId) : [];
+        var consumeApprovals = false;
+        var logDiagnostics = logger?.IsEnabled(LogLevel.Information) == true && (change is null || change.Token is not null);
+        AutoPlanRunChanges? runChanges = null;
+        var result = await db.Database.ExecuteInTransactionAsync<PrintAutoPlanState.Entry?>("print.autoplan", async () =>
         {
+            consumeApprovals = false;
+            runChanges = null;
             await locks.LockKeyAsync("print.autoplan", warehouseId.ToString(), ct);
             var pending = await db.PrintRuns.Where(run => run.WarehouseId == warehouseId &&
                     (run.StartedAt == null && run.Outcome == null || run.StartedAt != null && run.BedReleasedAt == null))
@@ -34,7 +42,7 @@ internal sealed partial class PrintScheduleService
             await locks.LockManyAsync<Printer>(lockedPrinterIds, ct);
             await locks.LockAsync<Warehouse>(warehouseId, ct);
 
-            var source = await LoadAsync(warehouseId, Minute(DateTime.UtcNow), ct, printerIds, includeMix: true);
+            var source = await LoadAsync(warehouseId, Minute(AutoPlanNow()), ct, printerIds, includeMix: true);
             if (source is null || !pendingIds.SetEquals(source.Inputs.Where(row =>
                     row.Run is { StartedAt: null, Outcome: null }).Select(row => row.Run.Id)) ||
                 !pending.Where(run => run.StartedAt != null).Select(run => run.Id).ToHashSet().SetEquals(
@@ -83,14 +91,40 @@ internal sealed partial class PrintScheduleService
             var anchored = source.Planner().Build(source.Inputs.Where(row => !excluded.Contains(row.Run.Id)).ToList(),
                 source.External, propose: false, latestReleases: source.LatestReleases, snapshots: source.Assignments);
             var history = shift is null ? new Dictionary<Guid, MixHistory>() : await LoadMixHistoryAsync(source, shift, ct);
-            var inputsFingerprint = AutoPlanInputsFingerprint(source, shift);
-            var signature = AutoPlanFingerprint(source, shift, inputsFingerprint, anchored, manual, removable, history,
+            var inputs = SerializeAutoPlanInputs(source, shift);
+            var inputsFingerprint = AutoPlanHash(inputs);
+            var signatureData = SerializeAutoPlan(source, shift, inputsFingerprint, anchored, manual, removable, history,
                 conflictRetry: source.Assignments.Any(plan => plan.ConflictedVisit is not null));
-            if (change is null && previous.Fingerprint == signature && !previous.Status.HasError)
-                return null;
+            var signature = AutoPlanHash(signatureData);
+            var unchanged = previous.Fingerprint == signature && !previous.Status.HasError;
+            var (resumedVisit, readinessReplan) = activeShift is not null && (!unchanged || approvals.Length > 0)
+                ? ObserveVisitAction(source, activeShift, activeQueue, approvals, previous.ResumedVisitNotifyAt)
+                : (previous.ResumedVisitNotifyAt, false);
+            if (change is null && unchanged && !readinessReplan)
+            {
+                consumeApprovals = true;
+                return resumedVisit == previous.ResumedVisitNotifyAt ? null :
+                    previous with { ResumedVisitNotifyAt = resumedVisit };
+            }
 
             if (shift is null && (futureQueue.Length > 0 || activeShift is null))
+            {
+                consumeApprovals = activeShift is null;
                 return null;
+            }
+            if (logDiagnostics)
+            {
+                runChanges = new(AutoPlanTrigger(previous, change, readinessReplan));
+                var sections = AutoPlanInputSections(inputs, signatureData);
+                var changedInputs = previous.InputSections is { } baseline
+                    ? sections.Where(section => baseline.GetValueOrDefault(section.Key) != section.Value)
+                        .Select(section => section.Key).ToArray()
+                    : [];
+                logger?.LogInformation(
+                    "Recalculating print auto-plan {AutoPlanCalculationId} for warehouse {WarehouseId} at {AsOf} from {Trigger} with changed inputs {@ChangedInputs}, active shift {ActiveShiftStartAt}, upcoming shift {UpcomingShiftStartAt}",
+                    runChanges.CalculationId, warehouseId, source.AsOf, runChanges.Trigger, changedInputs,
+                    activeShift?.Start, shift?.Start);
+            }
             if (change is null)
                 autoPlanState.Update(warehouseId, previous with { Status = previous.Status with { IsRunning = true } });
             PrintVisitAssignments? active = null;
@@ -143,9 +177,9 @@ internal sealed partial class PrintScheduleService
             var activePrints = active?.Prints.Values.ToArray() ?? [];
             var manualSlots = upcoming?.ManualSlots ?? new Dictionary<Guid, PrintScheduleSlot?>();
             if (!await LockActiveVersionsAsync([.. activePrints, .. prints], ct) ||
-                (shift is not null && DateTime.UtcNow >= shift.Start) ||
-                (activeShift is not null && DateTime.UtcNow >= activeShift.End) ||
-                !await SaveAutoPlanAsync(source, shift, removable, upcoming, activeShift, active, ct))
+                (shift is not null && AutoPlanNow() >= shift.Start) ||
+                (activeShift is not null && AutoPlanNow() >= activeShift.End) ||
+                !await SaveAutoPlanAsync(source, shift, removable, upcoming, activeShift, active, runChanges, ct))
             {
                 if (change is null)
                     autoPlanState.Update(warehouseId, previous);
@@ -158,11 +192,46 @@ internal sealed partial class PrintScheduleService
             await db.SaveChangesAsync(ct);
             var conflictIds = active?.ConflictedVisit?.Cycles.Select(cycle => cycle.Job.RunId).OfType<Guid>().ToHashSet();
             var held = conflictIds is null ? [] : removable.Where(row => conflictIds.Contains(row.Run.Id)).ToArray();
-            var updated = AutoPlanFingerprint(source, shift, inputsFingerprint, anchored, manual, held, history,
+            var updated = SerializeAutoPlan(source, shift, inputsFingerprint, anchored, manual, held, history,
                 prints: prints, manualSlots: manualSlots, activePrints: activePrints, conflictRetry: conflictIds is not null);
-            return new(updated, new(shift?.Start, shift?.End, DateTime.UtcNow, false, false, output),
-                source.MixRevision, inputsFingerprint);
+            consumeApprovals = true;
+            return new(AutoPlanHash(updated), new(shift?.Start, shift?.End, AutoPlanNow(), false, false, output),
+                source.MixRevision, inputsFingerprint, resumedVisit, logDiagnostics ? AutoPlanInputSections(inputs, updated) : null);
         }, ct);
+        if (consumeApprovals)
+            autoPlanState.ConsumeApprovals(warehouseId, approvals);
+        if (result is not null && runChanges is not null)
+            LogAutoPlanChanges(warehouseId, runChanges);
+        return result;
+    }
+
+    private static (DateTime? ResumedVisit, bool Replan) ObserveVisitAction(ScheduleSource source,
+        PrintSchedulePeriod shift, IReadOnlyList<PrintScheduleRunInput> queue,
+        IReadOnlyList<KeyValuePair<Guid, DateTime>> approvals, DateTime? previous)
+    {
+        var pendingIds = queue.Select(row => row.Run.Id).ToHashSet();
+        var first = SavedVisits(source, shift)
+            .Where(visit => visit.Cycles.Any(cycle => cycle.Job.RunId is { } id && pendingIds.Contains(id)))
+            .MinBy(visit => visit.NotifyAt);
+        if (first is null || first.NotifyAt > source.AsOf || first.NotifyAt == previous)
+            return (previous, false);
+
+        var starts = first.Cycles.Select(cycle => cycle.Job.RunId).OfType<Guid>().ToHashSet();
+        var removals = source.Assignments.SelectMany(assignment => assignment.Rounds)
+            .Where(round => !round.Completed && round.PlannedAt == first.NotifyAt && round.Starts.Any(starts.Contains))
+            .SelectMany(round => round.Removals).ToHashSet();
+        if (source.Inputs.Any(row => starts.Contains(row.Run.Id) && row.Run.StartedAt >= first.NotifyAt ||
+                removals.Contains(row.Run.Id) && row.Run.BedReleasedAt >= first.NotifyAt))
+            return (first.NotifyAt, false);
+
+        var printers = first.Cycles.Where(cycle => cycle.Job.RunId is { } id && pendingIds.Contains(id))
+            .Select(cycle => cycle.Job.PrinterId).ToHashSet();
+        var firstApproval = approvals.Where(approval => approval.Value >= first.NotifyAt &&
+                printers.Contains(approval.Key) && source.ArmedPrinters.Contains(approval.Key))
+            .Min(approval => (DateTime?)Minute(approval.Value));
+        return firstApproval is null ? (previous, false) :
+            (first.NotifyAt, firstApproval > Minute(first.ArrivalAt) && first.ArrivalAt < source.AsOf);
+    }
 
     private async Task SaveShiftSnapshotAsync(ScheduleSource source, PrintSchedulePeriod period,
         PrintVisitAssignments assignments, CancellationToken ct, ProfileChange? change = null)
@@ -207,7 +276,7 @@ internal sealed partial class PrintScheduleService
             Demands = source.Demand.Demands.OrderBy(d => d.Demand.Id), source.Demand.Stock,
             Parts = source.Demand.FreeParts.OrderBy(p => p.PartId), Runs = runs
         });
-        var now = DateTime.UtcNow;
+        var now = AutoPlanNow();
         if (upcoming && now >= period.Start)
             throw new InvalidOperationException("The shift opened while saving the preliminary schedule.");
         if (shift is null)
@@ -446,7 +515,7 @@ internal sealed partial class PrintScheduleService
     private async Task<bool> SaveAutoPlanAsync(ScheduleSource source, PrintSchedulePeriod? shift,
         IReadOnlyList<PrintScheduleRunInput> removable, PrintVisitAssignments? upcoming,
         PrintSchedulePeriod? activeShift, PrintVisitAssignments? active,
-        CancellationToken ct)
+        AutoPlanRunChanges? runChanges, CancellationToken ct)
     {
         var manual = upcoming?.ManualSlots ?? new Dictionary<Guid, PrintScheduleSlot?>();
         var ids = removable.Select(row => row.Run.Id).Concat(manual.Keys).ToArray();
@@ -457,7 +526,7 @@ internal sealed partial class PrintScheduleService
             return false;
 
         var changed = new HashSet<Guid>();
-        var now = DateTime.UtcNow;
+        var now = AutoPlanNow();
         var unused = removable.Select(row => row.Run.Id).ToHashSet();
         var releases = new Dictionary<Guid, DateTime>();
         foreach (var (plan, period) in new[] { (active, activeShift), (upcoming, shift) })
@@ -499,6 +568,7 @@ internal sealed partial class PrintScheduleService
         await runLog.CompareAndSaveBatchToChangelog(snapshots.Select(run =>
             new ChangeLogChange<PrintRunDto>(before.GetValueOrDefault(run.Id), run))
             .Concat(deleted.Select(run => new ChangeLogChange<PrintRunDto>(run, null))), ct);
+        runChanges?.Capture(before, snapshots, deleted, now);
         return true;
 
         void SavePrint(Guid id, PlannedPrint print, DateTime shiftStart)
@@ -545,21 +615,24 @@ internal sealed partial class PrintScheduleService
     }
 
     private static string AutoPlanInputsFingerprint(ScheduleSource source, PrintSchedulePeriod? shift) =>
-        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        AutoPlanHash(SerializeAutoPlanInputs(source, shift));
+
+    private static byte[] SerializeAutoPlanInputs(ScheduleSource source, PrintSchedulePeriod? shift) =>
+        JsonSerializer.SerializeToUtf8Bytes(new
         {
             Shift = shift, source.Demand.Today, source.Settings, source.Periods, source.LocalPrinters, source.External,
             source.MixRevision, Demands = source.Demand.Demands.OrderBy(row => row.Demand.Id),
             Releases = source.LatestReleases.OrderBy(row => row.Key),
             source.Outcomes,
-        })));
+        });
 
-    private static string AutoPlanFingerprint(ScheduleSource source, PrintSchedulePeriod? shift, string inputsFingerprint,
+    private static byte[] SerializeAutoPlan(ScheduleSource source, PrintSchedulePeriod? shift, string inputsFingerprint,
         IReadOnlyList<PrintSchedulePlacement> anchored, IReadOnlyList<PrintScheduleRunInput> manual,
         IReadOnlyList<PrintScheduleRunInput> existing, IReadOnlyDictionary<Guid, MixHistory> history,
         IReadOnlyList<PlannedPrint>? prints = null, IReadOnlyDictionary<Guid, PrintScheduleSlot?>? manualSlots = null,
         IReadOnlyList<PlannedPrint>? activePrints = null, bool conflictRetry = false)
     {
-        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        return JsonSerializer.SerializeToUtf8Bytes(new
         {
             Inputs = inputsFingerprint, CurrentShift = ActiveShift(source, shift), source.Mix,
             RetryMinute = conflictRetry ? (DateTime?)source.AsOf : null,
@@ -603,6 +676,6 @@ internal sealed partial class PrintScheduleService
                 .OrderBy(row => row.Item4).ThenBy(row => row.Item3).ThenBy(row => row.Item1).ThenBy(row => row.Item2)
                 .Select(row => new { VersionId = row.Item1, MixId = row.Item2, PrinterId = row.Item3, Start = row.Item4,
                     Shift = row.Item5, Release = row.Item6 }),
-        })));
+        });
     }
 }
