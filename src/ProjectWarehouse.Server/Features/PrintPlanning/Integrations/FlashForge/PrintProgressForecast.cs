@@ -62,7 +62,9 @@ internal static class PrintProgressForecast
             if (remaining <= 0 || remaining > (DateTime.MaxValue - sample.Anchor).TotalSeconds)
                 return (true, false, null);
 
-            return (true, false, sample.Anchor.AddSeconds(remaining));
+            var end = sample.Anchor.AddSeconds(remaining);
+            // Visit snapshots and PostgreSQL timestamps must agree exactly.
+            return (true, false, end.AddTicks(-(end.Ticks % TimeSpan.TicksPerMicrosecond)));
         }
     }
 }

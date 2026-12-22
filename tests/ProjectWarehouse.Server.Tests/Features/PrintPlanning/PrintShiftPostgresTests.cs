@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
@@ -15,6 +16,7 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge;
 using ProjectWarehouse.Server.Migrations;
 
 namespace ProjectWarehouse.Server.Tests.Features.PrintPlanning;
@@ -35,6 +37,9 @@ public class PrintShiftPostgresTests
 
     [PostgresFact]
     public Task AutoPlanPersistsAndReplaysDevSnapshot() => RunAsync(Replay);
+
+    [PostgresFact]
+    public Task TelemetryForecastPersistsMatchingRunAndAssignmentTimes() => RunAsync(ReplayTelemetryForecast);
 
     [PostgresFact]
     public Task PendingTransfersUseIndependentGatewayQueues() => RunAsync(queue: true);
@@ -274,6 +279,100 @@ public class PrintShiftPostgresTests
         Assert.Equal(2, saved.Revisions.Count);
         Assert.Equal(original.DefaultProfile, saved.Profile);
         Assert.Equal(originalWindow, PrintScheduleService.ReadShiftPlan(saved.CurrentPlanJson, saved.PreliminaryAt)!.Period);
+    }
+
+    private static async Task ReplayTelemetryForecast(DbContextOptions<ApplicationDbContext> options, IConfiguration config)
+    {
+        await using var db = new ApplicationDbContext(options);
+        var opening = PrintScheduleService.Minute(DateTime.UtcNow);
+        var zone = opening.Hour < 20 ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
+        var localOpening = TimeZoneInfo.ConvertTimeFromUtc(opening, zone);
+        var date = DateOnly.FromDateTime(localOpening);
+        var warehouse = new Warehouse
+        {
+            Id = Guid.NewGuid(), Name = "Telemetry precision", TimeZoneId = zone.Id,
+            WorkSchedule = new(Enumerable.Repeat(new WarehouseWorkDay([]), 7).ToArray(),
+                [new(date, [new(localOpening.ToString("HH:mm", CultureInfo.InvariantCulture), "24:00")])]),
+            PrintSettings = WarehousePrintSettings.Default(unattended: false)
+        };
+        var printer = new Printer
+        {
+            Id = Guid.NewGuid(), WarehouseId = warehouse.Id, Name = "Telemetry precision",
+            Type = PrinterType.FlashForgeAdventurer5M
+        };
+        var file = new DataFile
+        {
+            Id = Guid.NewGuid(), OriginalFileName = "precision.gcode", StorageKey = Guid.NewGuid().ToString(),
+            ContentType = DataFile.PrintGCodeContentType, SizeBytes = 1_000, CreatedAt = opening
+        };
+        const int durationMinutes = 20;
+        var occupied = new PrintRun
+        {
+            Id = Guid.NewGuid(), WarehouseId = warehouse.Id, Printer = printer, GCodeFile = file,
+            CustomDurationMinutes = durationMinutes, CreatedAt = opening.AddMinutes(-20),
+            StartedAt = opening.AddMinutes(-10), RemoteFileName = file.OriginalFileName
+        };
+        var queued = new PrintRun
+        {
+            Id = Guid.NewGuid(), WarehouseId = warehouse.Id, Printer = printer, GCodeFile = file,
+            CustomDurationMinutes = durationMinutes, CreatedAt = opening.AddMinutes(-10),
+            GCodeSha256 = new string('A', 64)
+        };
+        db.Warehouses.Add(warehouse);
+        db.PrintRuns.AddRange(occupied, queued);
+        await db.SaveChangesAsync();
+
+        var observedAt = DateTime.UtcNow;
+        observedAt = observedAt.AddTicks(-(observedAt.Ticks % TimeSpan.TicksPerSecond));
+        const double ratio = 0.50000000025;
+        PrintProgressForecast.Observe(occupied.Id, occupied.RemoteFileName, observedAt,
+            new FlashForgeDetail(null, "printing", occupied.RemoteFileName, 1, 600)
+            {
+                PrintProgress = JsonSerializer.SerializeToElement(ratio)
+            });
+        var expectedEnd = observedAt.AddSeconds(durationMinutes * 60d * (1 - ratio));
+        Assert.NotEqual(0, expectedEnd.Ticks % TimeSpan.TicksPerMicrosecond);
+
+        var settings = config.GetSection(PrintPlanningOptions.SectionName).Get<PrintPlanningOptions>() ?? new();
+        var clock = new ShiftClock { Now = opening.AddMinutes(-1) };
+        var logger = new AutoPlanLogger();
+        var state = new PrintAutoPlanState();
+        var entry = Assert.IsType<PrintAutoPlanState.Entry>(await Plan(state.Read(warehouse.Id)));
+        var json = await db.PrintShifts.Where(shift => shift.WarehouseId == warehouse.Id)
+            .Select(shift => shift.CurrentPlanJson).SingleAsync();
+        var assignments = JsonSerializer.Deserialize<JsonElement>(json!).GetProperty("Assignments")
+            .Deserialize<PrintVisitAssignments>()!;
+        var visit = Assert.Single(assignments.Visits);
+        Assert.Equal(queued.Id, Assert.Single(visit.Cycles).Job.RunId);
+        Assert.InRange(visit.NotifyAt, expectedEnd.AddTicks(-TimeSpan.TicksPerMicrosecond),
+            expectedEnd.AddTicks(TimeSpan.TicksPerMicrosecond));
+        var slot = Assert.IsType<PrintScheduleSlot>(assignments.ManualSlots[queued.Id]);
+        var saved = await RunSchedules();
+        Assert.Equal(slot.StartAt, saved[queued.Id].PlannedStartAt);
+        Assert.Equal(slot.ReleaseAt, saved[queued.Id].PlannedReleaseAt);
+        Assert.Equal(assignments.ExistingReleases[occupied.Id], saved[occupied.Id].PlannedReleaseAt);
+        Assert.NotNull(saved[occupied.Id].ScheduleUpdatedAt);
+        Assert.NotNull(saved[queued.Id].ScheduleUpdatedAt);
+
+        logger.Events.Clear();
+        clock.Now = clock.Now.AddSeconds(1);
+        Assert.Null(await Plan(entry));
+        Assert.Empty(logger.Events);
+        Assert.Equal(saved.OrderBy(row => row.Key), (await RunSchedules()).OrderBy(row => row.Key));
+        Assert.Equal(json, await db.PrintShifts.Where(shift => shift.WarehouseId == warehouse.Id)
+            .Select(shift => shift.CurrentPlanJson).SingleAsync());
+
+        async Task<PrintAutoPlanState.Entry?> Plan(PrintAutoPlanState.Entry previous)
+        {
+            await using var context = new ApplicationDbContext(options);
+            return await CreateService(context, settings, state, clock, logger)
+                .UpdateAutoPlanAsync(warehouse.Id, previous, CancellationToken.None);
+        }
+
+        Task<Dictionary<Guid, (DateTime? PlannedStartAt, DateTime? PlannedReleaseAt, DateTime? ScheduleUpdatedAt)>>
+            RunSchedules() => db.PrintRuns.Where(run => run.WarehouseId == warehouse.Id)
+                .Select(run => new { run.Id, run.PlannedStartAt, run.PlannedReleaseAt, run.ScheduleUpdatedAt })
+                .ToDictionaryAsync(run => run.Id, run => (run.PlannedStartAt, run.PlannedReleaseAt, run.ScheduleUpdatedAt));
     }
 
     private static async Task ReplayLateShift(DbContextOptions<ApplicationDbContext> options, IConfiguration config,

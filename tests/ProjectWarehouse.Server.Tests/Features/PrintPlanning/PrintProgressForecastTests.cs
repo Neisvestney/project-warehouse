@@ -46,6 +46,20 @@ public sealed class PrintProgressForecastTests
             PrintProgressForecast.Read(runId, FileName, advancedAt, 120));
     }
 
+    [Theory]
+    [InlineData("0.25", 5400)]
+    [InlineData("null", 7140)]
+    public void ForecastMatchesPostgresMicrosecondPrecision(string progress, int remainingSeconds)
+    {
+        var id = Guid.NewGuid();
+        var observed = Evening.AddTicks(127);
+        PrintProgressForecast.Observe(id, FileName, observed, Detail("printing", 60, progress));
+
+        var end = PrintProgressForecast.Read(id, FileName, observed, 120).EstimatedEndAt;
+        Assert.Equal(Evening.AddTicks(120).AddSeconds(remainingSeconds), end);
+        Assert.Equal(DateTimeKind.Utc, end!.Value.Kind);
+    }
+
     [Fact]
     public void MissingProbeDoesNotInvalidateOrRefreshLastObservation()
     {
