@@ -1229,9 +1229,37 @@ public class PrintScheduleTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public void UnconfirmedRemoteRunKeepsItsBedAndHasNoDatedOutput(bool unconfirmed, bool needsReview)
+    [InlineData(true, false, 60)]
+    [InlineData(true, true, 60)]
+    [InlineData(false, false, 29)]
+    public void RemoteStartReservesOnlyUntilRemovalWithoutPromisingOutput(bool queued, bool uploading, int seconds)
+    {
+        var active = Input(Printer, duration: 30, startedAt: At(1, 9));
+        active = active with
+        {
+            Run = active.Run with
+            {
+                RemoteStartPending = queued, RemoteUploadPending = uploading, RemoteStartUnconfirmed = true,
+                TracksPrinterTelemetry = true,
+            },
+        };
+        var next = Input(Printer, duration: 15);
+        var work = new PrintSchedulePeriod(At(1, 9), At(1, 17));
+        var planner = new PrintSchedulePlanner([work], TimeZoneInfo.Utc, At(1, 9).AddSeconds(seconds), At(10, 0),
+            WarehousePrintSettings.Default(false), new Dictionary<Guid, int>());
+        var plan = planner.Build([active, next], [], true);
+        var slot = Assert.Single(plan, row => row.Input.Run.Id == active.Run.Id).Slot!;
+        Assert.NotNull(slot.ReleaseAt);
+        Assert.True(slot.ReleaseAt >= slot.PrintEndAt);
+        Assert.Null(slot.AvailableAt);
+        Assert.True(Assert.Single(plan, row => row.Input.Run.Id == next.Run.Id).Slot?.StartAt >= slot.ReleaseAt);
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, true)]
+    public void UnconfirmedRemoteRunKeepsItsBedAndHasNoDatedOutput(bool unconfirmed, bool needsReview, bool pendingStart)
     {
         var initial = Input(Printer, duration: 30, startedAt: At(1, 9));
         var tracking = initial with
@@ -1241,12 +1269,13 @@ public class PrintScheduleTests
                 TracksPrinterTelemetry = true,
                 RemoteStartUnconfirmed = unconfirmed,
                 RemoteNeedsReview = needsReview,
+                RemoteStartPending = pendingStart,
             },
         };
         var pending = Input(Printer, duration: 15);
         var work = new PrintSchedulePeriod(At(1, 9), At(1, 17));
 
-        foreach (var now in new[] { At(1, 9, 20), At(1, 10) })
+        foreach (var now in new[] { At(1, 9).AddSeconds(30), At(1, 9, 20), At(1, 10) })
         {
             var planner = new PrintSchedulePlanner([work], TimeZoneInfo.Utc, now, At(10, 0),
                 WarehousePrintSettings.Default(false) with { PreparationMinutes = 10 }, new Dictionary<Guid, int>());

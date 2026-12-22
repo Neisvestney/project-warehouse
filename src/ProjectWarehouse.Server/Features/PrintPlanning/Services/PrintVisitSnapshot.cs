@@ -92,7 +92,11 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
         foreach (var (id, release) in earlier.ExistingReleases)
         {
             var run = runs[id];
-            Include(id, run.PrinterId, run.ExpectedOutputs, release, Input.Window.HandledAt(release));
+            var unconfirmed = run.RemoteStartPending || run.RemoteStartUnconfirmed;
+            Include(id, run.PrinterId, unconfirmed ? [] : run.ExpectedOutputs, release, Input.Window.HandledAt(release));
+            if (unconfirmed)
+                foreach (var part in run.ExpectedOutputs)
+                    lots.Add(new(part.PartId, part.Quantity, DateOnly.MaxValue, id, IsUnconfirmed: true));
         }
         foreach (var (id, print) in earlier.Prints)
         {
@@ -307,13 +311,16 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
                     IncludeExpected(placement);
                 continue;
             }
-            if (run.Outcome is null && (run.RemoteStartUnconfirmed || run.RemoteNeedsReview ||
+            if (run.Outcome is null && (run.RemoteStartPending || run.RemoteStartUnconfirmed || run.RemoteNeedsReview ||
                 run.StartedAt is null && !PrintScheduleService.CanReplanVisit(run)))
             {
-                blocked.Add(id);
                 foreach (var part in run.ExpectedOutputs)
                     expected.Add(new(part.PartId, part.Quantity, DateOnly.MaxValue, run.Id, IsUnconfirmed: true));
-                continue;
+                if (!placement.HasRemoteStartForecast)
+                {
+                    blocked.Add(id);
+                    continue;
+                }
             }
             if (run.StartedAt is null && run.Outcome is null && run.PlannedStartAt < asOf)
             {
@@ -340,8 +347,7 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
             }
             if (!ready.ContainsKey(id))
                 continue;
-            if (run.RemoteStartPending || run.RemoteStartUnconfirmed || run.RemoteNeedsReview ||
-                run.RemotePrinterError || run.Outcome == PrintRunOutcome.Failed)
+            if (run.RemoteNeedsReview || run.RemotePrinterError || run.Outcome == PrintRunOutcome.Failed)
             {
                 blocked.Add(id);
                 continue;
@@ -363,7 +369,7 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
             if (end > ready[id])
                 ready[id] = end.Value;
             if (run.InspectedAt is null)
-                beds[id] = run.ExpectedOutputs;
+                beds[id] = placement.HasRemoteStartForecast ? [] : run.ExpectedOutputs;
         }
 
         if (pins.Overlaps(occupied) || pins.Overlaps(blocked))
@@ -394,7 +400,7 @@ internal sealed record PrintVisitSnapshot(PrintVisitInput Input, IReadOnlySet<Gu
         {
             var run = placement.Input.Run;
             if (run.InspectedAt is not null || placement.Slot?.AvailableAt is not { } at ||
-                run.RemoteStartUnconfirmed || run.RemoteNeedsReview || run.RemotePrinterError ||
+                run.RemoteStartPending || run.RemoteStartUnconfirmed || run.RemoteNeedsReview || run.RemotePrinterError ||
                 source.DemandSource is not { } demand)
                 return;
             var date = PrintSchedulePlanner.LocalDate(at, demand.Zone);

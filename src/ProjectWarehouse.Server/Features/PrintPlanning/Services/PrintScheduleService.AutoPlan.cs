@@ -653,7 +653,9 @@ internal sealed partial class PrintScheduleService
                 row.Input.CompatiblePrinterIds,
                 row.Input.Run.IsPrinterPaused,
                 UnknownRelease = row.HasUnknownLiveRelease,
-                EndBucket = row.Input.Run.EstimatedPrintEndAt?.Ticks / TimeSpan.TicksPerMinute / 5,
+                row.HasRemoteStartForecast,
+                EndBucket = (row.HasRemoteStartForecast ? row.Slot?.PrintEndAt : row.Input.Run.EstimatedPrintEndAt)
+                    ?.Ticks / TimeSpan.TicksPerMinute / 5,
                 FixedRelease = row.Input.Run.StartedAt is null ? row.Input.PlannedReleaseAt : null,
                 Overdue = row.Input.Run.StartedAt is null
                     ? row.Input.Run.PlannedStartAt < source.AsOf

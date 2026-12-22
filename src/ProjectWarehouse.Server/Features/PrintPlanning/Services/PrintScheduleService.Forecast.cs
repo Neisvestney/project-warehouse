@@ -65,13 +65,15 @@ internal sealed partial class PrintScheduleService
                 }
                 if (slot.ReleaseAt is { } release)
                     Delay(printer, release.AddMinutes(input.Window.BetweenRunsMinutes));
-                else if (!row.HasUnknownLiveRelease && !run.RemoteStartUnconfirmed && !run.RemoteNeedsReview &&
+                else if (!row.HasUnknownLiveRelease &&
+                         (row.HasRemoteStartForecast || !run.RemoteStartPending && !run.RemoteStartUnconfirmed) &&
+                         !run.RemoteNeedsReview &&
                          !run.RemotePrinterError &&
                          run.Outcome is null or Domain.PrintRunOutcome.Completed &&
                          (run.StartedAt is null || run.EndedAt.HasValue || slot.PrintEndAt > input.Window.Shift.Start))
                 {
                     Delay(printer, slot.PrintEndAt);
-                    beds[printer] = run.ExpectedOutputs;
+                    beds[printer] = row.HasRemoteStartForecast ? [] : run.ExpectedOutputs;
                     owners[printer] = run.Id;
                 }
                 else

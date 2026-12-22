@@ -139,7 +139,7 @@ internal sealed partial class PrintScheduleService
         var source = new ScheduleSource(warehouseId, zone, startsAt, endsAt, asOf, configured, periods, warehousePeriods, printers, inputs,
             external, demand, settings, latestReleases, outcomes, mix, warehouse.PrintMixRevision, warehouse.PrintMix is not null)
         {
-            RemotePrinters = remotePrinters
+            RemotePrinters = remotePrinters, RemoteStartAsOf = observedThrough
         };
         if (!loadAssignments)
             return source;
@@ -335,6 +335,7 @@ internal sealed partial class PrintScheduleService
         internal IReadOnlySet<Guid> ApprovedPrinters { get; init; } = new HashSet<Guid>();
         internal PrintGatewayQueue GatewayQueue { get; init; } = PrintGatewayQueue.Empty;
         internal long TransferRate { get; init; } = 12_000_000;
+        internal DateTime? RemoteStartAsOf { get; init; }
 
         internal IReadOnlySet<Guid> AutomaticStarts(SchedulePlan plan) =>
             plan.Placements.Where(row => row.Automatic || row.Input.Run.AutomaticallyQueued)
@@ -352,7 +353,7 @@ internal sealed partial class PrintScheduleService
                 .ToDictionary(printer => printer.Id, printer => printer.PreparationMinutes!.Value))
         {
             ApprovedPrinters = ApprovedPrinters, GatewayQueue = GatewayQueue, TransferRate = TransferRate,
-            ActiveEnd = ActiveShift(this, NextShift(this))?.End,
+            ActiveEnd = ActiveShift(this, NextShift(this))?.End, RemoteStartAsOf = RemoteStartAsOf ?? AsOf,
         };
 
         internal SchedulePlan Build(bool propose, MovePrintScheduleRunRequest? move = null)

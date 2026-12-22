@@ -28,7 +28,7 @@ internal sealed class FlashForgeRunService(
     IChangeLogService<PrintRunDto> changeLog,
     ILogger<FlashForgeRunService> logger) : IFlashForgeRunService
 {
-    private static readonly TimeSpan DispatchGrace = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan DispatchGrace = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan UnavailableGrace = TimeSpan.FromSeconds(60);
 
     public async Task<(PrintRunDto? Run, AppProblemDetails? Error)> QueueStartAsync(

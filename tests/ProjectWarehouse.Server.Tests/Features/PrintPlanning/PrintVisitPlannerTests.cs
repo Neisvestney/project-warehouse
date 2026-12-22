@@ -203,6 +203,25 @@ public class PrintVisitPlannerTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void UploadAllowsAnotherVisitOnlyAfterEstimatedPrintEnd()
+    {
+        var input = Fixture(1);
+        var printer = input.Window.ReadyAt.Keys.Single();
+        var due = Start.AddMinutes(55);
+        var active = Running(printer, due, input.Recipes[Products[0]][1]);
+        var run = active.Input.Run with
+        {
+            RemoteStartPending = true, RemoteUploadPending = true, RemoteStartUnconfirmed = true,
+        };
+        active = active with { Input = active.Input with { Run = run }, HasRemoteStartForecast = true };
+        var snapshot = PrintVisitSnapshot.TryCreate(input, Start, [active])!;
+        Assert.DoesNotContain(printer, snapshot.BlockedPrinterIds);
+        Assert.Equal(due, snapshot.Input.Window.ReadyAt[printer]);
+        var plan = new PrintVisitPlanner(snapshot.Input).Build();
+        Assert.True(plan.Visits.First().NotifyAt >= due);
+    }
+
+    [Fact]
     public void PinReservesApproachServiceUploadAndRemovalWithoutMovingItsPrinter()
     {
         var input = Fixture(2);

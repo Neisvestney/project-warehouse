@@ -1,5 +1,6 @@
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
+using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge;
 using ProjectWarehouse.Server.Features.PrintPlanning.Models;
 
 namespace ProjectWarehouse.Server.Features.PrintPlanning.Services;
@@ -19,6 +20,7 @@ internal sealed record PrintSchedulePlacement(
     PrintScheduleRunInput Input, PrintScheduleSlot? Slot, bool IsPinned, IReadOnlyList<PrintScheduleIssue> Issues)
 {
     internal bool HasUnknownLiveRelease { get; init; }
+    internal bool HasRemoteStartForecast { get; init; }
     internal bool Automatic { get; init; }
     internal string? NoSlotReason { get; init; }
     internal Guid? BlockingRunId { get; init; }
@@ -33,6 +35,7 @@ internal sealed class PrintSchedulePlanner(
     internal PrintGatewayQueue GatewayQueue { get; init; } = PrintGatewayQueue.Empty;
     internal long TransferRate { get; init; }
     internal DateTime? ActiveEnd { get; init; }
+    internal DateTime RemoteStartAsOf { get; init; } = now;
 
     internal IReadOnlyList<PrintSchedulePlacement> Build(
         IReadOnlyList<PrintScheduleRunInput> inputs, IReadOnlyList<PrintScheduleOccupancy> external,
@@ -72,12 +75,19 @@ internal sealed class PrintSchedulePlanner(
         {
             var run = input.Run;
             var start = run.StartedAt!.Value;
-            var unconfirmed = run.RemoteStartUnconfirmed || run.RemoteNeedsReview;
+            var awaitingRemoteStart = run.RemoteStartPending || run.RemoteStartUnconfirmed;
+            var remoteStartForecast = run.Outcome is null && run.EndedAt is null && run.BedReleasedAt is null &&
+                !run.RemoteNeedsReview && !run.RemotePrinterError &&
+                (run.RemoteStartPending ||
+                    run.RemoteStartUnconfirmed && RemoteStartAsOf - start < FlashForgeRunService.DispatchGrace);
+            var unconfirmed = run.RemoteNeedsReview || awaitingRemoteStart && !remoteStartForecast;
             var printStart = PrintCycleTiming.PrintingStartsAt(start,
                 PreparationMinutes(run.PrinterId),
-                run.TracksPrinterTelemetry && run.Outcome is null && !unconfirmed, input.ObservedPrintingAt, now);
-            if (run.RemoteStartPending && GatewayQueue.PreparedAt.TryGetValue(run.Id, out var prepared))
-                printStart = prepared.AddMinutes(PreparationMinutes(run.PrinterId));
+                run.TracksPrinterTelemetry && run.Outcome is null && !awaitingRemoteStart &&
+                !run.RemoteNeedsReview, input.ObservedPrintingAt, now);
+            if (run.RemoteStartPending && remoteStartForecast)
+                printStart = GatewayQueue.PreparedAt.GetValueOrDefault(run.Id, Later(start, now))
+                    .AddMinutes(PreparationMinutes(run.PrinterId));
             var live = run.IsPrinterActive && run.Outcome is null && run.EndedAt is null;
             var end = run.EndedAt ?? (live ? run.EstimatedPrintEndAt : null) ?? printStart.AddMinutes(run.DurationMinutes);
             var unknownRelease = live && run.BedReleasedAt is null && (run.IsPrinterPaused || end <= now);
@@ -88,17 +98,21 @@ internal sealed class PrintSchedulePlanner(
                 (!upcomingPins.TryGetValue(run.PrinterId, out var nextPin) || WithPause(saved) <= nextPin)
                     ? saved : (DateTime?)null;
             var grouped = preferredRelease is { } timeAtBed && timeAtBed >= Later(end, now) &&
-                (!live || timeAtBed.AddMinutes(-settings.RemovalMinutes) >= end) &&
+                (!live && !remoteStartForecast || timeAtBed.AddMinutes(-settings.RemovalMinutes) >= end) &&
                 groupReleases.Contains((run.Id, timeAtBed));
             var release = unconfirmed || unknownRelease ? null : run.BedReleasedAt ??
                 (grouped ? preferredRelease : calendar.FindRemoval(Later(end, now), preferredRelease));
-            var availability = release is { } time && (run.Outcome is null or PrintRunOutcome.Completed)
+            var availability = release is { } time && !awaitingRemoteStart &&
+                (run.Outcome is null or PrintRunOutcome.Completed)
                 ? WorkEnd(Later(time, now), PrintCycleTiming.HandlingMinutes)
                 : null;
             var reason = run.Outcome is null ? PrintSlotReason.InProgress : PrintSlotReason.AwaitingRemoval;
             placements.Add(run.Id, new(input, new(run.PrinterId, start, end, release, availability, reason,
                     run.EndedAt is { } actualEnd && actualEnd < printStart ? null : printStart),
-                run.IsSchedulePinned, []) { HasUnknownLiveRelease = unknownRelease });
+                run.IsSchedulePinned, [])
+            {
+                HasUnknownLiveRelease = unknownRelease, HasRemoteStartForecast = remoteStartForecast
+            });
             if (run.BedReleasedAt is null)
                 reservations[calendar.Reserve(placements[run.Id].Slot!)] = (run.Id,
                     unconfirmed ? "UnconfirmedStart" : unknownRelease ? "UnknownLiveRelease" : "BedOccupied");
