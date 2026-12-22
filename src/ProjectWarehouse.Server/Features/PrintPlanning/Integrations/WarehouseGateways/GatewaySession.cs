@@ -335,6 +335,12 @@ internal sealed class GatewaySession(Guid warehouseId, Guid gatewayId, bool exte
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
+            if (!pending.Dispatched && command is GatewayHttpCommand { Path: "/printGcode" })
+            {
+                ct.ThrowIfCancellationRequested();
+                return (null, _closed.IsCancellationRequested ? Offline() :
+                    AppProblems.Conflict(ErrorCode.WarehouseGatewayBusy, "The gateway did not become available in time."));
+            }
             if (_closed.IsCancellationRequested)
                 return (null, Disconnected());
             logger.LogWarning("Gateway request {GatewayRequestId} interrupted at {GatewayStage}; caller canceled: {CallerCanceled}",
@@ -352,7 +358,8 @@ internal sealed class GatewaySession(Guid warehouseId, Guid gatewayId, bool exte
             if (pending.Dispatched)
                 Stop();
             ct.ThrowIfCancellationRequested();
-            return (null, Disconnected());
+            return (null, !pending.Dispatched && command is GatewayHttpCommand { Path: "/printGcode" }
+                ? Offline() : Disconnected());
         }
         catch
         {

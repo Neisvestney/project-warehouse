@@ -770,13 +770,17 @@ function RunRow({
                 ? "Ошибка принтера · требуется сверка"
                 : run.remoteNeedsReview
                   ? "Требуется сверка"
-                  : run.remoteStartUnconfirmed
-                    ? run.remoteStartPending
-                      ? "Подготовка к запуску"
-                      : "Проверяем запуск"
-                    : isPrinting && run.tracksPrinterTelemetry && !run.observedPrintingAt
-                      ? "Подготовка"
-                      : statusLabels[run.status]
+                  : run.remoteStartPending && run.remoteStartError
+                    ? "Запуск требует внимания"
+                    : run.remoteStartDeferred
+                      ? "Ожидается связь"
+                      : run.remoteStartUnconfirmed
+                        ? run.remoteStartPending
+                          ? "Подготовка к запуску"
+                          : "Проверяем запуск"
+                        : isPrinting && run.tracksPrinterTelemetry && !run.observedPrintingAt
+                          ? "Подготовка"
+                          : statusLabels[run.status]
             }
             color={
               run.remotePrinterError

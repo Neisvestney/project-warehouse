@@ -52,7 +52,8 @@ internal sealed class FlashForgeMonitor(
             run.StartedAt != null && run.Outcome == null);
         var active = await activeRuns
             .OrderBy(run => run.RemoteStartPending).ThenBy(run => run.StartedAt).ThenBy(run => run.Id)
-            .Select(run => new { run.Id, run.Printer.GatewayId, run.RemoteStartPending, run.RemoteUploadRetryAt,
+            .Select(run => new { run.Id, run.WarehouseId, run.Printer.GatewayId, run.RemoteStartPending, run.RemoteUploadRetryAt,
+                PreparationBlocked = run.RemoteStartError != null,
                 Cached = db.PrinterGCodeFiles.Any(file => file.PrinterId == run.PrinterId &&
                     file.PrinterSerialNumber == run.Printer.SerialNumber &&
                     file.Sha256 == (run.PlateVersionId != null ? run.PlateVersion!.Sha256 : run.GCodeSha256)),
@@ -66,8 +67,13 @@ internal sealed class FlashForgeMonitor(
             .Select(printer => new { printer.Id, printer.WarehouseId, printer.StatusObservedAt, GatewayId = printer.GatewayId!.Value })
             .ToListAsync(ct);
         var activeByGateway = active.ToLookup(run => run.GatewayId ?? Guid.Empty);
-        var preparingGateways = active.Where(run => run.RemoteStartPending && !run.Cached).Select(run => run.GatewayId).ToHashSet();
-        var idleDueBefore = DateTime.UtcNow.AddSeconds(-45);
+        var now = DateTime.UtcNow;
+        var due = active.Where(run => run.RemoteStartPending &&
+            IsPreparationDue(run.PreparationBlocked, run.RemoteUploadRetryAt, now) &&
+            (run.RemoteUploadRetryAt is null || run.GatewayId is not { } gatewayId ||
+                sessions.Find(run.WarehouseId, gatewayId)?.IsOnline == true)).ToLookup(run => run.GatewayId ?? Guid.Empty);
+        var preparingGateways = due.Where(group => group.Any(run => !run.Cached)).Select(group => group.Key).ToHashSet();
+        var idleDueBefore = now.AddSeconds(-45);
         var idleByGateway = idle.Where(printer => sessions.Find(printer.WarehouseId, printer.GatewayId)?.IsOnline == true)
             .GroupBy(printer => printer.GatewayId).ToDictionary(group => group.Key, group =>
                 (preparingGateways.Contains(group.Key) ? group : group.Where(printer =>
@@ -78,8 +84,7 @@ internal sealed class FlashForgeMonitor(
             if (!polling.ContainsKey(gatewayId))
             {
                 var candidates = activeByGateway[gatewayId].ToArray();
-                var pending = candidates.Where(run => run.RemoteStartPending &&
-                    (run.RemoteUploadRetryAt == null || run.RemoteUploadRetryAt <= DateTime.UtcNow))
+                var pending = due[gatewayId]
                     .OrderBy(run => run.RemoteUploadRetryAt ?? run.StartedAt).ToArray();
                 var selectedIndex = SelectPending(pending.Select(run => run.Cached).ToArray(),
                     _cacheBypasses.GetValueOrDefault(gatewayId));
@@ -96,6 +101,9 @@ internal sealed class FlashForgeMonitor(
             }
         }
     }
+
+    internal static bool IsPreparationDue(bool blocked, DateTime? retryAt, DateTime now) =>
+        !blocked && (retryAt is null || retryAt <= now);
 
     internal static int SelectPending(IReadOnlyList<bool> cached, int bypasses)
     {

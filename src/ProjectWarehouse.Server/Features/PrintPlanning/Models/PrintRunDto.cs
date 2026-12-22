@@ -42,6 +42,7 @@ public sealed record PrintRunDto(
     internal bool IsPrinterPaused { get; init; }
     internal DateTime? EstimatedPrintEndAt { get; init; }
     public bool RemoteStartPending { get; init; }
+    public bool RemoteStartDeferred { get; init; }
     public bool RemoteUploadPending { get; init; }
     public AppFieldError? RemoteStartError { get; init; }
     public bool RemoteStartUnconfirmed { get; init; }
@@ -76,6 +77,7 @@ public sealed record PrintRunDto(
             ReleaseGroupId = run.ReleaseGroupId,
             ReleaseGroupNotifyAt = run.ReleaseGroupNotifyAt,
             RemoteStartPending = run.RemoteStartPending,
+            RemoteStartDeferred = run.RemoteStartPending && run.RemoteUploadRetryAt != null,
             RemoteUploadPending = run.RemoteUploadPending,
             RemoteStartError = run.RemoteStartError,
             RemoteStartUnconfirmed = run.RemoteStartUnconfirmed,

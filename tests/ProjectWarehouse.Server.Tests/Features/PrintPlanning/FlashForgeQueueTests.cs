@@ -1,4 +1,6 @@
 using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge;
+using ProjectWarehouse.Server.Infrastructure;
+using ProjectWarehouse.Server.Models;
 
 namespace ProjectWarehouse.Server.Tests.Features.PrintPlanning;
 
@@ -19,4 +21,57 @@ public class FlashForgeQueueTests
     [Fact]
     public void CachedHeadKeepsItsPlace() =>
         Assert.Equal(0, FlashForgeMonitor.SelectPending([true, true], 0));
+
+    [Theory]
+    [InlineData(false, null, true)]
+    [InlineData(false, 0, true)]
+    [InlineData(false, 1, false)]
+    [InlineData(true, null, false)]
+    [InlineData(true, -1, false)]
+    public void PreparationWaitsUntilDueAndSkipsBlockedRuns(bool blocked, int? retryOffsetSeconds, bool expected)
+    {
+        var now = new DateTime(2026, 12, 22, 12, 0, 0, DateTimeKind.Utc);
+        var retryAt = retryOffsetSeconds is { } offset ? now.AddSeconds(offset) : (DateTime?)null;
+
+        Assert.Equal(expected, FlashForgeMonitor.IsPreparationDue(blocked, retryAt, now));
+    }
+
+    [Theory]
+    [InlineData(ErrorCode.WarehouseGatewayOffline, true)]
+    [InlineData(ErrorCode.WarehouseGatewayBusy, true)]
+    [InlineData(ErrorCode.WarehouseGatewayDisconnected, false)]
+    [InlineData(ErrorCode.WarehouseGatewayTimeout, false)]
+    [InlineData(ErrorCode.WarehouseGatewayTransportError, false)]
+    public void OnlyKnownUnsentCommandsMayReturnToPreparation(ErrorCode code, bool expected)
+    {
+        var error = AppProblems.Root(502, code, "Gateway error.");
+
+        Assert.Equal(expected, FlashForgeRunService.WasNotDispatched(error));
+    }
+
+    [Theory]
+    [InlineData("printer_connect_failed", true)]
+    [InlineData("connection_failed", false)]
+    [InlineData("invalid_download", false)]
+    public void OnlyFailedTcpConnectProvesPrinterDidNotReceiveStart(string gatewayCode, bool unsent)
+    {
+        var error = AppProblems.Root(502, ErrorCode.WarehouseGatewayTransportError, "Gateway error.",
+            new Dictionary<string, object> { ["gatewayCode"] = gatewayCode });
+
+        Assert.Equal(unsent, FlashForgeRunService.WasNotDispatched(error));
+        if (gatewayCode == "invalid_download")
+            Assert.False(FlashForgeRunService.CanRetryUpload(error));
+    }
+
+    [Theory]
+    [InlineData("printer_write_failed")]
+    [InlineData("download_failed")]
+    public void TransferInterruptionsCanRetryPreparation(string gatewayCode)
+    {
+        var error = AppProblems.Root(502, ErrorCode.WarehouseGatewayTransportError, "Transfer interrupted.",
+            new Dictionary<string, object> { ["gatewayCode"] = gatewayCode });
+
+        Assert.True(FlashForgeRunService.CanRetryUpload(error));
+        Assert.False(FlashForgeRunService.WasNotDispatched(error));
+    }
 }

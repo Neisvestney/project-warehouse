@@ -30,6 +30,7 @@ internal sealed class FlashForgeRunService(
 {
     internal static readonly TimeSpan DispatchGrace = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan UnavailableGrace = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan PreparationRetryDelay = TimeSpan.FromSeconds(15);
 
     public async Task<(PrintRunDto? Run, AppProblemDetails? Error)> QueueStartAsync(
         PrintRun run, StartPrintRunRequest request, CancellationToken ct)
@@ -78,17 +79,18 @@ internal sealed class FlashForgeRunService(
         try
         {
             var target = await LoadAsync(id, ct);
-            if (target is not { RemoteStartPending: true, RemoteFileName: { } fileName } || target.StartedAt != queuedAt)
+            if (target is not { RemoteStartPending: true, RemoteFileName: { } fileName } ||
+                target.StartedAt != queuedAt || target.PreparationBlocked || target.RemoteUploadRetryAt > DateTime.UtcNow)
                 return;
 
             var error = await PrepareAndDispatchAsync(id, target, fileName, ct);
             if (error is not null)
-                await FailPreparationAsync(id, error, ct, queuedAt);
+                await SavePreparationErrorAsync(id, queuedAt, error, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             logger.LogError(ex, "FlashForge remote start failed for {PrintRunId}", id);
-            await FailPreparationAsync(id, Interrupted(), ct, queuedAt);
+            await SavePreparationErrorAsync(id, queuedAt, Interrupted(), ct);
         }
     }
 
@@ -99,53 +101,54 @@ internal sealed class FlashForgeRunService(
         if (await CheckReadyAsync(target, credentials, ct) is { } problem)
             return problem;
 
-        if (!await db.PrintRuns.AnyAsync(run => run.Id == id && run.RemoteUploadPending, ct))
+        if (!target.RemoteUploadPending)
         {
-            await DispatchAsync(id, target, fileName, retryMissingFile: true, ct);
+            await DispatchAsync(id, target, fileName, retryMissingFile: !target.UploadCompleted, ct);
             return null;
         }
-        if (!await db.PrintRuns.AnyAsync(run => run.Id == id && run.RemoteStartPending &&
-                run.StartedAt == target.StartedAt, ct))
-            return null;
-
-        if (await db.PrintRuns.AnyAsync(run => run.Id == id && run.RemoteUploadAttempts >= 3, ct))
-            return Interrupted();
-        await db.Database.ExecuteInTransactionAsync("print.forge.upload_attempt", async () =>
+        var canUpload = await db.Database.ExecuteInTransactionAsync("print.forge.prepare_upload", async () =>
         {
             await locks.LockAsync<PrintRun>(id, ct);
             var run = await db.PrintRuns.SingleAsync(run => run.Id == id, ct);
             await db.Entry(run).ReloadAsync(ct);
-            run.RemoteUploadAttempts++;
-            run.RemoteUploadRetryAt = null;
-            await db.SaveChangesAsync(ct);
+            if (!run.RemoteStartPending || run.StartedAt != target.StartedAt || run.RemoteStartError is not null)
+                return false;
+            if (run.RemoteUploadRetryAt is not null)
+            {
+                run.RemoteUploadRetryAt = null;
+                await db.SaveChangesAsync(ct);
+            }
+            return true;
         }, ct);
+        if (!canUpload)
+            return null;
+        if (target.RemoteUploadRetryAt is not null)
+            await NotifyScheduleChangedAsync(target.WarehouseId, ct);
+
         var uploadError = await UploadAsync(target, credentials, fileName, ct);
         if (uploadError is not null)
-        {
-            if (CanRetryUpload(uploadError))
-            {
-                var deferred = await db.Database.ExecuteInTransactionAsync("print.forge.upload_deferred", async () =>
-                {
-                    await locks.LockAsync<PrintRun>(id, ct);
-                    var run = await db.PrintRuns.SingleAsync(run => run.Id == id, ct);
-                    await db.Entry(run).ReloadAsync(ct);
-                    if (!run.RemoteStartPending || run.RemoteUploadAttempts >= 3)
-                        return false;
-                    run.RemoteUploadRetryAt = DateTime.UtcNow.AddSeconds(15);
-                    await db.SaveChangesAsync(ct);
-                    return true;
-                }, ct);
-                if (deferred)
-                    return null;
-            }
             return uploadError;
-        }
-        await db.Database.ExecuteInTransactionAsync("print.forge.upload_observed", async () =>
+
+        var stillPending = await db.Database.ExecuteInTransactionAsync("print.forge.upload_observed", async () =>
         {
+            await locks.LockAsync<PrintRun>(id, ct);
             await locks.LockAsync<Printer>(target.PrinterId, ct);
             await ObserveFileAsync(target, credentials.SerialNumber, DateTime.UtcNow, uploaded: true, ct);
+            var run = await db.PrintRuns.SingleAsync(run => run.Id == id, ct);
+            await db.Entry(run).ReloadAsync(ct);
+            var matches = run.RemoteStartPending && run.StartedAt == target.StartedAt && run.RemoteStartError is null;
+            if (matches)
+            {
+                run.RemoteUploadPending = false;
+                // Remember the completed upload so a later readiness retry preserves the missing-file limit.
+                run.RemoteUploadAttempts = 1;
+            }
             await db.SaveChangesAsync(ct);
+            return matches;
         }, ct);
+        if (!stillPending)
+            return null;
+
         if (await CheckReadyAsync(target, credentials, ct) is { } readyError)
             return readyError;
 
@@ -153,50 +156,66 @@ internal sealed class FlashForgeRunService(
         return null;
     }
 
-    private async Task<bool> DispatchAsync(Guid id, Target target, string fileName, bool retryMissingFile, CancellationToken ct)
+    private async Task DispatchAsync(Guid id, Target target, string fileName, bool retryMissingFile, CancellationToken ct)
     {
         var dispatchAt = await db.Database.ExecuteInTransactionAsync<DateTime?>("print.forge.prepare_dispatch", async () =>
         {
             await locks.LockAsync<PrintRun>(id, ct);
             var run = (await db.PrintRuns.FindAsync([id], ct))!;
             await db.Entry(run).ReloadAsync(ct);
-            if (!run.RemoteStartPending || run.StartedAt != target.StartedAt)
+            if (!run.RemoteStartPending || run.StartedAt != target.StartedAt || run.RemoteStartError is not null)
                 return null;
 
             var before = await SnapshotAsync(id, ct);
             var now = DateTime.UtcNow;
             run.RemoteStartPending = false;
             run.RemoteUploadPending = false;
+            run.RemoteUploadRetryAt = null;
             run.StartedAt = now.AddTicks(-(now.Ticks % 10));
             await SaveAsync(run, before, "flashforge.dispatching", ct);
             return run.StartedAt;
         }, ct);
         if (dispatchAt is null)
-            return false;
+            return;
 
-        var retry = await db.Database.ExecuteInTransactionAsync("print.forge.dispatch", async () =>
+        await db.Database.ExecuteInTransactionAsync("print.forge.dispatch", async () =>
         {
             await locks.LockAsync<PrintRun>(id, ct);
             var run = (await db.PrintRuns.FindAsync([id], ct))!;
             await db.Entry(run).ReloadAsync(ct);
             if (run.Outcome is not null || !run.RemoteStartUnconfirmed || run.RemoteNeedsReview ||
                 run.StartedAt != dispatchAt)
-                return false;
+                return;
 
             await locks.LockAsync<Printer>(target.PrinterId, ct);
             var before = await SnapshotAsync(id, ct);
             var printer = await db.PrintPrinters.AsNoTracking().SingleAsync(printer => printer.Id == target.PrinterId, ct);
-            if (run.AutomaticStartDeadline <= DateTime.UtcNow)
+            if (!printer.IsActive || printer.WarehouseId != target.WarehouseId ||
+                printer.GatewayId != target.Printer.GatewayId || printer.SerialNumber != target.Printer.SerialNumber ||
+                GetCredentials(printer) is not { } credentials)
             {
-                RejectStart(run, InvalidState("The automatic print start window has expired."));
-                await SaveAsync(run, before, "flashforge.start_expired", ct);
-                return false;
+                RestorePending(run, target.StartedAt, uploadPending: false);
+                run.RemoteStartError = FirstError(InvalidState("The printer connection changed during preparation."));
+                await SaveAsync(run, before, "flashforge.preparation_blocked", ct);
+                return;
             }
-            var (response, gatewayError) = printer.IsActive && printer.WarehouseId == target.WarehouseId &&
-                printer.GatewayId == target.Printer.GatewayId && printer.SerialNumber == target.Printer.SerialNumber &&
-                GetCredentials(printer) is { } credentials
-                ? await gateway.StartPrintAsync(target.WarehouseId, printer.GatewayId!.Value, credentials, fileName, ct)
-                : ((GatewayHttpResult?)null, InvalidState("The printer connection changed during preparation."));
+            if (printer.Ip != target.Printer.Ip || printer.ProtectedCheckCode != target.Printer.ProtectedCheckCode)
+            {
+                RestorePending(run, target.StartedAt, uploadPending: false);
+                run.RemoteUploadRetryAt = DateTime.UtcNow + PreparationRetryDelay;
+                await SaveAsync(run, before, "flashforge.start_deferred", ct);
+                return;
+            }
+
+            var (response, gatewayError) = await gateway.StartPrintAsync(target.WarehouseId, printer.GatewayId!.Value,
+                credentials, fileName, ct);
+            if (WasNotDispatched(gatewayError))
+            {
+                RestorePending(run, target.StartedAt, uploadPending: false);
+                run.RemoteUploadRetryAt = DateTime.UtcNow + PreparationRetryDelay;
+                await SaveAsync(run, before, "flashforge.start_deferred", ct);
+                return;
+            }
             var printerReply = FlashForgeResponse.Read(response);
             var code = printerReply?.Code;
             if (printerReply?.ConfirmsMissingFile == true)
@@ -206,40 +225,47 @@ internal sealed class FlashForgeRunService(
                     db.PrinterGCodeFiles.Remove(cached);
                 if (retryMissingFile)
                 {
-                    run.RemoteStartPending = true;
-                    run.RemoteUploadPending = true;
-                    run.StartedAt = target.StartedAt;
+                    RestorePending(run, target.StartedAt, uploadPending: true);
                     await SaveAsync(run, before, "flashforge.file_missing", ct);
-                    return true;
+                    return;
                 }
             }
 
-            var error = gatewayError?.Status is StatusCodes.Status409Conflict or StatusCodes.Status503ServiceUnavailable
-                ? gatewayError
-                : code switch
-                {
-                    null or 0 => null,
-                    2 => AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied, "The printer reports that it is busy."),
-                    _ => PrinterError("The printer rejected the start command.", code),
-                };
-            if (code is null && error is null)
-                return false;
+            if (code is null)
+                return;
+
+            var error = code switch
+            {
+                0 => null,
+                2 => AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied, "The printer reports that it is busy."),
+                _ => PrinterError("The printer rejected the start command.", code),
+            };
+            if (error is not null)
+            {
+                RestorePending(run, target.StartedAt, uploadPending: false);
+                run.RemoteStartError = FirstError(error);
+                await SaveAsync(run, before, "flashforge.start_rejected", ct);
+                return;
+            }
 
             run.RemoteStartUnconfirmed = false;
-            if (error is not null)
-                RejectStart(run, error);
-            else
-                await ObserveFileAsync(target, printer.SerialNumber!, DateTime.UtcNow, uploaded: false, ct);
-            await SaveAsync(run, before, error is null ? "flashforge.start_confirmed" : "flashforge.start_rejected", ct);
-            return false;
+            await ObserveFileAsync(target, printer.SerialNumber!, DateTime.UtcNow, uploaded: false, ct);
+            await SaveAsync(run, before, "flashforge.start_confirmed", ct);
         }, ct);
         await NotifyPrinterChangedAsync(target.PrinterId, ct);
         await NotifyScheduleChangedAsync(target.WarehouseId, ct);
-        return retry;
     }
 
-    private async Task FailPreparationAsync(Guid id, AppProblemDetails error, CancellationToken ct, DateTime queuedAt)
+    private static void RestorePending(PrintRun run, DateTime? queuedAt, bool uploadPending)
     {
+        run.RemoteStartPending = true;
+        run.RemoteUploadPending = uploadPending;
+        run.StartedAt = queuedAt;
+    }
+
+    private async Task SavePreparationErrorAsync(Guid id, DateTime queuedAt, AppProblemDetails error, CancellationToken ct)
+    {
+        var retry = CanRetryUpload(error);
         var changed = await db.Database.ExecuteInTransactionAsync<(Guid PrinterId, Guid WarehouseId)?>(
             "print.forge.start_failed", async () =>
         {
@@ -248,13 +274,21 @@ internal sealed class FlashForgeRunService(
             if (run is null)
                 return null;
             await db.Entry(run).ReloadAsync(ct);
-            if (!run.RemoteStartPending || run.StartedAt != queuedAt)
+            if (!run.RemoteStartPending || run.StartedAt != queuedAt || run.RemoteStartError is not null)
                 return null;
 
             await locks.LockAsync<Printer>(run.PrinterId, ct);
+            if (retry)
+            {
+                run.RemoteUploadRetryAt = DateTime.UtcNow + PreparationRetryDelay;
+                await db.SaveChangesAsync(ct);
+                return (run.PrinterId, run.WarehouseId);
+            }
+
             var before = await SnapshotAsync(id, ct);
-            RejectStart(run, error);
-            await SaveAsync(run, before, "flashforge.start_rejected", ct);
+            run.RemoteUploadRetryAt = null;
+            run.RemoteStartError = FirstError(error);
+            await SaveAsync(run, before, "flashforge.preparation_blocked", ct);
             return (run.PrinterId, run.WarehouseId);
         }, ct);
         if (changed is { } runTarget)
@@ -264,16 +298,8 @@ internal sealed class FlashForgeRunService(
         }
     }
 
-    private static void RejectStart(PrintRun run, AppProblemDetails error)
-    {
-        run.AutomaticStartDeadline = null;
-        run.StartedAt = null;
-        run.RemoteFileName = null;
-        run.RemoteStartPending = false;
-        run.RemoteUploadPending = false;
-        run.RemoteStartUnconfirmed = false;
-        run.RemoteStartError = error.Errors.Values.SelectMany(errors => errors).First();
-    }
+    private static AppFieldError FirstError(AppProblemDetails error) =>
+        error.Errors.Values.SelectMany(errors => errors).First();
 
     private static AppProblemDetails Interrupted() => AppProblems.Conflict(ErrorCode.PrintRemoteStartInterrupted,
         "Remote print preparation was interrupted.");
@@ -474,9 +500,16 @@ internal sealed class FlashForgeRunService(
             ErrorCode.WarehouseGatewayBusy or ErrorCode.WarehouseGatewayOffline or
                 ErrorCode.WarehouseGatewayDisconnected or ErrorCode.WarehouseGatewayTimeout => true,
             ErrorCode.WarehouseGatewayTransportError =>
-                field.Args?.GetValueOrDefault("gatewayCode") is "connection_failed" or "timeout",
+                field.Args?.GetValueOrDefault("gatewayCode") is "connection_failed" or "timeout" or
+                    "printer_write_failed" or "download_failed",
             _ => false
         });
+
+    internal static bool WasNotDispatched(AppProblemDetails? error) =>
+        error?.Errors.Values.SelectMany(errors => errors).Any(field =>
+            field.Code is ErrorCode.WarehouseGatewayBusy or ErrorCode.WarehouseGatewayOffline ||
+            field.Code == ErrorCode.WarehouseGatewayTransportError &&
+            field.Args?.GetValueOrDefault("gatewayCode") is "printer_connect_failed") == true;
 
     private static AppProblemDetails? CheckFileSize(Target target) =>
         target.FileBytes is <= 0 or > WarehouseGatewayCommands.MaxFileSize
@@ -498,6 +531,8 @@ internal sealed class FlashForgeRunService(
     private Task<Target?> LoadAsync(Guid id, CancellationToken ct) => db.PrintRuns.AsNoTracking().Where(run => run.Id == id)
         .Select(run => new Target(run.WarehouseId, run.PrinterId, run.Printer, run.StartedAt,
             run.Outcome, run.RemoteFileName, run.RemoteStartPending, run.RemoteStartUnconfirmed,
+            run.RemoteUploadPending, !run.RemoteUploadPending && run.RemoteUploadAttempts > 0,
+            run.RemoteStartError != null, run.RemoteUploadRetryAt,
             run.PlateVersionId != null ? run.PlateVersion!.Sha256 : run.GCodeSha256,
             run.PlateVersionId != null ? run.PlateVersion!.File.StorageKey : run.GCodeFile!.StorageKey,
             (run.PlateVersionId != null ? (long?)run.PlateVersion!.File.SizeBytes : run.GCodeFile!.SizeBytes) ?? 0))
@@ -514,5 +549,6 @@ internal sealed class FlashForgeRunService(
 
     private sealed record Target(Guid WarehouseId, Guid PrinterId, Printer Printer,
         DateTime? StartedAt, PrintRunOutcome? Outcome, string? RemoteFileName, bool RemoteStartPending, bool RemoteStartUnconfirmed,
+        bool RemoteUploadPending, bool UploadCompleted, bool PreparationBlocked, DateTime? RemoteUploadRetryAt,
         string? Sha256, string? StorageKey, long FileBytes);
 }

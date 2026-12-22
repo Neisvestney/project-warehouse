@@ -296,6 +296,49 @@ public sealed class GatewaySessionTests
     private static Task SendBodyAsync(WebSocket socket, byte[] payload, CancellationToken ct) =>
         socket.SendAsync(payload.AsMemory(), WebSocketMessageType.Binary, true, ct).AsTask();
 
+    [Theory]
+    [InlineData(true, ErrorCode.WarehouseGatewayOffline)]
+    [InlineData(false, ErrorCode.WarehouseGatewayDisconnected)]
+    public async Task StartDisconnectDistinguishesUnsentCommandFromLostReply(bool beforeSend, ErrorCode expected)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var ct = timeout.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, ct);
+        using var server = await listener.AcceptTcpClientAsync(ct);
+        using var socket = WebSocket.CreateFromStream(server.GetStream(), true, GatewayProtocol.Subprotocol,
+            Timeout.InfiniteTimeSpan);
+        using var traces = new GatewayTraceCache();
+        var sending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new GatewaySession(Guid.NewGuid(), Guid.NewGuid(), false, NullLogger.Instance, traces, async () =>
+        {
+            sending.TrySetResult();
+            if (beforeSend)
+                await resume.Task.WaitAsync(ct);
+        });
+        var receive = session.RunAsync(socket, ct);
+        try
+        {
+            var start = new GatewayHttpCommand(Guid.NewGuid(), 5000, "192.168.1.1", 8898, "POST", "/printGcode", [], 1);
+            var operation = session.ExecuteAsync(start, null, ct);
+            await sending.Task.WaitAsync(ct);
+            if (!beforeSend)
+                Assert.True(await client.GetStream().ReadAsync(new byte[1024], ct) > 0);
+            session.Stop();
+            resume.TrySetResult();
+            var (_, error) = await operation.WaitAsync(ct);
+            Assert.Equal(expected, Assert.Single(error!.Errors["root"]).Code);
+        }
+        finally
+        {
+            session.Stop();
+            await receive;
+        }
+    }
+
     [Fact]
     public async Task GatewayDisconnectCancelsStaging()
     {

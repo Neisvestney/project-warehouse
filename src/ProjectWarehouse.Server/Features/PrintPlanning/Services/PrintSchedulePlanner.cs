@@ -77,7 +77,7 @@ internal sealed class PrintSchedulePlanner(
             var start = run.StartedAt!.Value;
             var awaitingRemoteStart = run.RemoteStartPending || run.RemoteStartUnconfirmed;
             var remoteStartForecast = run.Outcome is null && run.EndedAt is null && run.BedReleasedAt is null &&
-                !run.RemoteNeedsReview && !run.RemotePrinterError &&
+                run.RemoteStartError is null && !run.RemoteNeedsReview && !run.RemotePrinterError &&
                 (run.RemoteStartPending ||
                     run.RemoteStartUnconfirmed && RemoteStartAsOf - start < FlashForgeRunService.DispatchGrace);
             var unconfirmed = run.RemoteNeedsReview || awaitingRemoteStart && !remoteStartForecast;

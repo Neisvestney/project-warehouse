@@ -225,7 +225,7 @@ static bool parse_headers(char *header, size_t expected)
     return have_length;
 }
 
-static bool read_headers(pull_t *pull, int64_t deadline)
+static bool read_headers(pull_t *pull, int64_t deadline, bool *invalid)
 {
     size_t used = 0;
     while (used < PULL_HEADER_LIMIT) {
@@ -240,16 +240,19 @@ static bool read_headers(pull_t *pull, int64_t deadline)
                 pull->offset = i + 4;
                 pull->buffered = used - pull->offset;
                 if (pull->buffered > pull->remaining || memchr(pull->input, 0, pull->offset)) {
+                    *invalid = true;
                     return false;
                 }
                 unsigned char saved = pull->input[pull->offset];
                 pull->input[pull->offset] = '\0';
                 bool valid = parse_headers((char *)pull->input, pull->remaining);
                 pull->input[pull->offset] = saved;
+                *invalid = !valid;
                 return valid;
             }
         }
     }
+    *invalid = true;
     return false;
 }
 
@@ -281,8 +284,9 @@ static bool connect_with_retry(pull_t *pull)
 }
 
 pull_t *pull_open(gateway_session_t *session, const char *request_id, const char *sha256,
-                  size_t length, int64_t deadline)
+                  size_t length, int64_t deadline, bool *invalid)
 {
+    *invalid = false;
     pull_t *pull = calloc(1, sizeof(*pull));
     if (!pull) {
         log_failure("Pull allocation");
@@ -295,6 +299,7 @@ pull_t *pull_open(gateway_session_t *session, const char *request_id, const char
     const char *failure = "Pull metadata";
     if (!length || !valid_request_id(request_id) || !parse_digest(sha256, pull->expected) ||
         mbedtls_sha256_starts(&pull->hash, 0) != 0) {
+        *invalid = true;
         goto failed;
     }
     failure = "HTTPS connect";
@@ -307,7 +312,7 @@ pull_t *pull_open(gateway_session_t *session, const char *request_id, const char
         goto failed;
     }
     failure = "HTTPS response headers";
-    if (!read_headers(pull, http_deadline) || !active(pull, http_deadline)) {
+    if (!read_headers(pull, http_deadline, invalid) || !active(pull, http_deadline)) {
         goto failed;
     }
     ESP_LOGI(TAG, "HTTPS pull ready; free heap=%zu largest block=%zu",
@@ -329,6 +334,7 @@ int pull_read(pull_t *pull, unsigned char *data, size_t capacity, const atomic_b
         return 0;
     }
     const char *failure = "HTTPS response body";
+    int result = -1;
     if (!active(pull, pull->deadline)) {
         goto failed;
     }
@@ -349,6 +355,7 @@ int pull_read(pull_t *pull, unsigned char *data, size_t capacity, const atomic_b
         }
     }
     failure = "HTTPS body SHA-256";
+    result = PULL_INVALID_BODY;
     if (mbedtls_sha256_update(&pull->hash, data, count) != 0) {
         goto failed;
     }
@@ -368,7 +375,7 @@ int pull_read(pull_t *pull, unsigned char *data, size_t capacity, const atomic_b
 failed:
     pull->failed = true;
     log_failure(failure);
-    return -1;
+    return result;
 }
 
 void pull_close(pull_t *pull)

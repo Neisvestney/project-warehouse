@@ -645,7 +645,7 @@ static const char *stream_upload(command_t *command, pull_t *pull, int fd, int r
         set_upload_phase(command, NULL);
         int count = error ? 0 : stream.sizes[slot];
         if (count <= 0 || count > remaining) {
-            error = "download_failed";
+            error = count == PULL_INVALID_BODY || count > remaining ? "invalid_download" : "download_failed";
             break;
         }
         set_upload_phase(command, &command->upload.write_us);
@@ -689,12 +689,13 @@ static const char *run_http(command_t *command, const cJSON *json)
         if (command->pull_slot) {
             set_upload_phase(command, &command->upload.wait_us);
             int64_t opening = gateway_now_ms();
+            bool invalid;
             pull = pull_open(command->session, command->id, string_field(json, "bodySha256"),
-                             remaining, command->deadline);
+                             remaining, command->deadline, &invalid);
             command->upload.open_ms = gateway_now_ms() - opening;
             set_upload_phase(command, NULL);
             if (!pull) {
-                return "download_failed";
+                return invalid ? "invalid_download" : "download_failed";
             }
         }
         fd = new_socket(SOCK_STREAM);
@@ -707,7 +708,7 @@ static const char *run_http(command_t *command, const cJSON *json)
                 close(fd);
                 fd = -1;
             }
-            error = "connection_failed";
+            error = !connected && strcmp(path, "/printGcode") == 0 ? "printer_connect_failed" : "connection_failed";
         }
     }
 

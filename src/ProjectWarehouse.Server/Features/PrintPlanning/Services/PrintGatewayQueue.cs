@@ -23,7 +23,7 @@ internal sealed record PrintGatewayQueue(
         if (gateways.Count == 0)
             return Empty;
         var rows = await db.PrintRuns.Where(r => r.WarehouseId == warehouseId && r.Outcome == null &&
-                (r.RemoteStartPending || r.StartedAt == null && r.Printer.ReadyUntil > now) &&
+                (r.RemoteStartPending && r.RemoteStartError == null || r.StartedAt == null && r.Printer.ReadyUntil > now) &&
                 r.Printer.GatewayId != null)
             .Select(r => new
             {

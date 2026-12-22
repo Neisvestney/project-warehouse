@@ -52,7 +52,13 @@ export default function PrintScheduleDetails({
           {selected.run.remoteStartError && (
             <Alert severity="error">{resolveErrorMessage(selected.run.remoteStartError)}</Alert>
           )}
-          {unconfirmed && (
+          {selected.run.remoteStartDeferred && (
+            <Alert severity="info">
+              Стол зарезервирован. После восстановления связи запуск продолжится автоматически, даже
+              если смена уже закончилась.
+            </Alert>
+          )}
+          {unconfirmed && !selected.run.remoteStartDeferred && !selected.run.remoteStartError && (
             <Alert severity={selected.run.remotePrinterError ? "error" : "warning"}>
               {selected.run.remotePrinterError && "Принтер сообщил об ошибке. "}
               {selected.run.remoteNeedsReview

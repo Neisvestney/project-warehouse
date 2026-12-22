@@ -53,6 +53,8 @@ function slotStatus(run: PrintRunDto, printing: boolean): SlotStatus | undefined
     return {label: "Нужна сверка", color: "warning", icon: WarningAmberIcon};
   if (run.remoteStartError)
     return {label: "Ошибка запуска", color: "error", icon: ErrorOutlineIcon};
+  if (run.remoteStartDeferred)
+    return {label: "Ожидается связь", color: "neutral", icon: AccessTimeIcon};
   if (run.remoteUploadPending)
     return {label: "Загружается", color: "info", icon: HourglassEmptyIcon, stripeSeconds: 4};
   if (run.remoteStartPending) return {label: "В очереди", color: "neutral", icon: AccessTimeIcon};
