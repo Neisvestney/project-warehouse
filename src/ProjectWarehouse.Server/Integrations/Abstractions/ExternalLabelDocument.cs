@@ -34,8 +34,8 @@ public record ExternalLabelDocument(
 public record ExternalLabelFailure(string PostingNumber, string? Message);
 
 /// <summary>
-/// A single-page PDF label of one posting, in the layout <paramref name="Kind"/> names, with the number
-/// printed on it when the marketplace states one.
+/// A single-page PDF label of one posting, in the layout <paramref name="Kind"/> names, with the scanner
+/// payload and, where distinct, the human-readable label number.
 /// </summary>
 public record ExternalLabelPage(string PostingNumber, byte[] Content, LabelKind Kind, string? Barcode = null,
-    string? ParcelExternalId = null);
+    string? ParcelExternalId = null, string? LabelNumber = null);

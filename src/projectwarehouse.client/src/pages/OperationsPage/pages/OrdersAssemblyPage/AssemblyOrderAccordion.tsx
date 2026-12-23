@@ -31,6 +31,7 @@ import RefreshingAccordionHeading from "./RefreshingAccordionHeading";
 import {useAssemblyOrderRefresh} from "./assemblyOrderRefresh";
 
 interface AssemblyOrderAccordionProps {
+  expandScan: number;
   order: OrderDetailsDto;
   canFulfill: boolean;
   selectedTaskIds: Set<string>;
@@ -39,6 +40,7 @@ interface AssemblyOrderAccordionProps {
 }
 
 function AssemblyOrderAccordion({
+  expandScan,
   order,
   canFulfill,
   selectedTaskIds,
@@ -48,7 +50,12 @@ function AssemblyOrderAccordion({
   const tasks = order.assemblyTasks;
   const {isOrderRefreshing, isTaskRefreshing} = useAssemblyOrderRefresh();
 
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(!!expandScan);
+  const [lastScan, setLastScan] = useState(expandScan);
+  if (lastScan !== expandScan) {
+    setLastScan(expandScan);
+    if (expandScan) setExpanded(true);
+  }
 
   const taskStates = useMemo(
     () =>

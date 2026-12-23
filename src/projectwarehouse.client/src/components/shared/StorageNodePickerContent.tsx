@@ -1,4 +1,4 @@
-import {useState, useCallback, useMemo} from "react";
+import {useState, useMemo} from "react";
 import {
   Alert,
   Box,
@@ -15,7 +15,6 @@ import {green} from "@mui/material/colors";
 import {useQuery} from "@tanstack/react-query";
 import {
   storagePlacesGetNodesOptions,
-  warehousesGetByIdForPrintOptions,
   warehousesGetByIdOptions,
   warehousesGetDefaultNodeOptions,
 } from "@/api/@tanstack/react-query.gen";
@@ -23,9 +22,9 @@ import StoragePlaceNodeTree from "@/features/warehouse/StoragePlaceNodeTree";
 import WarehouseCanvas from "@/features/warehouse/WarehouseCanvas";
 import ScannerBlock from "@/components/ScannerBlock/ScannerBlock";
 import {useHardwareScanner} from "@/hooks/useHardwareScanner";
-import {parseEntityBarcode} from "@/utils/barcodeUtils";
 import {buildNodePath, formatStoragePlaceNodeName} from "@/components/shared/nodePathUtils";
 import type {SelectedNode} from "@/components/shared/nodePathUtils";
+import {useStorageNodeBarcode} from "./useStorageNodeBarcode";
 
 export type {SelectedNode};
 
@@ -76,67 +75,26 @@ function StorageNodePickerContent({
     [nodes],
   );
 
-  const {
-    data: allNodes,
-    isError: allNodesIsError,
-    refetch: refetchAllNodes,
-  } = useQuery({
-    ...warehousesGetByIdForPrintOptions({path: {id: warehouseId}}),
-    enabled: open,
-    meta: {suppressGlobalError: true},
+  const resolveStorageNode = useStorageNodeBarcode(warehouseId, open);
+
+  function handleSelectByBarcode(barcode: string) {
+    const {node, error} = resolveStorageNode(barcode);
+    if (!node) {
+      setScanError(error);
+      setScanKey((k) => k + 1);
+      return;
+    }
+
+    const owningPlace = storagePlaces.find((sp) => sp.name === node.nodePath[0]);
+    if (owningPlace) setSelectedStoragePlaceId(owningPlace.id);
+
+    onSelect(node);
+    setScanError(null);
+  }
+
+  useHardwareScanner(({barcode}) => {
+    if (open) handleSelectByBarcode(barcode);
   });
-
-  const handleSelectByBarcode = useCallback(
-    (barcode: string) => {
-      const failScan = (message: string) => {
-        setScanError(message);
-        setScanKey((k) => k + 1);
-      };
-
-      const parsed = parseEntityBarcode(barcode);
-      if (!parsed) {
-        failScan(`Неизвестный штрих-код: ${barcode.trim()}`);
-        return;
-      }
-      if (parsed.entity !== "storagePlaceNode") {
-        failScan("Этот штрих-код не относится к ячейке хранения");
-        return;
-      }
-
-      if (!allNodes) {
-        if (allNodesIsError) {
-          void refetchAllNodes();
-          failScan("Не удалось загрузить ячейки склада, повторите сканирование");
-        } else {
-          failScan("Ячейки склада ещё загружаются, повторите сканирование");
-        }
-        return;
-      }
-
-      const found = allNodes.find((n) => n.id === parsed.id);
-      if (!found) {
-        failScan(`Ячейка не найдена: ${parsed.id}`);
-        return;
-      }
-
-      // print DTO carries only the path, so the owning place is resolved by its name (path root)
-      const owningPlace = storagePlaces.find((sp) => sp.name === found.name[0]);
-      if (owningPlace) setSelectedStoragePlaceId(owningPlace.id);
-
-      onSelect({nodeId: found.id, nodePath: found.name});
-      setScanError(null);
-    },
-    [allNodes, allNodesIsError, refetchAllNodes, storagePlaces, onSelect],
-  );
-
-  useHardwareScanner(
-    useCallback(
-      (e) => {
-        if (open) handleSelectByBarcode(e.barcode);
-      },
-      [open, handleSelectByBarcode],
-    ),
-  );
 
   const handleNodeSelect = (nodeId: string) => {
     if (parentNodeIds.has(nodeId)) return;

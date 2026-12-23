@@ -3,6 +3,7 @@ import type {TagFilter} from "@/features/tags";
 import {matchesSearchTokens, toSearchTokens} from "@/utils/searchUtils";
 
 export interface AssemblyFilters {
+  orderIds?: readonly string[];
   searchString: string;
   warehouseId: string | null;
   catalogItemIds: readonly string[];
@@ -12,12 +13,14 @@ export interface AssemblyFilters {
 /** The worklist arrives unfiltered; these are the same rules the server applies to the orders list. */
 export function filterAssemblyOrders(
   orders: readonly OrderDetailsDto[],
-  {searchString, warehouseId, catalogItemIds, tagFilter}: AssemblyFilters,
+  {searchString, warehouseId, catalogItemIds, tagFilter, orderIds}: AssemblyFilters,
 ): OrderDetailsDto[] {
   const tokens = toSearchTokens(searchString);
   const itemIds = new Set(catalogItemIds);
+  const selected = new Set(orderIds);
   return orders.filter(
     (o) =>
+      (!selected.size || selected.has(o.id)) &&
       (!warehouseId || o.warehouseId === warehouseId) &&
       (itemIds.size === 0 ||
         o.boxes.some((b) => b.components.some((c) => itemIds.has(c.catalogItemId)))) &&

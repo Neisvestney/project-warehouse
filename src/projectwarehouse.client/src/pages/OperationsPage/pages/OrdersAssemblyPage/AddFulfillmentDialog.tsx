@@ -1,4 +1,5 @@
 import {useCallback, useRef, useState} from "react";
+import {Capacitor} from "@capacitor/core";
 import {
   Alert,
   Button,
@@ -29,8 +30,10 @@ import type {
 import {ClampedIntegerField} from "@/components/form/ClampedIntegerField";
 import {countFulfilledQty} from "@/components/orders/orderAssemblyUtils";
 import {formatStoragePlaceNodeName} from "@/components/shared/nodePathUtils";
+import {useStorageNodeBarcode} from "@/components/shared/useStorageNodeBarcode";
 import {useBackClosable} from "@/hooks/useBackClosable";
 import {useDefaultStorageNode} from "@/hooks/useDefaultStorageNode";
+import {useHardwareScanner} from "@/hooks/useHardwareScanner";
 import {useNodeItemCount} from "@/hooks/useNodeItemCount";
 import {useRetainedValue} from "@/hooks/useRetainedValue";
 import {extractErrorMessage, resolveErrorMessage} from "@/utils/errorUtils";
@@ -40,6 +43,10 @@ import {
   UnfilledCounter,
 } from "@/components/orders/assembly/ComponentRow";
 import {NO_PICKS, type CompositionPicks} from "@/components/orders/assembly/compositionPicks";
+import {
+  CellScanTargetsContext,
+  type CellScanTargets,
+} from "@/components/orders/assembly/cellScanTargets";
 import {
   EMPTY_STATUS,
   isComplete,
@@ -89,12 +96,13 @@ function AddFulfillmentDialog({open, ...props}: AddFulfillmentDialogProps) {
         paper: {sx: {pointerEvents: open ? undefined : "none"}},
       }}
     >
-      {shownOpen && <AddFulfillmentContent {...props} />}
+      {shownOpen && <AddFulfillmentContent {...props} open={open} />}
     </Dialog>
   );
 }
 
 function AddFulfillmentContent({
+  open,
   onClose,
   orderId,
   warehouseId,
@@ -102,7 +110,7 @@ function AddFulfillmentContent({
   taskBoxId,
   component,
   boxLabel,
-}: Omit<AddFulfillmentDialogProps, "open">) {
+}: AddFulfillmentDialogProps) {
   const queryClient = useQueryClient();
   const {refreshOrder} = useAssemblyOrderRefresh();
   const {registry, scrollToFirst} = useTodoRegistry();
@@ -114,8 +122,15 @@ function AddFulfillmentContent({
   const [bundleStatus, setBundleStatus] = useState<SlotStatus>(EMPTY_STATUS);
   const [bundlePicks, setBundlePicks] = useState<CompositionPicks>(NO_PICKS);
   const [error, setError] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [failedItems, setFailedItems] = useState<BatchFulfillFailedItem[]>([]);
   const submittingRef = useRef(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [scanTargets] = useState<CellScanTargets>(() => new Map());
+  const resolveStorageNode = useStorageNodeBarcode(
+    warehouseId,
+    open && Capacitor.isPluginAvailable("AtolScanner"),
+  );
 
   const isVariation = component.catalogItemType === "variation";
   const leaf = chainLeaf(chain);
@@ -209,6 +224,7 @@ function AddFulfillmentContent({
     if (submittingRef.current || !canSubmit) return;
     submittingRef.current = true;
     setError(null);
+    setScanError(null);
     setFailedItems([]);
 
     const fulfillment = buildRequest();
@@ -235,6 +251,21 @@ function AddFulfillmentContent({
 
   const isPending = mutation.isPending || batchMutation.isPending;
   const leftAfter = component.quantity - fulfilled - addingNow;
+
+  useHardwareScanner(({barcode}) => {
+    const content = contentRef.current;
+    if (!open || isPending || submittingRef.current || !content) return;
+    if (content.closest('[aria-hidden="true"]')) return;
+
+    const targets = [...scanTargets].filter(
+      ([button]) => !button.disabled && button.getClientRects().length > 0,
+    );
+    if (targets.length !== 1) return;
+
+    const {node, error} = resolveStorageNode(barcode);
+    setScanError(error ?? null);
+    if (node) targets[0][1](node);
+  });
 
   return (
     <>
@@ -272,7 +303,7 @@ function AddFulfillmentContent({
         </Stack>
       </DialogTitle>
 
-      <DialogContent>
+      <DialogContent ref={contentRef}>
         <TodoRegistryProvider registry={registry}>
           <Stack spacing={1.5} sx={{mt: 1}}>
             {isVariation && (
@@ -286,6 +317,7 @@ function AddFulfillmentContent({
                   setBundleEntries([]);
                   setBundleStatus(EMPTY_STATUS);
                   setBundlePicks(NO_PICKS);
+                  setScanError(null);
                 }}
               />
             )}
@@ -296,15 +328,20 @@ function AddFulfillmentContent({
                 catalogItemType="standard"
                 status={{filled: nodeReady ? 1 : 0, total: 1}}
                 summary={
-                  <NodeControl
-                    warehouseId={warehouseId}
-                    catalogItemId={effectiveItemId}
-                    node={node}
-                    isDefault={!override && !!defaultNode}
-                    available={available}
-                    needQty={quantity}
-                    onSelect={setOverride}
-                  />
+                  <CellScanTargetsContext value={scanTargets}>
+                    <NodeControl
+                      warehouseId={warehouseId}
+                      catalogItemId={effectiveItemId}
+                      node={node}
+                      isDefault={!override && !!defaultNode}
+                      available={available}
+                      needQty={quantity}
+                      onSelect={(picked) => {
+                        setOverride(picked);
+                        setScanError(null);
+                      }}
+                    />
+                  </CellScanTargetsContext>
                 }
               />
             )}
@@ -326,15 +363,20 @@ function AddFulfillmentContent({
             )}
 
             {effectiveType === "bundle" && effectiveItemId && (
-              <BundleTree
-                key={effectiveItemId}
-                catalogItemId={effectiveItemId}
-                warehouseId={warehouseId}
-                needTimes={addingNow}
-                picks={bundlePicks}
-                onPicksChange={setBundlePicks}
-                onChange={handleBundleChange}
-              />
+              <CellScanTargetsContext value={scanTargets}>
+                <BundleTree
+                  key={effectiveItemId}
+                  catalogItemId={effectiveItemId}
+                  warehouseId={warehouseId}
+                  needTimes={addingNow}
+                  picks={bundlePicks}
+                  onPicksChange={(update) => {
+                    setBundlePicks(update);
+                    setScanError(null);
+                  }}
+                  onChange={handleBundleChange}
+                />
+              </CellScanTargetsContext>
             )}
 
             {effectiveType && effectiveType !== "unit" && (
@@ -346,6 +388,7 @@ function AddFulfillmentContent({
               />
             )}
 
+            {scanError && <Alert severity="error">{scanError}</Alert>}
             {error && <Alert severity="error">{error}</Alert>}
             {failedItems.length > 0 && (
               <Alert severity="error">

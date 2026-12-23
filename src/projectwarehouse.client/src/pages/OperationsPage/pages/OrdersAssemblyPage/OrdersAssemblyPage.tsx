@@ -1,6 +1,7 @@
-import {useState} from "react";
+import {useLayoutEffect, useRef, useState} from "react";
 import {
   Alert,
+  Button,
   Box,
   Checkbox,
   CircularProgress,
@@ -11,6 +12,11 @@ import {
   Typography,
 } from "@mui/material";
 import RefreshIcon from "@mui/icons-material/Refresh";
+import QrCodeScannerIcon from "@mui/icons-material/QrCodeScanner";
+import {formatOrderNumber} from "@/components/orders/orderUtils";
+import {useHardwareScanner} from "@/hooks/useHardwareScanner";
+import AssemblyScanDialog from "./AssemblyScanDialog";
+import {resolveAssemblyScan} from "./resolveAssemblyScan";
 import PlaylistAddCheckIcon from "@mui/icons-material/PlaylistAddCheck";
 import BulkBar, {type BulkAction} from "@/components/BulkBar";
 import type {TableInfoStat} from "@/components/TableInfoBar";
@@ -106,8 +112,31 @@ function OrdersAssemblyPage() {
   const ordersQuery = useQuery({...ordersGetAllAssemblyOptions(), gcTime: 0});
 
   const allOrders = ordersQuery.data ?? [];
-  const filters = {searchString, warehouseId, catalogItemIds, tagFilter};
+  const [orderIds, setOrderIds] = useSyncedWithQueryState<string[]>(
+    "order",
+    (q) => Array.from(new Set(q?.split(",").filter(Boolean))),
+    (v) => v.join(",") || null,
+  );
+  const [scanOpen, setScanOpen] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanNumber, setScanNumber] = useState(0);
+  // Hardware scans can arrive before the router commits the previous chip.
+  const pendingOrderIds = useRef(orderIds);
+  useLayoutEffect(() => {
+    pendingOrderIds.current = orderIds;
+  }, [orderIds]);
+
+  function changeOrderIds(ids: string[]) {
+    pendingOrderIds.current = ids;
+    setOrderIds(ids);
+  }
+  const filters = {searchString, warehouseId, catalogItemIds, tagFilter, orderIds};
   const orders = filterAssemblyOrders(allOrders, filters);
+  const expandScan = orders.length === 1 && orderIds.length ? scanNumber + 1 : 0;
+  const extraChips = orderIds.map((id) => {
+    const order = allOrders.find((o) => o.id === id);
+    return {id, label: order ? "Заказ " + formatOrderNumber(order.number) : "Заказ вне списка"};
+  });
 
   // No edit lock here on purpose: several assemblers on one order is the normal case, and they need
   // to see each other's fulfillments instead of a "being edited" banner.
@@ -178,6 +207,36 @@ function OrdersAssemblyPage() {
   );
   const labelOrders = selectedOrders.filter((o) => o.marketplaceOrder);
   const visibleOrderIds = new Set(orders.map((o) => o.id));
+  const hiddenScans = allOrders.some((o) => orderIds.includes(o.id) && !visibleOrderIds.has(o.id));
+
+  function resolveCode(barcode: string) {
+    if (!ordersQuery.data)
+      return {
+        error: ordersQuery.isError
+          ? "Не удалось загрузить заказы"
+          : "Заказы ещё загружаются. Повторите сканирование",
+      };
+    return resolveAssemblyScan(allOrders, barcode);
+  }
+
+  function addOrder(id: string) {
+    setScanError(null);
+    const ids = pendingOrderIds.current;
+    if (!ids.includes(id)) changeOrderIds([...ids, id]);
+    setScanNumber((n) => n + 1);
+  }
+
+  useHardwareScanner(({barcode}) => {
+    if (
+      selectedOrders.length ||
+      scanOpen ||
+      document.querySelector('.MuiModal-root:not([aria-hidden="true"])')
+    )
+      return;
+    const result = resolveCode(barcode);
+    if ("error" in result) setScanError(result.error);
+    else addOrder(result.order.id);
+  });
   const hiddenSelectedCount = selectedOrders.filter((o) => !visibleOrderIds.has(o.id)).length;
 
   const batchTaskInfos: SelectedTaskInfo[] = [];
@@ -253,6 +312,7 @@ function OrdersAssemblyPage() {
   function renderOrder(order: OrderDetailsDto) {
     return (
       <AssemblyOrderAccordion
+        expandScan={expandScan}
         key={order.id}
         order={order}
         canFulfill={canFulfill}
@@ -272,6 +332,18 @@ function OrdersAssemblyPage() {
           />
           <PageGenericHeader
             title={"Сборка заказов"}
+            actions={
+              <Button
+                variant="outlined"
+                startIcon={<QrCodeScannerIcon />}
+                onClick={() => {
+                  setScanError(null);
+                  setScanOpen(true);
+                }}
+              >
+                Сканировать
+              </Button>
+            }
             refresh={
               <IconButton
                 color="inherit"
@@ -283,6 +355,8 @@ function OrdersAssemblyPage() {
             }
           >
             <SearchWithItemsInput
+              extraChips={extraChips}
+              onExtraChipsChange={changeOrderIds}
               text={searchString}
               onTextChange={setSearchString}
               itemIds={catalogItemIds}
@@ -290,6 +364,31 @@ function OrdersAssemblyPage() {
               sx={{flexGrow: 1}}
             />
           </PageGenericHeader>
+          {scanError && (
+            <Alert severity="error" onClose={() => setScanError(null)}>
+              {scanError}
+            </Alert>
+          )}
+          {hiddenScans && (
+            <Alert
+              severity="warning"
+              action={
+                <Button
+                  color="inherit"
+                  onClick={() => {
+                    setWarehouseId(null);
+                    setTagFilter(EMPTY_TAG_FILTER);
+                    setCatalogItemIds([]);
+                    setSearchString("");
+                  }}
+                >
+                  Сбросить фильтры
+                </Button>
+              }
+            >
+              Отсканированные заказы скрыты фильтрами
+            </Alert>
+          )}
           <FiltersBar
             activeCount={[warehouseId, isTagFilterActive(tagFilter)].filter(Boolean).length}
             onReset={() => {
@@ -380,6 +479,7 @@ function OrdersAssemblyPage() {
                   : groups.map((group) => (
                       // The mode prefix remounts groups on a mode switch, so they start collapsed again.
                       <AssemblyOrderGroup
+                        expandScan={expandScan}
                         key={`${grouping}:${group.key}`}
                         label={group.label}
                         orders={group.orders}
@@ -401,6 +501,12 @@ function OrdersAssemblyPage() {
               setSelectedTaskIds((prev) => new Set([...prev].filter((id) => !taskIds.has(id))))
             }
             selectedTasks={batchTaskInfos}
+          />
+          <AssemblyScanDialog
+            open={scanOpen}
+            onClose={() => setScanOpen(false)}
+            resolveCode={resolveCode}
+            onSelect={addOrder}
           />
           {downloadLabels.dialogs}
         </Stack>

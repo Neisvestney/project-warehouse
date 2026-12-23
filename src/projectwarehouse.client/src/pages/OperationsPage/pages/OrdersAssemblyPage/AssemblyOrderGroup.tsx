@@ -5,6 +5,7 @@ import type {OrderDetailsDto} from "@/api/types.gen";
 import {NOUNS, pluralCount} from "@/utils/pluralUtils";
 
 interface AssemblyOrderGroupProps {
+  expandScan: number;
   label: string;
   orders: OrderDetailsDto[];
   selectedTaskIds: Set<string>;
@@ -13,13 +14,19 @@ interface AssemblyOrderGroupProps {
 }
 
 function AssemblyOrderGroup({
+  expandScan,
   label,
   orders,
   selectedTaskIds,
   onTaskCheckChange,
   children,
 }: AssemblyOrderGroupProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(!!expandScan);
+  const [lastScan, setLastScan] = useState(expandScan);
+  if (lastScan !== expandScan) {
+    setLastScan(expandScan);
+    if (expandScan) setExpanded(true);
+  }
 
   const selectable = orders.flatMap((order) =>
     order.assemblyTasks.map((task) => ({orderId: order.id, taskId: task.id})),

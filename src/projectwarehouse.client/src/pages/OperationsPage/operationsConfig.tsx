@@ -8,7 +8,6 @@ import AssemblyIcon from "@mui/icons-material/Handyman";
 import StorefrontIcon from "@mui/icons-material/Storefront";
 import LocalShippingIcon from "@mui/icons-material/LocalShipping";
 import HubIcon from "@mui/icons-material/Hub";
-import PalletIcon from "@mui/icons-material/Pallet";
 import type {SectionConfig} from "@/navigation/navSection.ts";
 
 export const operationsSections: SectionConfig[] = [

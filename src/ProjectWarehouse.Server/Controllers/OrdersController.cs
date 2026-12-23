@@ -721,6 +721,7 @@ public class OrdersController(
         accessible
             .Include(o => o.Warehouse)
             .Include(o => o.MarketplaceOrder!.MarketplaceAccount)
+            .Include(o => o.MarketplaceOrder!.Parcels)
             .Include(o => o.CreatedBy)
             .Include(o => o.Tags)
             .Include(o => o.Boxes.OrderBy(b => b.Id)).ThenInclude(b => b.Components).ThenInclude(c => c.CatalogItem).ThenInclude(ci => ci.Group)
@@ -757,6 +758,8 @@ public class OrdersController(
     /// <summary>Maps worklist orders, fills <c>extendedSearchString</c> and annotates every task box component with <c>containsUnit</c>.</summary>
     private async Task<List<OrderDetailsDto>> MapAssemblyAsync(List<Order> result, CancellationToken ct)
     {
+        await labels.FillMissingBarcodesAsync(result.Select(o => o.MarketplaceOrder).OfType<MarketplaceOrder>(), ct);
+
         var nodeById = await LoadWarehouseNodesAsync(
             result.Select(o => o.WarehouseId).Distinct().ToList(), ct);
         var dtos = mapper.Map<List<OrderDetailsDto>>(result, opts => opts.Items["nodeById"] = nodeById);

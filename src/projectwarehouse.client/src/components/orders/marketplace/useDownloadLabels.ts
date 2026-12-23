@@ -1,6 +1,10 @@
 import {useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
-import {ordersGetAllQueryKey, ordersGetByIdQueryKey} from "@/api/@tanstack/react-query.gen";
+import {
+  ordersGetAllAssemblyQueryKey,
+  ordersGetAllQueryKey,
+  ordersGetByIdQueryKey,
+} from "@/api/@tanstack/react-query.gen";
 import {ordersGetLabels} from "@/api/sdk.gen";
 import type {OrderLabelsGrouping} from "@/api/types.gen";
 import {reserveBlobTab, withTimestamp} from "@/utils/downloadUtils";
@@ -66,6 +70,8 @@ export function useDownloadLabels() {
         parseAs: "blob",
         throwOnError: false,
       });
+
+      void queryClient.invalidateQueries({queryKey: ordersGetAllAssemblyQueryKey()});
 
       if (response.error !== undefined) {
         tab.close();

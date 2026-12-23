@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using ProjectWarehouse.Server.Data;
@@ -19,6 +20,7 @@ public class MarketplaceLabelService(
     IFileStorage storage,
     IDataFileFactory dataFiles,
     LabelPdfComposer composer,
+    IMemoryCache cache,
     IOptions<MarketplacesOptions> options,
     ILogger<MarketplaceLabelService> logger) : IMarketplaceLabelService
 {
@@ -27,6 +29,80 @@ public class MarketplaceLabelService(
     private const string UnreadableLabelMessage =
         "The label format has changed: the posting barcode cannot be read off the page, so a label cannot "
         + "be matched to its posting. Printing is held back until the reader is updated.";
+
+    public async Task FillMissingBarcodesAsync(IEnumerable<MarketplaceOrder> orders, CancellationToken ct)
+    {
+        var parcels = orders.SelectMany(m => m.Parcels.Where(p => p.LabelFileId is not null && (m.MarketplaceAccount.Type switch
+        {
+            MarketplaceType.Ozon => p.Barcode is null && (p.LabelKind != LabelKind.OzonScanitLabel || m.LabelBarcode is null),
+            MarketplaceType.Wildberries => p.Barcode is null || p.Barcode == m.LabelBarcode,
+            _ => false,
+        }))).ToList();
+        if (parcels.Count == 0)
+            return;
+
+        var codes = await ReadCachedQrCodesAsync(parcels.Select(p => p.LabelFileId!.Value), ct);
+        foreach (var parcel in parcels)
+        {
+            if (!codes.TryGetValue(parcel.LabelFileId!.Value, out var code) || code == parcel.Barcode)
+                continue;
+
+            // A reprint may have replaced the label while the PDF was being decoded.
+            var updated = await db.MarketplaceParcels
+                .Where(p => p.Id == parcel.Id && p.LabelFileId == parcel.LabelFileId && p.Barcode == parcel.Barcode)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.Barcode, code), ct);
+            parcel.Barcode = updated == 1 ? code : await db.MarketplaceParcels
+                .Where(p => p.Id == parcel.Id && p.LabelFileId == parcel.LabelFileId)
+                .Select(p => p.Barcode).SingleOrDefaultAsync(ct);
+        }
+    }
+
+    private async Task<IReadOnlyDictionary<Guid, string>> ReadCachedQrCodesAsync(IEnumerable<Guid> labelFileIds,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, string>();
+        var missing = new List<Guid>();
+        foreach (var id in labelFileIds.Distinct())
+        {
+            if (!cache.TryGetValue<string?>((nameof(LabelQrReader), id), out var qrCode))
+                missing.Add(id);
+            else if (qrCode is not null)
+                result[id] = qrCode;
+        }
+
+        if (missing.Count == 0)
+            return result;
+
+        var files = await db.DataFiles.Where(f => missing.Contains(f.Id))
+            .Select(f => new { f.Id, f.StorageKey, f.SizeBytes }).ToListAsync(ct);
+
+        foreach (var file in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (file.SizeBytes > 1_048_576)
+                continue;
+
+            try
+            {
+                await using var stream = await storage.OpenReadAsync(file.StorageKey, ct);
+                if (stream is null)
+                    continue;
+
+                using var buffer = new MemoryStream();
+                await stream.CopyToAsync(buffer, ct);
+                var qrCode = LabelQrReader.Read(buffer.ToArray(), logger);
+                cache.Set((nameof(LabelQrReader), file.Id), qrCode, TimeSpan.FromMinutes(30));
+                if (qrCode is not null)
+                    result[file.Id] = qrCode;
+            }
+            catch (IOException ex)
+            {
+                logger.LogWarning(ex, "Could not read QR code from the stored label {FileId}", file.Id);
+            }
+        }
+
+        return result;
+    }
 
     public async Task<LabelBundle> BuildAsync(IReadOnlyList<Guid> orderIds, OrderLabelsGrouping grouping,
         Guid? userId, bool forceRegenerate, bool printAccountName, bool printArticle, bool smallArticle, int copies,
@@ -318,8 +394,15 @@ public class MarketplaceLabelService(
         }
 
         for (var i = 0; i < printed.Count; i++)
-            await StoreAsync(byPostingNumber[printed[i]], perPosting[i],
-                document.ContentType ?? "application/pdf", labels, userId, ct);
+        {
+            var order = byPostingNumber[printed[i]];
+            var page = perPosting[i];
+            var parcel = PostingParcel(order);
+            var barcode = page.Kind == LabelKind.OzonScanitLabel && order.MarketplaceOrder!.LabelBarcode is not null
+                ? null
+                : LabelQrReader.Read(page.Content, logger);
+            await StoreAsync(order, parcel, page, document.ContentType ?? "application/pdf", labels, userId, ct, barcode);
+        }
     }
 
     /// <summary>
@@ -364,10 +447,9 @@ public class MarketplaceLabelService(
             foreach (var (parcel, matches) in mapped)
             {
                 var page = matches[0];
-                parcel.Barcode = page.Barcode ?? parcel.Barcode;
-                if (page.ParcelExternalId is null)
-                    marketplaceOrder.LabelBarcode = page.Barcode ?? marketplaceOrder.LabelBarcode;
-                await StoreAsync(order, new LabelPage(page.Content, page.Kind), "application/pdf", labels, userId, ct, parcel);
+                var barcode = page.Kind == LabelKind.WildberriesSticker ? page.Barcode : page.Barcode ?? parcel.Barcode;
+                await StoreAsync(order, parcel, new LabelPage(page.Content, page.Kind), "application/pdf", labels, userId,
+                    ct, barcode, page.LabelNumber);
             }
         }
     }
@@ -531,11 +613,9 @@ public class MarketplaceLabelService(
         await db.SaveChangesAsync(ct);
     }
 
-    private async Task StoreAsync(Order order, LabelPage page, string contentType,
-        Dictionary<Guid, LabelPage> labels, Guid? userId, CancellationToken ct, MarketplaceParcel? targetParcel = null)
+    private async Task StoreAsync(Order order, MarketplaceParcel parcel, LabelPage page, string contentType,
+        Dictionary<Guid, LabelPage> labels, Guid? userId, CancellationToken ct, string? barcode, string? labelNumber = null)
     {
-        var parcel = targetParcel ?? PostingParcel(order);
-
         // The DataFile row commits before LabelFileId is set. A crash in between leaves an orphan that
         // the file GC reclaims after OrphanTtlHours — self-healing, so no transaction is needed. The
         // same GC picks up the file a regenerate replaces.
@@ -547,6 +627,9 @@ public class MarketplaceLabelService(
         parcel.LabelKind = page.Kind;
         parcel.LabelFetchedAt = DateTime.UtcNow;
         parcel.LabelError = null;
+        parcel.Barcode = barcode;
+        if (labelNumber is not null)
+            order.MarketplaceOrder!.LabelBarcode = labelNumber;
         await db.SaveChangesAsync(ct);
 
         labels[parcel.Id] = page;

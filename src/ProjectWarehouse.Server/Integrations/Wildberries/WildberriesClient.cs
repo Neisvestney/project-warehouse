@@ -970,8 +970,8 @@ public class WildberriesClient(
                 pages.Add(new ExternalLabelPage(postingNumber,
                     LabelPdfComposer.FromImage(Convert.FromBase64String(sticker.File!), StickerWidthMm,
                         StickerHeightMm, _options.StickerScale),
-                    LabelKind.WildberriesSticker,
-                    NullIfEmpty(sticker.PartA) is { } partA && NullIfEmpty(sticker.PartB) is { } partB
+                    LabelKind.WildberriesSticker, Barcode: NullIfEmpty(sticker.Barcode),
+                    LabelNumber: NullIfEmpty(sticker.PartA) is { } partA && NullIfEmpty(sticker.PartB) is { } partB
                         ? partA + partB
                         : null));
             }

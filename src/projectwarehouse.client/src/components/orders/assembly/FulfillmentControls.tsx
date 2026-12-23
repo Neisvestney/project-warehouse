@@ -1,4 +1,4 @@
-import {useMemo, useState} from "react";
+import {useContext, useMemo, useState} from "react";
 import {
   Autocomplete,
   Button,
@@ -18,6 +18,7 @@ import type {UnitInventoryItemDto} from "@/api/types.gen";
 import SelectNodeModal, {type SelectedNode} from "@/components/receipts/SelectNodeModal";
 import {formatStoragePlaceNodeName} from "@/components/shared/nodePathUtils";
 import {useDebounce} from "@/hooks/useDebounce";
+import {CellScanTargetsContext} from "./cellScanTargets";
 import {NeedHint} from "./ComponentRow";
 import {isShort} from "./fulfillmentStatus";
 
@@ -57,7 +58,13 @@ function NodeControl({
   onSelect,
 }: NodeControlProps) {
   const [open, setOpen] = useState(false);
+  const scanTargets = useContext(CellScanTargetsContext);
   const short = isShort(available, needQty, needTimes);
+
+  function selectNode(picked: SelectedNode) {
+    onSelect(toNodePick(picked));
+    setOpen(false);
+  }
 
   return (
     <Stack direction="row" spacing={1} sx={{alignItems: "center", flexGrow: 1, minWidth: 0}}>
@@ -95,6 +102,13 @@ function NodeControl({
         {node && isDefault && <Chip size="small" variant="outlined" label="по умолчанию" />}
       </Stack>
       <Button
+        ref={(button) => {
+          if (!scanTargets || !button) return;
+          scanTargets.set(button, selectNode);
+          return () => {
+            scanTargets.delete(button);
+          };
+        }}
         size="small"
         variant="outlined"
         startIcon={<LocationOnIcon />}
@@ -108,10 +122,7 @@ function NodeControl({
         onClose={() => setOpen(false)}
         warehouseId={warehouseId}
         catalogItemId={catalogItemId}
-        onSelect={(picked) => {
-          onSelect(toNodePick(picked));
-          setOpen(false);
-        }}
+        onSelect={selectNode}
       />
     </Stack>
   );

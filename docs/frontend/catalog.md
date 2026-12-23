@@ -164,6 +164,8 @@ raising an error.
 
 ## `SearchWithItemsInput`
 
+Для дополнительных чипов страница передаёт `extraChips` с полями `id` и `label`. При удалении чипа `onExtraChipsChange` получает оставшиеся идентификаторы этой группы. Общая очистка сбрасывает обе группы и текст. На странице сборки так отображаются [отсканированные заказы](../domains/orders/assembly.md#поиск-сканером).
+
 One field for free-text search and a set of catalog items, used in the page header where a list is searched by
 text and filtered by «содержит позицию» at the same time (the lists of orders, receipts, write-offs and
 stocktakes, the assembly page, the stock pages built on `ItemsBasePage`, the «Карточки» tab of a marketplace

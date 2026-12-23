@@ -22,12 +22,24 @@ interface TextOption {
   kind: "text";
 }
 
-type Option = TextOption | CatalogItemSelectDto;
+interface ExtraChip {
+  id: string;
+  label: string;
+}
+
+interface ExtraOption extends ExtraChip {
+  kind: "extra";
+}
+
+type Option = TextOption | CatalogItemSelectDto | ExtraOption;
 
 const TEXT_OPTION: TextOption = {kind: "text"};
 
 const isTextOption = (option: Option | string): option is TextOption =>
-  typeof option !== "string" && "kind" in option;
+  typeof option !== "string" && "kind" in option && option.kind === "text";
+
+const isExtraOption = (option: Option): option is ExtraOption =>
+  "kind" in option && option.kind === "extra";
 
 interface SearchWithItemsInputProps {
   /** The committed search text; the field keeps what is being typed and reports it after a debounce. */
@@ -35,6 +47,8 @@ interface SearchWithItemsInputProps {
   onTextChange: (value: string) => void;
   itemIds: string[];
   onItemIdsChange: (ids: string[]) => void;
+  extraChips?: ExtraChip[];
+  onExtraChipsChange?: (ids: string[]) => void;
   suggestItems?: boolean;
   label?: string;
   sx?: SxProps<Theme>;
@@ -49,6 +63,8 @@ function SearchWithItemsInput({
   onTextChange,
   itemIds,
   onItemIdsChange,
+  extraChips = [],
+  onExtraChipsChange,
   suggestItems = true,
   label = "Поиск",
   sx,
@@ -66,7 +82,10 @@ function SearchWithItemsInput({
   const [picked, setPicked] = useState<Map<string, CatalogItemSelectDto>>(() => new Map());
   const visibleIds = suggestItems ? itemIds : [];
   const known = useCatalogItemsByIds(visibleIds);
-  const selected = visibleIds.flatMap((id) => known.items.get(id) ?? picked.get(id) ?? []);
+  const selected: Option[] = [
+    ...visibleIds.flatMap((id) => known.items.get(id) ?? picked.get(id) ?? []),
+    ...extraChips.map((chip): ExtraOption => ({...chip, kind: "extra"})),
+  ];
 
   const options: Option[] = inputText.trim()
     ? [TEXT_OPTION, ...(suggestItems ? (searchQuery.data ?? []) : [])]
@@ -93,11 +112,20 @@ function SearchWithItemsInput({
         if (reason === "clear") {
           // committed together with the items, so the list reloads once instead of again after the debounce
           onItemIdsChange([]);
+          if (extraChips.length) onExtraChipsChange?.([]);
           commitText("");
           return;
         }
         const option = details?.option;
         if (!option || typeof option === "string" || isTextOption(option)) return;
+        if (isExtraOption(option)) {
+          if (reason === "removeOption") {
+            onExtraChipsChange?.(
+              extraChips.filter((chip) => chip.id !== option.id).map((chip) => chip.id),
+            );
+          }
+          return;
+        }
         if (reason === "selectOption") {
           setPicked((prev) => new Map(prev).set(option.id, option));
           onItemIdsChange([...itemIds, option.id]);
@@ -106,14 +134,20 @@ function SearchWithItemsInput({
           onItemIdsChange(itemIds.filter((id) => id !== option.id));
         }
       }}
-      getOptionLabel={(option) =>
-        typeof option === "string" ? option : isTextOption(option) ? inputText : option.fullName
-      }
+      getOptionLabel={(option) => {
+        if (typeof option === "string") return option;
+        if (isTextOption(option)) return inputText;
+        return isExtraOption(option) ? option.label : option.fullName;
+      }}
       getOptionKey={(option) =>
-        typeof option === "string" ? option : isTextOption(option) ? "__text" : option.id
+        typeof option === "string" ? option : isTextOption(option) ? "__text" : `item:${option.id}`
       }
       isOptionEqualToValue={(o, v) =>
-        !isTextOption(o) && typeof v !== "string" && !isTextOption(v) && o.id === v.id
+        !isTextOption(o) &&
+        typeof v !== "string" &&
+        !isTextOption(v) &&
+        isExtraOption(o) === isExtraOption(v) &&
+        o.id === v.id
       }
       filterOptions={(x) => x}
       loading={searchQuery.isFetching}
@@ -126,7 +160,7 @@ function SearchWithItemsInput({
                 Искать «{inputText.trim()}»
               </Typography>
             </Box>
-          ) : (
+          ) : isExtraOption(option) ? null : (
             <CatalogItemOptionContent item={option} />
           )}
         </li>
@@ -136,8 +170,8 @@ function SearchWithItemsInput({
           typeof option === "string" || isTextOption(option) ? null : (
             <Chip
               {...getItemProps({index})}
-              key={option.id}
-              label={option.fullName}
+              key={isExtraOption(option) ? `extra:${option.id}` : `item:${option.id}`}
+              label={isExtraOption(option) ? option.label : option.fullName}
               size="small"
               sx={{borderRadius: 1, maxWidth: 240}}
             />

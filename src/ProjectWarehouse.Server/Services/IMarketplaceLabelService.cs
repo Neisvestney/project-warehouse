@@ -1,3 +1,4 @@
+using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Models.Orders;
 
 namespace ProjectWarehouse.Server.Services;
@@ -21,6 +22,8 @@ public record LabelBundle(
 
 public interface IMarketplaceLabelService
 {
+    Task FillMissingBarcodesAsync(IEnumerable<MarketplaceOrder> orders, CancellationToken ct);
+
     /// <summary>
     /// <paramref name="forceRegenerate"/> ignores the stored label and fetches a fresh one from the
     /// marketplace, replacing the cached file. Only a posting awaiting shipment can be reprinted that way,
