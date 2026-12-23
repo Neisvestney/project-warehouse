@@ -84,6 +84,7 @@ const selectedRunOutline = {...selectionOutline, outlineColor: selectedRunColor}
 type Props = {
   board: PrintScheduleBoard;
   selected: string | null;
+  focusRunKey: string | null;
   selectedPrinterId: string | null;
   onSelect: (id: string) => void;
   onSelectPrinter: (id: string) => void;
@@ -92,6 +93,7 @@ type Props = {
 export default function PrintTimeline({
   board,
   selected,
+  focusRunKey,
   selectedPrinterId,
   onSelect,
   onSelectPrinter,
@@ -100,7 +102,7 @@ export default function PrintTimeline({
   const boundaries = board.dayBoundaries.map((boundary) => Date.parse(boundary));
   const maxDay = boundaries.length - 1;
   const today = boundaries.findLastIndex((boundary) => boundary <= now);
-  const [viewDay, setViewDay] = useState(() => {
+  function selectedDay() {
     const slot = board.runs.find(({run}) => run.id === selected)?.slot;
     if (!slot) return today;
     const start = Date.parse(slot.startAt);
@@ -110,7 +112,13 @@ export default function PrintTimeline({
       0,
       boundaries.findLastIndex((boundary) => boundary <= start),
     );
-  });
+  }
+  const [viewDay, setViewDay] = useState(selectedDay);
+  const [focusedRunKey, setFocusedRunKey] = useState(focusRunKey);
+  if (focusRunKey && focusRunKey !== focusedRunKey) {
+    setFocusedRunKey(focusRunKey);
+    setViewDay(selectedDay());
+  }
   const [days, setDays] = useState(1);
   const [compress, setCompress] = useState(false);
   const lastViewDay = Math.max(0, maxDay - days);
@@ -201,12 +209,40 @@ export default function PrintTimeline({
           {format.format(start)} — {format.format(end)} · {board.timeZoneId}
         </Typography>
       </Stack>
-      <Box sx={{overflowX: "auto", border: 1, borderColor: "divider", borderRadius: 2}}>
-        <Box sx={{minWidth: 1050, display: "grid", gridTemplateColumns: "176px minmax(0, 1fr)"}}>
-          <Box sx={printerCell}>
+      <Box
+        role="region"
+        aria-label="Шкала печати по принтерам"
+        tabIndex={0}
+        sx={{
+          overflow: "auto",
+          maxBlockSize: "min(55dvh, 36rem)",
+          border: 1,
+          borderColor: "divider",
+          borderRadius: 2,
+        }}
+      >
+        <Box
+          sx={{
+            minWidth: {xs: 820, sm: 1050},
+            display: "grid",
+            gridTemplateColumns: {xs: "108px minmax(0, 1fr)", sm: "176px minmax(0, 1fr)"},
+          }}
+        >
+          <Box sx={{...printerCell, top: 0, zIndex: 5}}>
             <Typography variant="subtitle2">Принтер</Typography>
           </Box>
-          <Box sx={{position: "relative", minHeight: 38, overflow: "clip"}}>
+          <Box
+            sx={{
+              position: "sticky",
+              top: 0,
+              minHeight: 38,
+              overflow: "clip",
+              zIndex: 4,
+              bgcolor: "background.paper",
+              borderBottom: 1,
+              borderColor: "divider",
+            }}
+          >
             {tickLabels.map((tick) => (
               <Typography
                 key={tick}
@@ -260,6 +296,23 @@ export default function PrintTimeline({
               breakPositions={breakPositions}
             />
           ))}
+          {board.printers.length === 0 && (
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{
+                gridColumn: "1 / -1",
+                position: "sticky",
+                left: 0,
+                justifySelf: "start",
+                px: 1.5,
+                minBlockSize: 72,
+                alignContent: "center",
+              }}
+            >
+              На складе нет принтеров для расписания
+            </Typography>
+          )}
         </Box>
       </Box>
       <Stack direction="row" sx={{gap: 1, flexWrap: "wrap", alignItems: "center"}}>
@@ -275,11 +328,18 @@ export default function PrintTimeline({
           label="Подсветка фона — рабочее время"
         />
       </Stack>
-      {unscheduled.length > 0 && (
-        <Stack spacing={1} sx={{p: 1.5, border: 1, borderColor: "divider", borderRadius: 2}}>
-          <Typography variant="subtitle2">Без слота · {unscheduled.length}</Typography>
-          <Stack direction="row" sx={{gap: 1, flexWrap: "wrap"}}>
-            {unscheduled.map((row) => (
+      <Stack spacing={1} sx={{p: 1.5, border: 1, borderColor: "divider", borderRadius: 2}}>
+        <Typography variant="subtitle2">Прогоны без слота · {unscheduled.length}</Typography>
+        <Stack
+          direction="row"
+          sx={{gap: 1, alignItems: "center", minHeight: 44, overflowX: "auto", p: 0.75}}
+        >
+          {unscheduled.length === 0 ? (
+            <Typography variant="body2" color="text.secondary">
+              Нет прогонов без слота
+            </Typography>
+          ) : (
+            unscheduled.map((row) => (
               <Chip
                 key={row.run.id}
                 id={`print-timeline-run-${row.run.id}`}
@@ -289,10 +349,10 @@ export default function PrintTimeline({
                 color={selected === row.run.id ? "primary" : "default"}
                 sx={selected === row.run.id ? selectedRunOutline : undefined}
               />
-            ))}
-          </Stack>
+            ))
+          )}
         </Stack>
-      )}
+      </Stack>
     </Stack>
   );
 }
@@ -309,7 +369,7 @@ const printerCell = {
   borderColor: "divider",
 };
 
-type RowProps = Props & {
+type RowProps = Omit<Props, "focusRunKey"> & {
   printer: PrintScheduleBoard["printers"][number];
   runs: PrintScheduleRun[];
   start: number;

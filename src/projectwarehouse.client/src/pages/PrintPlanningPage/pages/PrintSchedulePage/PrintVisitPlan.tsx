@@ -30,6 +30,7 @@ export default function PrintVisitPlan({board, next, now}: Props) {
   const format = scheduleDateTime(board.timeZoneId);
   const printers = new Map(board.printers.map(({id, name}) => [id, name]));
   const planned = next ? Date.parse(next.plannedAt) : now;
+  const forecast = next?.forecastAt ? Date.parse(next.forecastAt) : planned;
   const seconds = Math.max(0, Math.ceil((planned - now) / 1000));
   const countdown = [
     Math.floor(seconds / 3600),
@@ -39,29 +40,43 @@ export default function PrintVisitPlan({board, next, now}: Props) {
 
   return (
     <>
-      <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
-        <Box sx={{flexGrow: 1}}>
+      <Stack
+        direction={{xs: "column", sm: "row"}}
+        sx={{gap: 1, alignItems: {xs: "flex-start", sm: "center"}}}
+      >
+        <Box sx={{flex: {sm: 1}, width: {xs: 1, sm: "auto"}, minWidth: 0, minBlockSize: "8.5rem"}}>
           {next ? (
             <>
               <Typography variant="h5" color="primary" sx={{fontVariantNumeric: "tabular-nums"}}>
-                {seconds > 0 ? countdown : "Время обхода наступило"}
+                {seconds > 0 ? countdown : "Пора на обход"}
               </Typography>
               <Typography variant="body2" color="text.secondary">
                 По плану {format.format(planned)}
-                {next.forecastAt &&
-                  Date.parse(next.forecastAt) !== planned &&
-                  ` · прогноз ${format.format(Date.parse(next.forecastAt))}`}
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{minBlockSize: "1lh"}}>
+                {forecast !== planned && `Прогноз: ${format.format(forecast)}`}
               </Typography>
               <Typography variant="body2" color="text.secondary">
                 Готово принтеров: {next.readyPrinterIds.length} из {next.printerIds.length}
-                {next.changeReason && ` · ${next.changeReason}`}
+              </Typography>
+              <Typography variant="body2" color="text.secondary" sx={{minBlockSize: "2lh"}}>
+                {next.changeReason}
               </Typography>
             </>
           ) : (
-            <Typography color="text.secondary">Основные обходы не запланированы</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {board.mainVisits.length
+                ? "Все основные обходы выполнены"
+                : "Основные обходы не запланированы"}
+            </Typography>
           )}
         </Box>
-        <Button size="small" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <Button
+          size="small"
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+          sx={{flexShrink: 0}}
+        >
           Все обходы смены
         </Button>
       </Stack>

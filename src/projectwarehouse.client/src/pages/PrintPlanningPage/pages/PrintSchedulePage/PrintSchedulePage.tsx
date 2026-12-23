@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from "react";
+import {type ReactNode, useEffect, useId, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {
   Alert,
@@ -6,10 +6,12 @@ import {
   Box,
   Button,
   Checkbox,
-  CircularProgress,
   FormControlLabel,
   IconButton,
+  Skeleton,
   Stack,
+  Tab,
+  Tabs,
   TextField,
   Tooltip,
   Typography,
@@ -54,7 +56,7 @@ import {extractErrorMessage} from "@/utils/errorUtils";
 import {byOperation} from "@/utils/queryKeys";
 import PrintShiftHeader from "./PrintShiftHeader";
 import PrintOperatorTasks from "./PrintOperatorTasks";
-import PrintRemoteStarts from "./PrintRemoteStarts";
+import PrintScheduleStatus from "./PrintScheduleStatus";
 import PrintScheduleDetails, {PrintScheduleImpacts} from "./PrintScheduleDetails";
 import {PrintMoveDialog, PrintTaskDialog} from "./PrintScheduleDialogs";
 import PrintScheduleSettingsDialog from "./PrintScheduleSettingsDialog";
@@ -62,6 +64,7 @@ import PrintTimeline from "./PrintTimeline";
 
 type Proposed = {value: PrintSchedulePreview; move: MovePrintScheduleRunRequest};
 type CurrentAction = {task: PrintOperatorTask; run: PrintRunDto};
+type ScheduleView = "operator" | "timeline";
 
 export default function PrintSchedulePage() {
   const [warehouseId, setWarehouseId] = useSyncedWithQueryState(
@@ -89,16 +92,15 @@ export default function PrintSchedulePage() {
   });
   const options = warehouses.data ?? [];
   const selected = warehouseId ? options.find((option) => option.id === warehouseId) : options[0];
-  const [fullscreenError, setFullscreenError] = useState(false);
+  const {enqueueSnackbar} = useSnackbar();
   const [scheduleActions, setScheduleActions] = useState<HTMLDivElement | null>(null);
 
   async function toggleFullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await document.documentElement.requestFullscreen();
-      setFullscreenError(false);
     } catch {
-      setFullscreenError(true);
+      enqueueSnackbar("Полноэкранный режим недоступен", {variant: "info"});
     }
   }
 
@@ -122,11 +124,7 @@ export default function PrintSchedulePage() {
         title="Расписание 3D-печати"
         actions={
           <>
-            <Stack
-              ref={setScheduleActions}
-              direction="row"
-              sx={{alignItems: "center", flexWrap: "wrap", gap: 1, "&:empty": {display: "none"}}}
-            />
+            <Box ref={setScheduleActions} sx={{height: 34}} style={{flex: "0 0 34px"}} />
             {document.fullscreenEnabled && (
               <Tooltip title="Полноэкранный режим">
                 <IconButton
@@ -157,18 +155,7 @@ export default function PrintSchedulePage() {
           renderInput={(params) => <TextField {...params} size="small" label="Склад" />}
         />
       </PageGenericHeader>
-      {fullscreenError && (
-        <Alert severity="info" onClose={() => setFullscreenError(false)}>
-          Полноэкранный режим недоступен
-        </Alert>
-      )}
-      {warehouses.isError && <Alert severity="error">Не удалось загрузить список складов</Alert>}
-      {!warehouses.isPending && !warehouses.isError && !selected && (
-        <Alert severity="info">
-          {options.length ? "Выберите доступный склад" : "Нет доступных складов"}
-        </Alert>
-      )}
-      {selected && (
+      {selected ? (
         <WarehouseSchedule
           key={selected.id}
           warehouseId={selected.id}
@@ -185,6 +172,16 @@ export default function PrintSchedulePage() {
           scrollKey={scrollKey}
           scheduleActions={scheduleActions}
         />
+      ) : warehouses.isPending ? (
+        <ScheduleLoading />
+      ) : (
+        <Alert severity={warehouses.isError ? "error" : "info"}>
+          {warehouses.isError
+            ? "Не удалось загрузить список складов"
+            : options.length
+              ? "Выберите доступный склад"
+              : "Нет доступных складов"}
+        </Alert>
       )}
     </Stack>
   );
@@ -209,7 +206,13 @@ function WarehouseSchedule({
 }) {
   const client = useQueryClient();
   const {enqueueSnackbar} = useSnackbar();
-  const isPhone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
+  const compact = useMediaQuery((theme) => theme.breakpoints.down("lg"));
+  const [view, setView] = useSyncedWithQueryState(
+    "scheduleView",
+    (value) => (value === "operator" || value === "timeline" ? value : null),
+    (value) => value,
+  );
+  const activeView = view ?? (selectedId || selectedPrinterId ? "timeline" : "operator");
   const canEdit = useHasWarehousePermission(
     printPlanningManage,
     printPlanningManageAssigned,
@@ -240,14 +243,22 @@ function WarehouseSchedule({
   const [inspecting, setInspecting] = useState<{run: PrintRunDto; manual: boolean} | null>(null);
   const scrolledKey = useRef<string | null>(null);
   useEffect(() => {
-    if (!selectedId || !scrollKey || scrolledKey.current === scrollKey || !schedule.data) return;
+    if (
+      (compact && activeView !== "timeline") ||
+      !selectedId ||
+      !scrollKey ||
+      scrolledKey.current === scrollKey ||
+      !schedule.data
+    )
+      return;
     const target =
       document.getElementById(`print-timeline-run-${selectedId}`) ??
       document.getElementById(`print-schedule-details-${selectedId}`);
     if (!target) return;
     scrolledKey.current = scrollKey;
+    target.focus({preventScroll: true});
     target.scrollIntoView({block: "center", inline: "center"});
-  }, [schedule.data, scrollKey, selectedId]);
+  }, [activeView, compact, schedule.data, scrollKey, selectedId]);
   const preview = useMutation({
     ...printSchedulesPreviewMutation(),
     meta: {suppressGlobalError: true},
@@ -287,6 +298,7 @@ function WarehouseSchedule({
     meta: {suppressGlobalError: true},
     onSuccess: (run) => {
       onMutationSuccess();
+      if (compact && !view && activeView === "operator") setView("operator");
       setSelectedId(run.id);
       if (run.remoteStartPending) enqueueSnackbar("Запуск поставлен в очередь", {variant: "info"});
     },
@@ -328,13 +340,38 @@ function WarehouseSchedule({
     preview.mutate({path, body: {move}});
   }
 
+  const settingsAction =
+    canEdit &&
+    scheduleActions &&
+    createPortal(
+      <Tooltip title="Настройки 3D-печати склада">
+        <span>
+          <IconButton
+            aria-label="Настройки 3D-печати склада"
+            size="small"
+            disabled={!schedule.data}
+            onClick={() => setSettings(schedule.data?.settings ?? null)}
+          >
+            <SettingsIcon />
+          </IconButton>
+        </span>
+      </Tooltip>,
+      scheduleActions,
+    );
   if (schedule.isPending)
     return (
-      <Box sx={{py: 2}}>
-        <CircularProgress size={26} />
-      </Box>
+      <>
+        {settingsAction}
+        <ScheduleLoading />
+      </>
     );
-  if (!schedule.data) return <Alert severity="error">Не удалось загрузить расписание</Alert>;
+  if (!schedule.data)
+    return (
+      <>
+        {settingsAction}
+        <Alert severity="error">Не удалось загрузить расписание</Alert>
+      </>
+    );
   const actual = schedule.data;
   const startsPaused =
     !schedule.isRefetchError && Boolean(actual.autoPlan?.isPending || actual.autoPlan?.isRunning);
@@ -366,10 +403,11 @@ function WarehouseSchedule({
     notStarted.isPending;
 
   const timeline = (
-    <Box key="timeline" sx={{gridColumn: "1 / -1"}}>
+    <Box sx={{gridColumn: "1 / -1", minWidth: 0}}>
       <PrintTimeline
         board={board}
         selected={selectedId}
+        focusRunKey={scrollKey}
         selectedPrinterId={selectedPrinterId}
         onSelect={setSelectedId}
         onSelectPrinter={setSelectedPrinterId}
@@ -378,10 +416,11 @@ function WarehouseSchedule({
   );
   const details = (
     <PrintScheduleDetails
-      key="details"
       board={board}
       warehouseId={warehouseId}
+      canEdit={canEdit}
       selected={selected}
+      missingSelection={Boolean(selectedId && !selected)}
       selectedPrinter={selectedPrinter}
       onMove={
         canEdit &&
@@ -400,7 +439,6 @@ function WarehouseSchedule({
   );
   const operatorTasks = (
     <PrintOperatorTasks
-      key={`operatorTasks:${warehouseId}`}
       warehouseId={warehouseId}
       canEdit={canEdit}
       board={actual}
@@ -425,46 +463,8 @@ function WarehouseSchedule({
 
   return (
     <>
-      {schedule.isRefetchError && <Alert severity="warning">Не удалось обновить расписание</Alert>}
-      <PrintRemoteStarts
-        board={actual}
-        updatedAt={schedule.dataUpdatedAt}
-        onSelect={(id) => {
-          setShowProposal(false);
-          const params = new URLSearchParams(search);
-          params.delete("printerId");
-          params.set("runId", id);
-          void navigate({search: params.toString()}, {state: {scrollToRun: true}});
-        }}
-      />
-      {selectedId && !selected && <Alert severity="info">Прогон отсутствует в расписании</Alert>}
-      {!actual.isWorkScheduleConfigured && (
-        <Alert severity="info">Задайте рабочий график склада для подбора слотов</Alert>
-      )}
-      {actual.isWorkScheduleConfigured &&
-        !actual.workPeriods.some(({end}) => Date.parse(end) > Date.parse(actual.asOf)) && (
-          <Alert severity="info">
-            На ближайшие дни нет рабочих окон для обслуживания принтеров
-          </Alert>
-        )}
-      {actual.printers.length === 0 && (
-        <Alert severity="info">На складе нет принтеров для расписания</Alert>
-      )}
-      {scheduleActions &&
-        canEdit &&
-        createPortal(
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<SettingsIcon />}
-            onClick={() => setSettings(actual.settings)}
-          >
-            Настройки 3D-печати склада
-          </Button>,
-          scheduleActions,
-        )}
+      {settingsAction}
       <PrintShiftHeader
-        key={warehouseId}
         warehouseId={warehouseId}
         canEdit={canEdit}
         board={actual}
@@ -476,59 +476,82 @@ function WarehouseSchedule({
           invalidateSchedules();
         }}
       />
-      {preview.error && !moving && (
-        <Alert severity="error">{extractErrorMessage(preview.error)}</Alert>
-      )}
-      {proposal && (
-        <Stack spacing={1.5} sx={{p: 2, border: 1, borderColor: "primary.main", borderRadius: 2}}>
-          <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
-            <Typography variant="h6" sx={{mr: "auto"}}>
-              {proposal.move.isPinned
-                ? "Последствия закрепления"
-                : "Последствия снятия закрепления"}
-            </Typography>
-            <FormControlLabel
-              label="Показать изменения на шкале"
-              control={
-                <Checkbox
-                  checked={showProposal}
-                  onChange={(_, checked) => setShowProposal(checked)}
-                />
-              }
-            />
-            <Button disabled={accept.isPending} onClick={() => setProposal(null)}>
-              Закрыть
-            </Button>
-            <Button
-              variant="contained"
-              disabled={accept.isPending || accept.isError}
-              onClick={() =>
-                accept.mutate({
-                  path,
-                  body: {
-                    token: proposal.value.token,
-                    asOf: proposal.value.schedule.asOf,
-                    move: proposal.move,
-                  },
-                })
-              }
-            >
-              {proposal.move.isPinned ? "Закрепить" : "Снять закрепление"}
-            </Button>
-          </Stack>
-          {accept.error && <Alert severity="warning">{extractErrorMessage(accept.error)}</Alert>}
-          <PrintScheduleImpacts preview={proposal.value} />
-        </Stack>
-      )}
-      <Box
-        sx={{
-          display: "grid",
-          gap: 2,
-          gridTemplateColumns: {xs: "minmax(0, 1fr)", lg: "repeat(2, minmax(0, 1fr))"},
+      <PrintScheduleStatus
+        board={actual}
+        updatedAt={schedule.dataUpdatedAt}
+        refreshFailed={schedule.isRefetchError}
+        onSelect={(id) => {
+          setShowProposal(false);
+          const params = new URLSearchParams(search);
+          params.delete("printerId");
+          params.set("runId", id);
+          params.set("scheduleView", "timeline");
+          void navigate({search: params.toString()}, {state: {scrollToRun: true}});
         }}
-      >
-        {isPhone ? [operatorTasks, timeline, details] : [timeline, details, operatorTasks]}
-      </Box>
+      />
+      <SchedulePanels
+        compact={compact}
+        view={activeView}
+        onChange={setView}
+        timeline={
+          <>
+            <Stack spacing={2} sx={{minWidth: 0, gridColumn: "1 / -1"}}>
+              {preview.error && !moving && (
+                <Alert severity="error">{extractErrorMessage(preview.error)}</Alert>
+              )}
+              {proposal && (
+                <Stack
+                  spacing={1.5}
+                  sx={{p: 2, border: 1, borderColor: "primary.main", borderRadius: 2}}
+                >
+                  <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
+                    <Typography variant="h6" sx={{mr: "auto"}}>
+                      {proposal.move.isPinned
+                        ? "Последствия закрепления"
+                        : "Последствия снятия закрепления"}
+                    </Typography>
+                    <FormControlLabel
+                      label="Показать изменения на шкале"
+                      control={
+                        <Checkbox
+                          checked={showProposal}
+                          onChange={(_, checked) => setShowProposal(checked)}
+                        />
+                      }
+                    />
+                    <Button disabled={accept.isPending} onClick={() => setProposal(null)}>
+                      Закрыть
+                    </Button>
+                    <Button
+                      variant="contained"
+                      disabled={accept.isPending || accept.isError}
+                      onClick={() =>
+                        accept.mutate({
+                          path,
+                          body: {
+                            token: proposal.value.token,
+                            asOf: proposal.value.schedule.asOf,
+                            move: proposal.move,
+                          },
+                        })
+                      }
+                    >
+                      {proposal.move.isPinned ? "Закрепить" : "Снять закрепление"}
+                    </Button>
+                  </Stack>
+                  {accept.error && (
+                    <Alert severity="warning">{extractErrorMessage(accept.error)}</Alert>
+                  )}
+                  <PrintScheduleImpacts preview={proposal.value} />
+                </Stack>
+              )}
+              {timeline}
+            </Stack>
+            {details}
+          </>
+        }
+        operator={operatorTasks}
+      />
       <PrintMoveDialog
         target={moving}
         board={actual}
@@ -592,6 +615,98 @@ function WarehouseSchedule({
         onClose={() => setInspecting(null)}
         onInspected={onMutationSuccess}
       />
+    </>
+  );
+}
+
+function ScheduleLoading() {
+  return (
+    <Stack spacing={2} role="status" aria-label="Загрузка расписания">
+      <Skeleton variant="rounded" sx={{height: {xs: 140, lg: 72}}} />
+      <Skeleton variant="rounded" height={48} sx={{display: {lg: "none"}}} />
+      <Skeleton variant="rounded" height={224} />
+    </Stack>
+  );
+}
+
+function SchedulePanels({
+  compact,
+  view,
+  onChange,
+  timeline,
+  operator,
+}: {
+  compact: boolean;
+  view: ScheduleView;
+  onChange: (view: ScheduleView) => void;
+  timeline: ReactNode;
+  operator: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <>
+      {compact && (
+        <Tabs
+          value={view}
+          onChange={(_, value: ScheduleView) => onChange(value)}
+          aria-label="Разделы расписания"
+          variant="fullWidth"
+          sx={{
+            position: "sticky",
+            top: 0,
+            zIndex: (theme) => theme.zIndex.appBar - 2,
+            bgcolor: "background.default",
+            borderBottom: 1,
+            borderColor: "divider",
+          }}
+        >
+          <Tab
+            value="operator"
+            label="Оператор"
+            id={`${id}-operator-tab`}
+            aria-controls={`${id}-operator`}
+          />
+          <Tab
+            value="timeline"
+            label="Шкала"
+            id={`${id}-timeline-tab`}
+            aria-controls={`${id}-timeline`}
+          />
+        </Tabs>
+      )}
+      <Box
+        sx={{
+          display: "grid",
+          gap: 2,
+          alignItems: "start",
+          gridTemplateColumns: {xs: "minmax(0, 1fr)", lg: "repeat(2, minmax(0, 1fr))"},
+        }}
+      >
+        <Box
+          id={`${id}-timeline`}
+          role={compact ? "tabpanel" : undefined}
+          aria-labelledby={compact ? `${id}-timeline-tab` : undefined}
+          sx={{
+            display: {xs: view === "timeline" ? "grid" : "none", lg: "contents"},
+            minWidth: 0,
+            gap: 2,
+          }}
+        >
+          {timeline}
+        </Box>
+        <Box
+          id={`${id}-operator`}
+          role={compact ? "tabpanel" : undefined}
+          aria-labelledby={compact ? `${id}-operator-tab` : undefined}
+          sx={{
+            display: {xs: view === "operator" ? "grid" : "none", lg: "contents"},
+            minWidth: 0,
+            gap: 2,
+          }}
+        >
+          {operator}
+        </Box>
+      </Box>
     </>
   );
 }

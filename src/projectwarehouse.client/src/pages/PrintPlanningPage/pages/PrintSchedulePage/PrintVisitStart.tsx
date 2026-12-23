@@ -23,6 +23,7 @@ type Props = {
   warehouseId: string;
   now: number;
   startsPaused: boolean;
+  canEdit: boolean;
   onRefresh: () => Promise<unknown>;
 };
 
@@ -40,6 +41,7 @@ export default function PrintVisitStart({
   warehouseId,
   now,
   startsPaused,
+  canEdit,
   onRefresh,
 }: Props) {
   const {enqueueSnackbar} = useSnackbar();
@@ -113,15 +115,14 @@ export default function PrintVisitStart({
 
   return (
     <>
-      {canStart && (
-        <Button
-          size="small"
-          disabled={startsPaused || preview.isPending || apply.isPending}
-          onClick={prepare}
-        >
-          Начать обход
-        </Button>
-      )}
+      <Button
+        size="small"
+        disabled={!canStart || startsPaused || preview.isPending || apply.isPending}
+        onClick={prepare}
+        sx={{visibility: canEdit || canStart ? "visible" : "hidden", whiteSpace: "nowrap"}}
+      >
+        Начать обход
+      </Button>
       <ConfirmDialog
         open={!!confirmation}
         onClose={() => setConfirmation(null)}

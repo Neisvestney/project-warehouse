@@ -15,7 +15,9 @@ import {issueLabels, reasonLabels, scheduleDateTime} from "./scheduleTime";
 type Props = {
   board: PrintScheduleBoard;
   warehouseId: string;
+  canEdit: boolean;
   selected: PrintScheduleRun | undefined;
+  missingSelection: boolean;
   selectedPrinter: PrintSchedulePrinter | undefined;
   onMove: (() => void) | null;
 };
@@ -23,7 +25,9 @@ type Props = {
 export default function PrintScheduleDetails({
   board,
   warehouseId,
+  canEdit,
   selected,
+  missingSelection,
   selectedPrinter,
   onMove,
 }: Props) {
@@ -34,7 +38,7 @@ export default function PrintScheduleDetails({
   return (
     <Stack spacing={2} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
       {selected && (
-        <Stack id={`print-schedule-details-${selected.run.id}`} spacing={1}>
+        <Stack id={`print-schedule-details-${selected.run.id}`} tabIndex={-1} spacing={1}>
           <Typography variant="subtitle2" color="text.secondary">
             Выбрано:
           </Typography>
@@ -98,8 +102,8 @@ export default function PrintScheduleDetails({
             >
               К прогону в списке
             </Button>
-            {onMove && (
-              <Button variant="outlined" onClick={onMove}>
+            {canEdit && (
+              <Button variant="outlined" disabled={!onMove} onClick={onMove ?? undefined}>
                 {selected.isPinned ? "Изменить закрепление" : "Закрепить"}
               </Button>
             )}
@@ -124,7 +128,9 @@ export default function PrintScheduleDetails({
         </Stack>
       )}
       {!selected && !selectedPrinter && (
-        <Typography color="text.secondary">Выберите принтер или прогон</Typography>
+        <Typography color="text.secondary">
+          {missingSelection ? "Прогон отсутствует в расписании" : "Выберите принтер или прогон"}
+        </Typography>
       )}
       <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
         <Typography variant="subtitle1" sx={{fontWeight: 650}}>

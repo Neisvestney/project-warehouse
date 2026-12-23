@@ -1,6 +1,6 @@
-import {Button, Chip, FormControlLabel, Stack, Switch, Typography} from "@mui/material";
+import {Box, Button, Chip, FormControlLabel, Stack, Switch, Typography} from "@mui/material";
 import {useMutation, useQueryClient} from "@tanstack/react-query";
-import {useEffect, useRef, useState} from "react";
+import {type ReactNode, useEffect, useRef, useState} from "react";
 import {Link} from "react-router";
 import {useSnackbar} from "notistack";
 import {
@@ -14,6 +14,7 @@ import PrintOperatorGroups from "./PrintOperatorGroups";
 import PrintPrinterReadiness from "./PrintPrinterReadiness";
 import PrintVisitPlan from "./PrintVisitPlan";
 import PrintVisitStart from "./PrintVisitStart";
+import PrintScheduleDisclosure from "./PrintScheduleDisclosure";
 import {issueLabels, scheduleDateTime} from "./scheduleTime";
 
 const taskLabels: Record<PrintOperatorTaskKind, string> = {
@@ -184,14 +185,16 @@ export default function PrintOperatorTasks({
     board.runs.filter(({run}) => run.remotePrinterError).map(({run}) => run.id),
   );
   const demandsById = new Map(board.demands.map(({demand}) => [demand.id, demand]));
-  const operatorTasks = board.tasks.toSorted((left, right) => {
-    const leftCurrent = isCurrentPrinterTask(left);
-    const rightCurrent = isCurrentPrinterTask(right);
-    if (leftCurrent && rightCurrent) {
-      return left.subject.localeCompare(right.subject, "ru", {numeric: true});
-    }
-    return Number(rightCurrent) - Number(leftCurrent);
-  });
+  const operatorTasks = board.tasks
+    .filter((task) => !isUrgentTask(task, now))
+    .sort((left, right) => {
+      const leftCurrent = isCurrentPrinterTask(left);
+      const rightCurrent = isCurrentPrinterTask(right);
+      if (leftCurrent && rightCurrent) {
+        return left.subject.localeCompare(right.subject, "ru", {numeric: true});
+      }
+      return Number(rightCurrent) - Number(leftCurrent);
+    });
   const printers = new Map(board.runs.map(({run}) => [run.id, run.printerName]));
   const printerNames = new Map(board.printers.map(({id, name}) => [id, name]));
   function renderTask(task: PrintOperatorTask) {
@@ -282,12 +285,13 @@ export default function PrintOperatorTasks({
 
   return (
     <Stack spacing={2} sx={{p: 2, border: 1, borderColor: "divider", borderRadius: 2}}>
-      <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
-        <Typography variant="h6" sx={{flexGrow: 1}}>
+      <Stack direction="row" sx={{gap: 1, alignItems: "center"}}>
+        <Typography variant="h6" sx={{flexGrow: 1, minWidth: 0}}>
           Следующий основной обход
         </Typography>
         <PrintVisitStart
           board={board}
+          canEdit={canEdit}
           visit={next}
           warehouseId={warehouseId}
           now={now}
@@ -296,15 +300,26 @@ export default function PrintOperatorTasks({
         />
       </Stack>
       <PrintVisitPlan board={board} next={next} now={now} />
-      {readyMainTasks.length > 0 && (
-        <Stack direction="row" sx={{gap: 0.5, flexWrap: "wrap"}}>
-          {readyMainTasks.map((task) => (
-            <Button key={`${task.kind}:${task.id}`} size="small" onClick={() => onAction(task)}>
-              {taskLabels[task.kind]} · {printers.get(task.id) ?? task.subject}
-            </Button>
-          ))}
-        </Stack>
-      )}
+      <Stack spacing={1} sx={{py: 0.75, px: 1, border: 1, borderColor: "divider", borderRadius: 1}}>
+        <Typography
+          variant="body2"
+          color={readyMainTasks.length ? "text.primary" : "text.secondary"}
+          sx={{fontWeight: readyMainTasks.length ? 600 : 400}}
+        >
+          {readyMainTasks.length
+            ? `Готовые действия обхода: ${readyMainTasks.length}`
+            : "Нет доступных действий для обхода"}
+        </Typography>
+        {readyMainTasks.length > 0 && (
+          <Stack direction="row" sx={{gap: 0.5, flexWrap: "wrap"}}>
+            {readyMainTasks.map((task) => (
+              <Button key={`${task.kind}:${task.id}`} size="small" onClick={() => onAction(task)}>
+                {taskLabels[task.kind]} · {printers.get(task.id) ?? task.subject}
+              </Button>
+            ))}
+          </Stack>
+        )}
+      </Stack>
       <Stack direction="row" sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}>
         <FormControlLabel
           label="Звук обхода"
@@ -322,22 +337,29 @@ export default function PrintOperatorTasks({
             />
           }
         />
-        {typeof Notification !== "undefined" && !desktop && (
+        {typeof Notification !== "undefined" && (
           <Button
             size="small"
+            disabled={desktop}
             onClick={async () => {
               const permission = await Notification.requestPermission().catch(() => "denied");
               if (permission === "granted") setDesktop(true);
               else enqueueSnackbar("Браузер не разрешил уведомления", {variant: "info"});
             }}
           >
-            Уведомлять на рабочем столе
+            {desktop ? "Уведомления включены" : "Уведомлять на рабочем столе"}
           </Button>
         )}
       </Stack>
-      {optional.length > 0 && (
+      <TaskSection label="Срочные задачи" count={urgent.length} empty="Срочных задач нет" urgent>
+        <Stack spacing={1.5}>{urgent.map(renderTask)}</Stack>
+      </TaskSection>
+      <TaskSection
+        label="Дополнительные обходы"
+        count={optional.length}
+        empty="Дополнительных обходов нет"
+      >
         <Stack spacing={1.5}>
-          <Typography variant="h6">Дополнительные обходы</Typography>
           {optional.map((visit) => {
             const tasks = visit.runIds.map((id) => releaseTasks.get(id)).filter(canRelease);
             const inWindow = now >= Date.parse(visit.earliestAt);
@@ -356,7 +378,7 @@ export default function PrintOperatorTasks({
                 <Typography variant="caption" color="text.secondary">
                   {format.formatRange(Date.parse(visit.earliestAt), Date.parse(visit.latestAt))}
                 </Typography>
-                <Stack direction="row" sx={{gap: 0.5, flexWrap: "wrap"}}>
+                <Stack direction="row" sx={{gap: 0.5, flexWrap: "wrap", alignItems: "center"}}>
                   {tasks.map((task) => (
                     <Button
                       size="small"
@@ -379,9 +401,9 @@ export default function PrintOperatorTasks({
                       Пропустить
                     </Button>
                   )}
-                  {inWindow && tasks.length === 0 && (
+                  {tasks.length === 0 && (
                     <Typography variant="caption" color="text.secondary">
-                      Ожидается готовность столов
+                      {inWindow ? "Ожидается готовность столов" : "Ожидается начало окна"}
                     </Typography>
                   )}
                 </Stack>
@@ -389,13 +411,7 @@ export default function PrintOperatorTasks({
             );
           })}
         </Stack>
-      )}
-      {urgent.length > 0 && (
-        <Stack spacing={1.5}>
-          <Typography variant="h6">Срочные задачи</Typography>
-          {urgent.map(renderTask)}
-        </Stack>
-      )}
+      </TaskSection>
       <Typography variant="h6">Задачи оператора</Typography>
       <PrintPrinterReadiness
         key={warehouseId}
@@ -410,9 +426,39 @@ export default function PrintOperatorTasks({
         onRefresh={onRefresh}
         onAction={onAction}
       />
-      {board.tasks.length === 0 && <Typography color="text.secondary">Задач пока нет</Typography>}
-      {operatorTasks.filter((task) => !isUrgentTask(task, now)).map(renderTask)}
+      {operatorTasks.length === 0 && (
+        <Typography color="text.secondary">
+          {urgent.length ? "Других задач нет" : "Задач пока нет"}
+        </Typography>
+      )}
+      {operatorTasks.map(renderTask)}
     </Stack>
+  );
+}
+
+function TaskSection({
+  label,
+  count,
+  empty,
+  urgent = false,
+  children,
+}: {
+  label: string;
+  count: number;
+  empty: string;
+  urgent?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Box sx={{py: 0.75, px: 1, border: 1, borderColor: "divider", borderRadius: 1}}>
+      <PrintScheduleDisclosure
+        summary={count ? `${label}: ${count}` : ""}
+        empty={empty}
+        urgent={urgent}
+      >
+        {children}
+      </PrintScheduleDisclosure>
+    </Box>
   );
 }
 

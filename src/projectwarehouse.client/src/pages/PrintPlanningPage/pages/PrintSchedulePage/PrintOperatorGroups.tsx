@@ -79,6 +79,9 @@ export default function PrintOperatorGroups({
     tasks.push(task);
     groups.set(task.groupId, tasks);
   }
+  const activeGroups = [...groups].filter(([, tasks]) =>
+    tasks.some((task) => task.isReady || runs.get(task.id)?.startedAt),
+  );
 
   function getCandidates(tasks: PrintOperatorTask[], operation: Operation): Candidate[] {
     const candidates = new Map<string, Candidate>();
@@ -177,124 +180,134 @@ export default function PrintOperatorGroups({
 
   return (
     <>
-      {[...groups].map(([groupId, tasks]) => {
-        const confirmations = getCandidates(tasks, "confirm");
-        const notifyAt = tasks[0].groupNotifyAt;
-        if (!tasks.some((task) => task.isReady || runs.get(task.id)?.startedAt)) return null;
-        const byRun = new Map<string, PrintOperatorTask[]>();
-        for (const task of tasks) {
-          const runTasks = byRun.get(task.id) ?? [];
-          runTasks.push(task);
-          byRun.set(task.id, runTasks);
-        }
-        return (
-          <Stack
-            key={groupId}
-            spacing={1}
-            sx={{
-              p: 1.5,
-              border: 1,
-              borderColor: "divider",
-              borderRadius: 2,
-              minWidth: 0,
-              overflowWrap: "anywhere",
-            }}
-          >
-            <Typography variant="subtitle2">
-              {tasks.some(({isGroupReady}) => isGroupReady)
-                ? "Обход готов"
-                : "Обход ожидает принтеры"}
-              {notifyAt && ` · По плану ${format.format(new Date(notifyAt))}`}
-            </Typography>
-            {[...byRun].map(([runId, runTasks]) => {
-              const run = runs.get(runId);
-              if (!run) return null;
-              const release = runTasks.find((task) => task.kind === "releaseBed");
-              const inspect = runTasks.find((task) => task.kind === "inspect");
-              const canRelease = release?.isReady && release.canAct;
-              const manualStart = runTasks.find(
-                (task) => task.kind === "start" && !run.canStartRemotely,
-              );
-              const canInspect =
-                !!run.plateVersionId && inspect?.canAct && (inspect.isReady || canRelease);
-              const current =
-                runTasks.find(({kind}) => kind === "reconcileRun" || kind === "recordOutcome") ??
-                release ??
-                runTasks.find(({kind}) => kind === "start") ??
-                inspect;
-              return (
-                <Stack
-                  key={runId}
-                  direction="row"
-                  sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}
-                >
-                  <Stack sx={{flex: "1 1 12rem", minWidth: 0}}>
-                    <Typography variant="body2" sx={{fontWeight: 600}}>
-                      {run.printerName} · {run.plateName}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      color={manualStart ? "warning.main" : "text.secondary"}
-                    >
-                      {manualStart
-                        ? "Удалённый запуск недоступен. Проверьте принтер перед ручным запуском."
-                        : current && getTaskStatus(current)}
-                    </Typography>
-                  </Stack>
+      <Stack spacing={1} sx={{py: 0.75, px: 1, border: 1, borderColor: "divider", borderRadius: 1}}>
+        <Typography
+          variant="body2"
+          color={activeGroups.length ? "text.primary" : "text.secondary"}
+          sx={{fontWeight: activeGroups.length ? 600 : 400}}
+        >
+          {activeGroups.length
+            ? `Группы принтеров: ${activeGroups.length}`
+            : "Нет активных групп принтеров"}
+        </Typography>
+        {activeGroups.map(([groupId, tasks]) => {
+          const confirmations = getCandidates(tasks, "confirm");
+          const notifyAt = tasks[0].groupNotifyAt;
+          const byRun = new Map<string, PrintOperatorTask[]>();
+          for (const task of tasks) {
+            const runTasks = byRun.get(task.id) ?? [];
+            runTasks.push(task);
+            byRun.set(task.id, runTasks);
+          }
+          return (
+            <Stack
+              key={groupId}
+              spacing={1}
+              sx={{
+                p: 1.5,
+                border: 1,
+                borderColor: "divider",
+                borderRadius: 2,
+                minWidth: 0,
+                overflowWrap: "anywhere",
+              }}
+            >
+              <Typography variant="subtitle2">
+                {tasks.some(({isGroupReady}) => isGroupReady)
+                  ? "Обход готов"
+                  : "Обход ожидает принтеры"}
+                {notifyAt && ` · По плану ${format.format(new Date(notifyAt))}`}
+              </Typography>
+              {[...byRun].map(([runId, runTasks]) => {
+                const run = runs.get(runId);
+                if (!run) return null;
+                const release = runTasks.find((task) => task.kind === "releaseBed");
+                const inspect = runTasks.find((task) => task.kind === "inspect");
+                const canRelease = release?.isReady && release.canAct;
+                const manualStart = runTasks.find(
+                  (task) => task.kind === "start" && !run.canStartRemotely,
+                );
+                const canInspect =
+                  !!run.plateVersionId && inspect?.canAct && (inspect.isReady || canRelease);
+                const current =
+                  runTasks.find(({kind}) => kind === "reconcileRun" || kind === "recordOutcome") ??
+                  release ??
+                  runTasks.find(({kind}) => kind === "start") ??
+                  inspect;
+                return (
                   <Stack
+                    key={runId}
                     direction="row"
-                    sx={{gap: 0.5, flexWrap: "wrap", alignItems: "center", minWidth: 0}}
+                    sx={{gap: 1, alignItems: "center", flexWrap: "wrap"}}
                   >
-                    {manualStart?.canAct && manualStart.isReady && (
-                      <Button
-                        size="small"
-                        disabled={startsPaused}
-                        onClick={() => onAction(manualStart)}
+                    <Stack sx={{flex: "1 1 12rem", minWidth: 0}}>
+                      <Typography variant="body2" sx={{fontWeight: 600}}>
+                        {run.printerName} · {run.plateName}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        color={manualStart ? "warning.main" : "text.secondary"}
                       >
-                        Занять стол
-                      </Button>
-                    )}
-                    {canInspect && run.outcome === "completed" && (
-                      <Button size="small" variant="contained" onClick={() => onAction(inspect)}>
-                        {canRelease ? "Освободить стол и принять" : "Принять детали"}
-                      </Button>
-                    )}
-                    {canInspect && (
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        onClick={() => onAction(inspect, true)}
-                      >
-                        Указать брак
-                      </Button>
-                    )}
-                    {canRelease &&
-                      (canInspect ? (
-                        <ReleaseMenu
-                          printerName={run.printerName}
-                          onRelease={() => onAction(release)}
-                        />
-                      ) : (
-                        <Button size="small" onClick={() => onAction(release)}>
-                          Освободить стол
+                        {manualStart
+                          ? "Удалённый запуск недоступен. Проверьте принтер перед ручным запуском."
+                          : current && getTaskStatus(current)}
+                      </Typography>
+                    </Stack>
+                    <Stack
+                      direction="row"
+                      sx={{gap: 0.5, flexWrap: "wrap", alignItems: "center", minWidth: 0}}
+                    >
+                      {manualStart?.canAct && manualStart.isReady && (
+                        <Button
+                          size="small"
+                          disabled={startsPaused}
+                          onClick={() => onAction(manualStart)}
+                        >
+                          Занять стол
                         </Button>
-                      ))}
+                      )}
+                      {canInspect && run.outcome === "completed" && (
+                        <Button size="small" variant="contained" onClick={() => onAction(inspect)}>
+                          {canRelease ? "Освободить стол и принять" : "Принять детали"}
+                        </Button>
+                      )}
+                      {canInspect && (
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          onClick={() => onAction(inspect, true)}
+                        >
+                          Указать брак
+                        </Button>
+                      )}
+                      {canRelease &&
+                        (canInspect ? (
+                          <ReleaseMenu
+                            printerName={run.printerName}
+                            onRelease={() => onAction(release)}
+                          />
+                        ) : (
+                          <Button size="small" onClick={() => onAction(release)}>
+                            Освободить стол
+                          </Button>
+                        ))}
+                    </Stack>
                   </Stack>
-                </Stack>
-              );
-            })}
-            <Stack direction={{xs: "column", sm: "row"}} sx={{gap: 1, flexWrap: "wrap"}}>
-              <Button
-                size="small"
-                disabled={!confirmations.length}
-                onClick={() => openBatch("confirm", groupId, confirmations)}
-              >
-                {confirmLabel(confirmations)} ({confirmations.length})
-              </Button>
+                );
+              })}
+              <Stack direction={{xs: "column", sm: "row"}} sx={{gap: 1, flexWrap: "wrap"}}>
+                <Button
+                  size="small"
+                  disabled={!confirmations.length}
+                  onClick={() => openBatch("confirm", groupId, confirmations)}
+                >
+                  {confirmLabel(confirmations)} ({confirmations.length})
+                </Button>
+              </Stack>
             </Stack>
-          </Stack>
-        );
-      })}
+          );
+        })}
+      </Stack>
       <ConfirmDialog
         open={batch !== null}
         onClose={() => setBatch(null)}

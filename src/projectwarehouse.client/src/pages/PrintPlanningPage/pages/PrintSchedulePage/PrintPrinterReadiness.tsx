@@ -1,4 +1,4 @@
-import {Alert, Button, Checkbox, FormControlLabel, Stack, Typography} from "@mui/material";
+import {Alert, Box, Button, Checkbox, FormControlLabel, Stack, Typography} from "@mui/material";
 import {useMutation, useQuery} from "@tanstack/react-query";
 import {useSnackbar} from "notistack";
 import {useState} from "react";
@@ -10,6 +10,7 @@ import type {PrinterReadinessDto, PrinterReadinessResult} from "@/api/types.gen"
 import ConfirmDialog from "@/components/ConfirmDialog";
 import {useRetainedValue} from "@/hooks/useRetainedValue";
 import {extractErrorMessage} from "@/utils/errorUtils";
+import PrintScheduleDisclosure from "./PrintScheduleDisclosure";
 import {scheduleDateTime} from "./scheduleTime";
 
 type Props = {
@@ -88,32 +89,54 @@ export default function PrintPrinterReadiness({warehouseId, timeZoneId, onRefres
 
   return (
     <>
-      {available.length > 0 && (
-        <Button
-          variant="contained"
-          sx={{alignSelf: "flex-start"}}
-          disabled={mutation.isPending}
-          onClick={open}
-        >
-          Подтвердить готовность принтеров
-        </Button>
-      )}
-      {waiting.map(({printerId, printerName, readyUntil, canRevoke}) => (
-        <Alert
-          key={printerId}
-          severity="info"
-          action={
-            canRevoke && (
-              <Button disabled={mutation.isPending} onClick={() => void save([printerId], false)}>
-                Отозвать
-              </Button>
-            )
+      <Box sx={{py: 0.75, px: 1, border: 1, borderColor: "divider", borderRadius: 1}}>
+        <PrintScheduleDisclosure
+          summary={
+            waiting.length ? `Разрешения на запуск: ${waiting.length}` : "Разрешения на запуск"
           }
+          empty=""
+          height="auto"
         >
-          {printerName} · Готов, ждёт задания
-          {readyUntil && ` · до ${format.format(new Date(readyUntil))}`}
-        </Alert>
-      ))}
+          <Stack spacing={1}>
+            <Button
+              variant="contained"
+              sx={{alignSelf: "flex-start"}}
+              disabled={mutation.isPending || available.length === 0}
+              onClick={open}
+            >
+              Подтвердить готовность принтеров
+            </Button>
+            {query.isError && !query.data && (
+              <Typography variant="body2" color="error.main">
+                Не удалось загрузить разрешения
+              </Typography>
+            )}
+            {waiting.length > 0 && (
+              <Stack spacing={1} sx={{maxBlockSize: "min(24rem, 55dvh)", overflowY: "auto"}}>
+                {waiting.map(({printerId, printerName, readyUntil, canRevoke}) => (
+                  <Alert
+                    key={printerId}
+                    severity="info"
+                    action={
+                      canRevoke && (
+                        <Button
+                          disabled={mutation.isPending}
+                          onClick={() => void save([printerId], false)}
+                        >
+                          Отозвать
+                        </Button>
+                      )
+                    }
+                  >
+                    {printerName} · Готов, ждёт задания
+                    {readyUntil && ` · до ${format.format(new Date(readyUntil))}`}
+                  </Alert>
+                ))}
+              </Stack>
+            )}
+          </Stack>
+        </PrintScheduleDisclosure>
+      </Box>
       {!dialog && error && <Alert severity="error">{error}</Alert>}
       <ConfirmDialog
         open={dialog?.warehouseId === warehouseId}

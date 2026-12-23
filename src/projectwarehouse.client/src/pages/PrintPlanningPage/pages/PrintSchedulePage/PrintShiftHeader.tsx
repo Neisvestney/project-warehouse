@@ -1,5 +1,4 @@
 import {
-  Alert,
   Button,
   Dialog,
   DialogActions,
@@ -35,7 +34,7 @@ export default function PrintShiftHeader({warehouseId, board, canEdit, onSaved}:
   const [settingsDate, setSettingsDate] = useState<string | null>(null);
   const closeSummary = () => setSummaryOpen(false);
   useBackClosable(summaryOpen, closeSummary);
-  const {autoPlan, timeZoneId} = board;
+  const {timeZoneId} = board;
   const local = (at: string) => warehouseWallTime(new Date(at), timeZoneId);
   const today = local(board.asOf).slice(0, 10);
   const now = Date.parse(board.asOf);
@@ -72,7 +71,12 @@ export default function PrintShiftHeader({warehouseId, board, canEdit, onSaved}:
     <>
       <Stack
         direction="row"
-        sx={{alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 2}}
+        sx={{
+          display: "grid",
+          gridTemplateColumns: {xs: "minmax(0, 1fr)", lg: "repeat(2, minmax(0, 1fr))"},
+          alignItems: "start",
+          gap: 1,
+        }}
       >
         <Stack
           direction="row"
@@ -90,16 +94,18 @@ export default function PrintShiftHeader({warehouseId, board, canEdit, onSaved}:
                   ? "Загрузка смены…"
                   : isError
                     ? "Смена недоступна"
-                    : "Нет рабочего окна"}
-              {autoPlan?.isRunning
-                ? " · Идёт пересчёт"
-                : autoPlan?.isPending
-                  ? " · Ожидается пересчёт"
-                  : null}
+                    : board.isWorkScheduleConfigured
+                      ? "Нет ближайших рабочих окон"
+                      : "Задайте рабочий график склада"}
             </Typography>
           </Stack>
-          {canEdit && dates.length > 0 && (
-            <Button variant="outlined" size="small" onClick={() => setSettingsDate(date)}>
+          {canEdit && (
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={dates.length === 0}
+              onClick={() => setSettingsDate(date)}
+            >
               Настроить смену
             </Button>
           )}
@@ -108,34 +114,37 @@ export default function PrintShiftHeader({warehouseId, board, canEdit, onSaved}:
           direction="row"
           sx={{alignItems: "center", flexWrap: "wrap", columnGap: 2, rowGap: 1}}
         >
-          {plan?.laborMinutes != null && dates.length > 0 && (
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{
-                fontVariantNumeric: "tabular-nums",
-                "& strong": {color: "text.primary", fontWeight: 600},
-              }}
-            >
-              По плану осталось <strong>{visits}</strong>{" "}
-              {plural(visits, {one: "обход", few: "обхода", many: "обходов"})}
-              {" · "}
-              <strong>{duration}</strong> работы
-              {" · "}
-              <strong>{kits}</strong>{" "}
-              {plural(kits, {one: "комплект", few: "комплекта", many: "комплектов"})} к снятию
-            </Typography>
-          )}
+          <Typography
+            variant="body2"
+            color="text.secondary"
+            sx={{
+              flex: "1 1 200px",
+              minBlockSize: "2lh",
+              fontVariantNumeric: "tabular-nums",
+              "& strong": {color: "text.primary", fontWeight: 600},
+            }}
+          >
+            {plan?.laborMinutes != null && dates.length > 0 ? (
+              <>
+                По плану осталось <strong>{visits}</strong>{" "}
+                {plural(visits, {one: "обход", few: "обхода", many: "обходов"})}
+                {" · "}
+                <strong>{duration}</strong> работы
+                {" · "}
+                <strong>{kits}</strong>{" "}
+                {plural(kits, {one: "комплект", few: "комплекта", many: "комплектов"})} к снятию
+              </>
+            ) : isLoading ? (
+              "Загрузка плана смены…"
+            ) : (
+              "Нет плана работы на смену"
+            )}
+          </Typography>
           <Button variant="outlined" size="small" onClick={() => setSummaryOpen(true)}>
             Сводка смены
           </Button>
         </Stack>
       </Stack>
-      {autoPlan?.hasError && (
-        <Alert severity="warning">
-          Ошибка расчёта расписания. WMS повторит расчёт автоматически.
-        </Alert>
-      )}
       <Dialog
         open={summaryOpen}
         onClose={closeSummary}
