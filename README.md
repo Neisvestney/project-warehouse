@@ -80,8 +80,10 @@ docker compose -f docker-compose.prod.yml up -d
 
 В режиме разработки приложение доступно на http://localhost:4587.
 Для запуска на проде задайте `REGISTRY_HOST`, `SERVER_IMAGE_TAG` и секреты из `.env.example` в `.env`.
-Внешний порт приложения на проде задаётся через `SERVER_PORT` в этом файле, например `SERVER_PORT=18001`.
-Если переменная отсутствует или пуста, Docker Compose публикует порт `8001`. Для отдельного файла настроек передайте `--env-file .env.prod`.
+Внешние порты на проде задаются в этом файле через `SERVER_PORT` для приложения и `POSTGRES_PORT` для PostgreSQL.
+Если переменные отсутствуют или пусты, Compose публикует порты `8001` и `5433` соответственно.
+Внутри сети Compose приложение подключается к PostgreSQL по адресу `postgres:5432`.
+Для отдельного файла настроек передайте `--env-file .env.prod`.
 
 Образ собирается из `src/ProjectWarehouse.Server/Dockerfile` в две стадии: SDK-стадия
 восстанавливает NuGet-пакеты и `npm ci`, затем `dotnet publish` собирает бэкенд и
