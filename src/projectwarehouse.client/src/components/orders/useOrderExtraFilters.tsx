@@ -89,6 +89,17 @@ export function useOrderExtraFilters({
     window.history.back();
   }
 
+  function handleExited() {
+    const activeElement = document.activeElement;
+    if (
+      activeElement === document.body ||
+      document.getElementById(panelId)?.contains(activeElement)
+    ) {
+      document.getElementById(`${panelId}-trigger`)?.focus({preventScroll: true});
+    }
+    releaseAnchor();
+  }
+
   function updateDate(id: number, filter: OrderDateFilter) {
     setDraftDates((rows) => rows.map((row) => (row.id === id ? {...row, filter} : row)));
   }
@@ -306,9 +317,10 @@ export function useOrderExtraFilters({
       anchor="bottom"
       open={open}
       onClose={close}
+      disableRestoreFocus
       slotProps={{
         paper: {...paper, sx: {maxHeight: "90dvh", pointerEvents}},
-        transition: {appear: true, onExited: releaseAnchor},
+        transition: {appear: true, onExited: handleExited},
       }}
     >
       {content}
@@ -318,6 +330,7 @@ export function useOrderExtraFilters({
       anchorEl={() => document.getElementById(panelId + "-trigger") ?? shownAnchor!}
       open={open}
       onClose={close}
+      disableRestoreFocus
       anchorOrigin={{vertical: "bottom", horizontal: "right"}}
       transformOrigin={{vertical: "top", horizontal: "right"}}
       slotProps={{
@@ -325,7 +338,7 @@ export function useOrderExtraFilters({
           ...paper,
           sx: {width: 560, display: "flex", flexDirection: "column", pointerEvents},
         },
-        transition: {onExited: releaseAnchor},
+        transition: {onExited: handleExited},
       }}
     >
       {content}
