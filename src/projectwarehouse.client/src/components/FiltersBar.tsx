@@ -19,6 +19,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 type FiltersBarProps = Omit<StackProps, "direction" | "spacing"> & {
   children: React.ReactNode;
   actions?: React.ReactNode;
+  chips?: React.ReactNode;
   /** Filters that differ from their defaults; tints the icon, and the collapsed mobile bar shows it as a count. */
   activeCount?: number;
   /** Resets every control of the bar to its default; the icon turns into a reset button while filters are active. */
@@ -122,11 +123,29 @@ function FiltersLabel({activeCount}: {activeCount?: number}) {
   );
 }
 
-function FiltersBar({children, actions, activeCount, onReset, sx, ...stackProps}: FiltersBarProps) {
+function FiltersBar({
+  children,
+  actions,
+  chips,
+  activeCount,
+  onReset,
+  sx,
+  ...stackProps
+}: FiltersBarProps) {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
   const [expanded, setExpanded] = useState(false);
   const controlsId = useId();
+  const chipRow = chips ? (
+    <Stack
+      direction="row"
+      spacing={1}
+      useFlexGap
+      sx={{flexWrap: "wrap", width: "100%", mt: {xs: 1, sm: 0}}}
+    >
+      {chips}
+    </Stack>
+  ) : null;
 
   const cardSx = [
     {
@@ -205,6 +224,7 @@ function FiltersBar({children, actions, activeCount, onReset, sx, ...stackProps}
             {children}
           </Stack>
         </Collapse>
+        {chipRow}
       </Stack>
     );
   }
@@ -234,6 +254,7 @@ function FiltersBar({children, actions, activeCount, onReset, sx, ...stackProps}
           {actions}
         </Stack>
       ) : null}
+      {chipRow}
     </Stack>
   );
 }

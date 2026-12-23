@@ -12115,6 +12115,12 @@ export type OrdersGetSupplyResponse = OrdersGetSupplyResponses[keyof OrdersGetSu
 
 export type OrdersGetAllData = {
   body?: never;
+  headers?: {
+    /**
+     * IANA time zone of the caller (Europe/Moscow), even with a warehouse filter. Defaults to the server zone.
+     */
+    "X-Time-Zone"?: string;
+  };
   path?: never;
   query?: {
     page?: number;
@@ -12134,6 +12140,30 @@ export type OrdersGetAllData = {
     excludedTagIds?: Array<string>;
     overdue?: OrderOverdueKind;
     unmapped?: boolean;
+    createdFrom?: string;
+    createdTo?: string;
+    confirmedFrom?: string;
+    confirmedTo?: string;
+    plannedShipmentFrom?: string;
+    plannedShipmentTo?: string;
+    assemblyStartedFrom?: string;
+    assemblyStartedTo?: string;
+    assembledFrom?: string;
+    assembledTo?: string;
+    shippedFrom?: string;
+    shippedTo?: string;
+    inProcessFrom?: string;
+    inProcessTo?: string;
+    labelFetchedFrom?: string;
+    labelFetchedTo?: string;
+    shipmentDateFrom?: string;
+    shipmentDateTo?: string;
+    shipmentDateWithoutDelayFrom?: string;
+    shipmentDateWithoutDelayTo?: string;
+    deliveringFrom?: string;
+    deliveringTo?: string;
+    statusSyncedFrom?: string;
+    statusSyncedTo?: string;
     sortBy?: OrderSortBy;
     sortOrder?: SortOrder;
   };

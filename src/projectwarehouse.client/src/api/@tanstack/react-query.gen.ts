@@ -7210,8 +7210,13 @@ export const ordersGetAllQueryKey = (options?: Options<OrdersGetAllData>) =>
  * Query params: `page` (default 1), `pageSize` (default 20, max 500), `searchString`,
  * `warehouseId`, `type`, `status`, `statuses`, `marketplaceType`, `marketplaceAccountId`,
  * `marketplaceStatus`, `supplyId`, `includeExternal` (default false), `catalogItemIds`, `tagIds`,
- * `excludedTagIds`, `overdue`, `unmapped` (default false), `sortBy` (default `Number`),
- * `sortOrder` (default `Desc`).
+ * `excludedTagIds`, `overdue`, `unmapped` (default false), `createdFrom`, `createdTo`,
+ * `confirmedFrom`, `confirmedTo`, `plannedShipmentFrom`, `plannedShipmentTo`,
+ * `assemblyStartedFrom`, `assemblyStartedTo`, `assembledFrom`, `assembledTo`,
+ * `shippedFrom`, `shippedTo`, `inProcessFrom`, `inProcessTo`, `labelFetchedFrom`,
+ * `labelFetchedTo`, `shipmentDateFrom`, `shipmentDateTo`, `shipmentDateWithoutDelayFrom`,
+ * `shipmentDateWithoutDelayTo`, `deliveringFrom`, `deliveringTo`, `statusSyncedFrom`,
+ * `statusSyncedTo`, `sortBy` (default `Number`), `sortOrder` (default `Desc`).
  * `statuses` keeps any of the supplied statuses; an empty list is unrestricted. If `status` is also
  * supplied, both constraints apply. Status facets ignore both constraints.
  * `unmapped` keeps orders with a marketplace line not bound to a catalog item; it applies to every count in
@@ -7225,6 +7230,12 @@ export const ordersGetAllQueryKey = (options?: Options<OrdersGetAllData>) =>
  * `catalogItemIds` keeps orders that have a box component with any of those catalog items; `tagIds` keeps
  * orders carrying any of the tags, `excludedTagIds` drops those carrying any of them. `supplyId` keeps
  * the postings of one marketplace supply and narrows every count in `meta`, like `tagIds`.
+ * Date filters combine with AND and apply to every count in `meta`. Each bound is an inclusive
+ * calendar day in `X-Time-Zone` or the server zone, including when a warehouse is selected.
+ * An order with no timestamp for a filtered date is excluded.
+ * The in-process, label fetch, marketplace shipment, shipment without delay, delivery handoff and status sync
+ * date filters apply only to FBS. They narrow results to FBS when `type` is omitted and are ignored when
+ * another type is requested. The label fetch filter uses the latest fetch across the posting's parcels.
  * Any of the three marketplace filters also excludes orders without a `MarketplaceOrder`, so they
  * never match Direct orders. `searchString` is the extended search — it also matches box labels and
  * the catalog items and marketplace cards of the order contents, see bool Order.MatchesExtendedSearch(string pattern).
@@ -7260,8 +7271,13 @@ export const ordersGetAllInfiniteQueryKey = (
  * Query params: `page` (default 1), `pageSize` (default 20, max 500), `searchString`,
  * `warehouseId`, `type`, `status`, `statuses`, `marketplaceType`, `marketplaceAccountId`,
  * `marketplaceStatus`, `supplyId`, `includeExternal` (default false), `catalogItemIds`, `tagIds`,
- * `excludedTagIds`, `overdue`, `unmapped` (default false), `sortBy` (default `Number`),
- * `sortOrder` (default `Desc`).
+ * `excludedTagIds`, `overdue`, `unmapped` (default false), `createdFrom`, `createdTo`,
+ * `confirmedFrom`, `confirmedTo`, `plannedShipmentFrom`, `plannedShipmentTo`,
+ * `assemblyStartedFrom`, `assemblyStartedTo`, `assembledFrom`, `assembledTo`,
+ * `shippedFrom`, `shippedTo`, `inProcessFrom`, `inProcessTo`, `labelFetchedFrom`,
+ * `labelFetchedTo`, `shipmentDateFrom`, `shipmentDateTo`, `shipmentDateWithoutDelayFrom`,
+ * `shipmentDateWithoutDelayTo`, `deliveringFrom`, `deliveringTo`, `statusSyncedFrom`,
+ * `statusSyncedTo`, `sortBy` (default `Number`), `sortOrder` (default `Desc`).
  * `statuses` keeps any of the supplied statuses; an empty list is unrestricted. If `status` is also
  * supplied, both constraints apply. Status facets ignore both constraints.
  * `unmapped` keeps orders with a marketplace line not bound to a catalog item; it applies to every count in
@@ -7275,6 +7291,12 @@ export const ordersGetAllInfiniteQueryKey = (
  * `catalogItemIds` keeps orders that have a box component with any of those catalog items; `tagIds` keeps
  * orders carrying any of the tags, `excludedTagIds` drops those carrying any of them. `supplyId` keeps
  * the postings of one marketplace supply and narrows every count in `meta`, like `tagIds`.
+ * Date filters combine with AND and apply to every count in `meta`. Each bound is an inclusive
+ * calendar day in `X-Time-Zone` or the server zone, including when a warehouse is selected.
+ * An order with no timestamp for a filtered date is excluded.
+ * The in-process, label fetch, marketplace shipment, shipment without delay, delivery handoff and status sync
+ * date filters apply only to FBS. They narrow results to FBS when `type` is omitted and are ignored when
+ * another type is requested. The label fetch filter uses the latest fetch across the posting's parcels.
  * Any of the three marketplace filters also excludes orders without a `MarketplaceOrder`, so they
  * never match Direct orders. `searchString` is the extended search — it also matches box labels and
  * the catalog items and marketplace cards of the order contents, see bool Order.MatchesExtendedSearch(string pattern).

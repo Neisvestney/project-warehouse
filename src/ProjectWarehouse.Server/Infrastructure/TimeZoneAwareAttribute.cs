@@ -6,4 +6,7 @@ namespace ProjectWarehouse.Server.Infrastructure;
 /// in the generated client and in Scalar otherwise, and turns into word-of-mouth knowledge.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
-public class TimeZoneAwareAttribute : Attribute;
+public class TimeZoneAwareAttribute : Attribute
+{
+    public bool UseCallerZoneOnly { get; init; }
+}

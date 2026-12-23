@@ -1,10 +1,12 @@
 ﻿using System.ComponentModel.DataAnnotations;
+using System.Linq.Expressions;
 using AutoMapper;
 using ValidationException = ProjectWarehouse.Server.Infrastructure.ValidationException;
 using AutoMapper.QueryableExtensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.Extensions.Options;
 using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
@@ -44,6 +46,7 @@ public class OrdersController(
     IOrderRebindService rebind,
     IAssemblyCheckService assemblyCheck,
     IAssemblyPickHintService pickHints,
+    IRequestTimeZoneAccessor requestTimeZone,
     IOptions<MarketplacesOptions> marketplacesOptions) : AppControllerBase
 {
     private EntityAccessRule<Order> Rule => access.For<Order>();
@@ -429,13 +432,37 @@ public class OrdersController(
 
     // ── GET /api/orders ───────────────────────────────────────────────────────
 
+    private static readonly Expression<Func<Order, DateTime?>> LabelFetchedAtSelector = o => o.MarketplaceOrder != null
+        ? o.MarketplaceOrder.Parcels.Max(p => p.LabelFetchedAt)
+        : null;
+
+    internal static IQueryable<Order> WhereDateRange(IQueryable<Order> query,
+        Expression<Func<Order, DateTime?>> timestamp, DateOnly? from, DateOnly? to, TimeZoneInfo zone)
+    {
+        if (from is null && to is null)
+            return query;
+
+        var start = from is { } first ? zone.StartOfDayUtc(first) : (DateTime?)null;
+        var end = to is { } last && last < DateOnly.MaxValue ? zone.StartOfDayUtc(last.AddDays(1)) : (DateTime?)null;
+        Expression<Func<DateTime?, bool>> inRange = start is null && end is null
+            ? value => value != null
+            : value => (start == null || value >= start) && (end == null || value < end);
+        var predicate = ReplacingExpressionVisitor.Replace(inRange.Parameters[0], timestamp.Body, inRange.Body);
+        return query.Where(Expression.Lambda<Func<Order, bool>>(predicate, timestamp.Parameters));
+    }
+
     /// <summary>List orders (paginated, filtered, sorted).</summary>
     /// <remarks>
     /// Query params: <c>page</c> (default 1), <c>pageSize</c> (default 20, max 500), <c>searchString</c>,
     /// <c>warehouseId</c>, <c>type</c>, <c>status</c>, <c>statuses</c>, <c>marketplaceType</c>, <c>marketplaceAccountId</c>,
     /// <c>marketplaceStatus</c>, <c>supplyId</c>, <c>includeExternal</c> (default false), <c>catalogItemIds</c>, <c>tagIds</c>,
-    /// <c>excludedTagIds</c>, <c>overdue</c>, <c>unmapped</c> (default false), <c>sortBy</c> (default <c>Number</c>),
-    /// <c>sortOrder</c> (default <c>Desc</c>).
+    /// <c>excludedTagIds</c>, <c>overdue</c>, <c>unmapped</c> (default false), <c>createdFrom</c>, <c>createdTo</c>,
+    /// <c>confirmedFrom</c>, <c>confirmedTo</c>, <c>plannedShipmentFrom</c>, <c>plannedShipmentTo</c>,
+    /// <c>assemblyStartedFrom</c>, <c>assemblyStartedTo</c>, <c>assembledFrom</c>, <c>assembledTo</c>,
+    /// <c>shippedFrom</c>, <c>shippedTo</c>, <c>inProcessFrom</c>, <c>inProcessTo</c>, <c>labelFetchedFrom</c>,
+    /// <c>labelFetchedTo</c>, <c>shipmentDateFrom</c>, <c>shipmentDateTo</c>, <c>shipmentDateWithoutDelayFrom</c>,
+    /// <c>shipmentDateWithoutDelayTo</c>, <c>deliveringFrom</c>, <c>deliveringTo</c>, <c>statusSyncedFrom</c>,
+    /// <c>statusSyncedTo</c>, <c>sortBy</c> (default <c>Number</c>), <c>sortOrder</c> (default <c>Desc</c>).
     /// <c>statuses</c> keeps any of the supplied statuses; an empty list is unrestricted. If <c>status</c> is also
     /// supplied, both constraints apply. Status facets ignore both constraints.
     /// <c>unmapped</c> keeps orders with a marketplace line not bound to a catalog item; it applies to every count in
@@ -449,6 +476,12 @@ public class OrdersController(
     /// <c>catalogItemIds</c> keeps orders that have a box component with any of those catalog items; <c>tagIds</c> keeps
     /// orders carrying any of the tags, <c>excludedTagIds</c> drops those carrying any of them. <c>supplyId</c> keeps
     /// the postings of one marketplace supply and narrows every count in <c>meta</c>, like <c>tagIds</c>.
+    /// Date filters combine with AND and apply to every count in <c>meta</c>. Each bound is an inclusive
+    /// calendar day in <c>X-Time-Zone</c> or the server zone, including when a warehouse is selected.
+    /// An order with no timestamp for a filtered date is excluded.
+    /// The in-process, label fetch, marketplace shipment, shipment without delay, delivery handoff and status sync
+    /// date filters apply only to FBS. They narrow results to FBS when <c>type</c> is omitted and are ignored when
+    /// another type is requested. The label fetch filter uses the latest fetch across the posting's parcels.
     /// Any of the three marketplace filters also excludes orders without a <c>MarketplaceOrder</c>, so they
     /// never match Direct orders. <c>searchString</c> is the extended search — it also matches box labels and
     /// the catalog items and marketplace cards of the order contents, see <see cref="Order.MatchesExtendedSearch"/>.
@@ -457,6 +490,7 @@ public class OrdersController(
     /// </remarks>
     [HttpGet]
     [Authorize]
+    [TimeZoneAware(UseCallerZoneOnly = true)]
     [ProducesResponseType<PaginatedWithMeta<OrderSummaryDto, OrderListMetaDto>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAll(
         [FromQuery][Range(1, int.MaxValue)] int page = 1,
@@ -476,6 +510,30 @@ public class OrdersController(
         [FromQuery] IReadOnlyList<Guid>? excludedTagIds = null,
         [FromQuery] OrderOverdueKind? overdue = null,
         [FromQuery] bool unmapped = false,
+        [FromQuery] DateOnly? createdFrom = null,
+        [FromQuery] DateOnly? createdTo = null,
+        [FromQuery] DateOnly? confirmedFrom = null,
+        [FromQuery] DateOnly? confirmedTo = null,
+        [FromQuery] DateOnly? plannedShipmentFrom = null,
+        [FromQuery] DateOnly? plannedShipmentTo = null,
+        [FromQuery] DateOnly? assemblyStartedFrom = null,
+        [FromQuery] DateOnly? assemblyStartedTo = null,
+        [FromQuery] DateOnly? assembledFrom = null,
+        [FromQuery] DateOnly? assembledTo = null,
+        [FromQuery] DateOnly? shippedFrom = null,
+        [FromQuery] DateOnly? shippedTo = null,
+        [FromQuery] DateOnly? inProcessFrom = null,
+        [FromQuery] DateOnly? inProcessTo = null,
+        [FromQuery] DateOnly? labelFetchedFrom = null,
+        [FromQuery] DateOnly? labelFetchedTo = null,
+        [FromQuery] DateOnly? shipmentDateFrom = null,
+        [FromQuery] DateOnly? shipmentDateTo = null,
+        [FromQuery] DateOnly? shipmentDateWithoutDelayFrom = null,
+        [FromQuery] DateOnly? shipmentDateWithoutDelayTo = null,
+        [FromQuery] DateOnly? deliveringFrom = null,
+        [FromQuery] DateOnly? deliveringTo = null,
+        [FromQuery] DateOnly? statusSyncedFrom = null,
+        [FromQuery] DateOnly? statusSyncedTo = null,
         [FromQuery] OrderSortBy sortBy = OrderSortBy.Number,
         [FromQuery] SortOrder sortOrder = SortOrder.Desc,
         CancellationToken ct = default)
@@ -501,6 +559,31 @@ public class OrdersController(
             .Where(o => !unmapped || o.MarketplaceItems.Any(i => i.CatalogItemId == null))
             .Where(o => supplyId == null || (o.MarketplaceOrder != null && o.MarketplaceOrder.SupplyId == supplyId))
             .WhereMatchesExtendedSearch((o, pattern) => o.MatchesExtendedSearch(pattern), searchString);
+
+        // Warehouse facets must keep the same day boundaries when the selection changes.
+        var zone = requestTimeZone.TimeZone ?? TimeZoneInfo.Local;
+        facetQuery = WhereDateRange(facetQuery, o => o.CreatedAt, createdFrom, createdTo, zone);
+        facetQuery = WhereDateRange(facetQuery, o => o.ConfirmedAt, confirmedFrom, confirmedTo, zone);
+        facetQuery = WhereDateRange(facetQuery, o => o.PlannedShipmentAt, plannedShipmentFrom, plannedShipmentTo, zone);
+        facetQuery = WhereDateRange(facetQuery, o => o.AssemblyStartedAt, assemblyStartedFrom, assemblyStartedTo, zone);
+        facetQuery = WhereDateRange(facetQuery, o => o.AssembledAt, assembledFrom, assembledTo, zone);
+        facetQuery = WhereDateRange(facetQuery, o => o.ShippedAt, shippedFrom, shippedTo, zone);
+
+        if ((type is null or OrderType.FBS) && (inProcessFrom.HasValue || inProcessTo.HasValue || labelFetchedFrom.HasValue ||
+            labelFetchedTo.HasValue || shipmentDateFrom.HasValue || shipmentDateTo.HasValue ||
+            shipmentDateWithoutDelayFrom.HasValue || shipmentDateWithoutDelayTo.HasValue || deliveringFrom.HasValue ||
+            deliveringTo.HasValue || statusSyncedFrom.HasValue || statusSyncedTo.HasValue))
+        {
+            facetQuery = facetQuery.Where(o => o.Type == OrderType.FBS && o.MarketplaceOrder != null);
+            facetQuery = WhereDateRange(facetQuery, o => o.MarketplaceOrder!.InProcessAt, inProcessFrom, inProcessTo, zone);
+            facetQuery = WhereDateRange(facetQuery, LabelFetchedAtSelector, labelFetchedFrom, labelFetchedTo, zone);
+            facetQuery = WhereDateRange(facetQuery, o => o.MarketplaceOrder!.ShipmentDate,
+                shipmentDateFrom, shipmentDateTo, zone);
+            facetQuery = WhereDateRange(facetQuery, o => o.MarketplaceOrder!.ShipmentDateWithoutDelay,
+                shipmentDateWithoutDelayFrom, shipmentDateWithoutDelayTo, zone);
+            facetQuery = WhereDateRange(facetQuery, o => o.MarketplaceOrder!.DeliveringAt, deliveringFrom, deliveringTo, zone);
+            facetQuery = WhereDateRange(facetQuery, o => o.MarketplaceOrder!.StatusSyncedAt, statusSyncedFrom, statusSyncedTo, zone);
+        }
 
         var baseQuery = facetQuery
             .Where(o => warehouseId == null || o.WarehouseId == warehouseId)
@@ -559,9 +642,7 @@ public class OrdersController(
             OrderSortBy.LabelFetchedAt   => baseQuery
                 .OrderBy(o => o.MarketplaceOrder == null ||
                     !o.MarketplaceOrder.Parcels.Any(p => p.LabelFetchedAt != null))
-                .ThenSort(o => o.MarketplaceOrder != null
-                    ? o.MarketplaceOrder.Parcels.Max(p => p.LabelFetchedAt)
-                    : null, sortOrder).ThenBy(o => o.Id),
+                .ThenSort(LabelFetchedAtSelector, sortOrder).ThenBy(o => o.Id),
             _                            => baseQuery.Sort(o => o.Number, sortOrder).ThenBy(o => o.Id),
         };
 

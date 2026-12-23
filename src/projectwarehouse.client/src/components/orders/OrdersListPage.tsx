@@ -59,8 +59,18 @@ import TagChips from "@/components/tags/TagChips";
 import OrderStatusChip from "./OrderStatusChip";
 import OrderCompositionPreview from "./OrderCompositionPreview";
 import MarketplaceOrderFilters from "./marketplace/MarketplaceOrderFilters";
-import MarketplaceSupplySelect from "./marketplace/MarketplaceSupplySelect";
-import {useSupplyFilterState} from "./marketplace/useSupplyFilterState";
+import {useOrderExtraFilters} from "./useOrderExtraFilters";
+import {
+  dateFilterLabel,
+  commonFields,
+  fbsFields,
+  encodeOrderDates,
+  orderDateQuery,
+  parseOrderDates,
+} from "./orderDateFilters";
+import {todayDateOnly} from "@/utils/dateOnly";
+import {useSelectedSupply, useSupplyFilterState} from "./marketplace/useSupplyFilterState";
+import {supplyName, formatSupplyDate} from "./marketplace/marketplaceSupplyUtils";
 import {
   ALL_MARKETPLACE_ORDER_STATUSES,
   ALL_MARKETPLACE_TYPES,
@@ -414,6 +424,41 @@ function OrdersListPage({
   const [tagFilter, setTagFilter] = useTagFilterState();
 
   const [supplyId, setSupplyId] = useSupplyFilterState();
+  const activeSupply = supplyFilter ? supplyId : null;
+  const [urlDates, setDates] = useSyncedWithQueryState("dates", parseOrderDates, encodeOrderDates);
+  const fields = type === "fbs" ? fbsFields : commonFields;
+  const dates = urlDates.filter(({field}) => fields.includes(field));
+  const [today, setToday] = useState(todayDateOnly);
+  const extra = useOrderExtraFilters({
+    fields,
+    supplyEnabled: !!supplyFilter,
+    supplyId: activeSupply,
+    marketplaceAccountId,
+    dates,
+    onApply: (id, nextDates) => {
+      if (supplyFilter) setSupplyId(id);
+      setToday(todayDateOnly());
+      setDates(nextDates);
+    },
+  });
+  // URL replacements would discard the overlay's history entry.
+  const {data: supply} = useSelectedSupply(activeSupply, extra.visible ? undefined : setSupplyId);
+  const relative = dates.some((date) => date.preset);
+  useEffect(() => {
+    if (!relative || extra.visible) return;
+    const update = () => setToday(todayDateOnly());
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const timer = window.setTimeout(
+      update,
+      today === todayDateOnly() ? midnight.getTime() - now.getTime() : 0,
+    );
+    window.addEventListener("focus", update);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("focus", update);
+    };
+  }, [relative, today, extra.visible]);
 
   const isHidden = (key: OrderSortBy) => hiddenColumns.includes(key);
   const showStatusFilter = !isHidden("status");
@@ -487,7 +532,8 @@ function OrdersListPage({
       marketplaceStatus: marketplaceFilters
         ? (marketplaceStatus as MarketplaceOrderStatus) || undefined
         : undefined,
-      supplyId: (supplyFilter ? supplyId : null) ?? undefined,
+      supplyId: activeSupply ?? undefined,
+      ...orderDateQuery(dates, today),
       sortBy,
       sortOrder,
     },
@@ -504,6 +550,9 @@ function OrdersListPage({
       marketplaceAccountId,
       marketplaceStatus,
       supplyId,
+      urlDates,
+      type,
+      relative && today,
       sortBy,
       sortOrder,
     ],
@@ -848,15 +897,40 @@ function OrdersListPage({
         />
       )}
       <FiltersBar
+        chips={
+          (activeSupply || dates.length > 0) && (
+            <>
+              {activeSupply && (
+                <Chip
+                  size="small"
+                  label={
+                    supply
+                      ? `Поставка · ${supplyName(supply)} · ${formatSupplyDate(supply)}`
+                      : "Поставка"
+                  }
+                  onDelete={() => setSupplyId(null)}
+                />
+              )}
+              {dates.map((date) => (
+                <Chip
+                  key={date.field}
+                  size="small"
+                  label={dateFilterLabel(date)}
+                  onDelete={() => setDates(dates.filter((other) => other.field !== date.field))}
+                />
+              ))}
+            </>
+          )
+        }
         activeCount={
           [
             showWarehouseFilter && warehouseId,
             isTagFilterActive(tagFilter),
             marketplaceFilters && (marketplaceType || marketplaceAccountId),
             marketplaceFilters && marketplaceStatus,
-            supplyFilter && supplyId,
+            activeSupply,
             marketplaceFilters && showExternalFilter && includeExternal !== defaultIncludeExternal,
-          ].filter(Boolean).length
+          ].filter(Boolean).length + dates.length
         }
         onReset={() => {
           setWarehouseId(null);
@@ -865,6 +939,7 @@ function OrdersListPage({
           setMarketplaceAccountId(null);
           setMarketplaceStatus("");
           setSupplyId(null);
+          setDates([]);
           setIncludeExternal(defaultIncludeExternal);
         }}
         actions={
@@ -926,15 +1001,9 @@ function OrdersListPage({
             countsLoading={isFetching}
           />
         )}
-        {supplyFilter && (
-          <MarketplaceSupplySelect
-            value={supplyId}
-            onChange={setSupplyId}
-            marketplaceAccountId={marketplaceAccountId}
-            sx={{minWidth: 240, maxWidth: 360, flexGrow: 1}}
-          />
-        )}
+        {extra.trigger}
       </FiltersBar>
+      {extra.panel}
 
       {type == "fboSupply" && (
         <Alert severity={"warning"}>Раздел "Поставки FBO" еще не реализован</Alert>

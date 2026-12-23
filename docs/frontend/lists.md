@@ -4,6 +4,9 @@
 
 ## `FiltersBar`
 
+Слот `chips` выводит активные условия отдельной строкой внутри рамки. На телефоне эта строка
+остаётся видимой при свёрнутых фильтрах. Если условий нет, передавайте пустое значение.
+
 Filter row rendered as an outlined card — rounded border in `divider`, a faint `primary` tint background and
 `px: 2 / py: 1.5` padding — so the filters read as a block separate from the table below.
 

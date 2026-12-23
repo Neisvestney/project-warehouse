@@ -2,6 +2,17 @@ namespace ProjectWarehouse.Server.Infrastructure;
 
 public static class TimeZoneExtensions
 {
+    internal static DateTime StartOfDayUtc(this TimeZoneInfo zone, DateOnly day)
+    {
+        var local = day.ToDateTime(TimeOnly.MinValue);
+        while (zone.IsInvalidTime(local))
+            local = local.AddMinutes(1);
+
+        return zone.IsAmbiguousTime(local)
+            ? new DateTimeOffset(local, zone.GetAmbiguousTimeOffsets(local).Max()).UtcDateTime
+            : TimeZoneInfo.ConvertTimeToUtc(local, zone);
+    }
+
     /// <summary>
     /// Collapses the zone to a fixed offset for the whole calculation. A DST transition inside the range
     /// gives its day 23 or 25 hours and moves a handful of movements into the neighbouring day; the price

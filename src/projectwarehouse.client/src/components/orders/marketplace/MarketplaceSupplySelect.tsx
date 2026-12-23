@@ -1,10 +1,10 @@
-import {useEffect, useState} from "react";
+import {useState} from "react";
 import {Autocomplete, Box, TextField, Typography, type SxProps, type Theme} from "@mui/material";
 import {useQuery} from "@tanstack/react-query";
-import {ordersGetSuppliesOptions, ordersGetSupplyOptions} from "@/api/@tanstack/react-query.gen";
+import {ordersGetSuppliesOptions} from "@/api/@tanstack/react-query.gen";
 import type {MarketplaceSupplyDto} from "@/api/types.gen";
 import {useDebounce} from "@/hooks/useDebounce";
-import {isNotFoundError} from "@/utils/errorUtils";
+import {useSelectedSupply} from "./useSupplyFilterState";
 import {formatSupplyDate, supplyName} from "./marketplaceSupplyUtils";
 
 interface MarketplaceSupplySelectProps {
@@ -42,17 +42,7 @@ function MarketplaceSupplySelect({
   });
 
   // a deep link or a click in the table carries only the id
-  const selectedQuery = useQuery({
-    ...ordersGetSupplyOptions({path: {supplyId: value ?? ""}}),
-    enabled: value !== null,
-    meta: {suppressGlobalError: true, suppressGlobalNotFound: true},
-  });
-
-  // a link to a supply WMS does not know would leave an empty picker over an empty list
-  const isUnknown = value !== null && isNotFoundError(selectedQuery.error);
-  useEffect(() => {
-    if (isUnknown) onChange(null);
-  }, [isUnknown, onChange]);
+  const selectedQuery = useSelectedSupply(value, onChange);
   const selected = value !== null ? (selectedQuery.data ?? null) : null;
 
   const results = searchQuery.data ?? [];

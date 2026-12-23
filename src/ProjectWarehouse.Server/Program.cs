@@ -303,9 +303,11 @@ try
 
         options.AddOperationTransformer((operation, context, _) =>
         {
-            if (context.Description.ActionDescriptor is not ControllerActionDescriptor descriptor
-                || descriptor.MethodInfo.GetCustomAttribute<TimeZoneAwareAttribute>() is null
-                && descriptor.ControllerTypeInfo.GetCustomAttribute<TimeZoneAwareAttribute>() is null)
+            if (context.Description.ActionDescriptor is not ControllerActionDescriptor descriptor)
+                return Task.CompletedTask;
+            var zone = descriptor.MethodInfo.GetCustomAttribute<TimeZoneAwareAttribute>()
+                       ?? descriptor.ControllerTypeInfo.GetCustomAttribute<TimeZoneAwareAttribute>();
+            if (zone is null)
                 return Task.CompletedTask;
 
             operation.Parameters ??= [];
@@ -314,7 +316,9 @@ try
                 Name = RequestTimeZoneAccessor.HeaderName,
                 In = ParameterLocation.Header,
                 Required = false,
-                Description = "IANA time zone of the caller (Europe/Moscow). Used when the request is not "
+                Description = zone.UseCallerZoneOnly
+                    ? "IANA time zone of the caller (Europe/Moscow), even with a warehouse filter. Defaults to the server zone."
+                    : "IANA time zone of the caller (Europe/Moscow). Used when the request is not "
                               + "narrowed to a warehouse that has its own zone; an unreadable value is ignored.",
                 Schema = new OpenApiSchema { Type = JsonSchemaType.String },
                 Example = JsonValue.Create("Europe/Moscow"),
