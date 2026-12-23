@@ -24,10 +24,6 @@ COPY --from=node:25-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/nod
 RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 ARG BUILD_CONFIGURATION=Release
-# Release tag, stamped into service.version on both halves of the telemetry. Empty falls back
-# to the git hash on the client and to the csproj version on the server.
-ARG APP_VERSION=
-ENV VITE_APP_VERSION=${APP_VERSION}
 WORKDIR /src
 COPY ["src/ProjectWarehouse.Server/ProjectWarehouse.Server.csproj", "src/ProjectWarehouse.Server/"]
 COPY ["src/Marketplaces/Ozon/Neisvestney.Marketplaces.Ozon/Neisvestney.Marketplaces.Ozon.csproj", "src/Marketplaces/Ozon/Neisvestney.Marketplaces.Ozon/"]
@@ -46,12 +42,33 @@ WORKDIR "/src/src/ProjectWarehouse.Server"
 # vite.config.ts exports a dev certificate while loading, even for a production build,
 # and dotnet dev-certs refuses to create the target directory itself
 RUN mkdir -p ~/.aspnet/https
+# Release tag, stamped into service.version on both halves of the telemetry. Empty falls back
+# to the git hash on the client and to the csproj version on the server.
+ARG APP_VERSION=
 RUN --mount=type=cache,target=/root/.nuget/packages \
-    dotnet publish "./ProjectWarehouse.Server.csproj" -c $BUILD_CONFIGURATION --no-restore \
-    -o /app/publish /p:UseAppHost=false \
+    VITE_APP_VERSION="$APP_VERSION" dotnet publish "./ProjectWarehouse.Server.csproj" -c $BUILD_CONFIGURATION --no-restore \
+    -o /app/publish /p:UseAppHost=false /p:DockerNuGetPublishDir=/app/nuget \
     ${APP_VERSION:+/p:Version=$APP_VERSION}
+
+ARG TARGETARCH
+# Keep portable RID paths so the generic publish manifest can resolve native assets.
+RUN case "$TARGETARCH" in \
+      amd64) arch=x64 ;; \
+      arm64) arch=arm64 ;; \
+      arm) arch=arm ;; \
+      *) echo "Unsupported target architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+    && for runtime in /app/publish/runtimes/*; do \
+      case "${runtime##*/}" in \
+        linux-"$arch"|linux|unix-"$arch"|unix|any) ;; \
+        *) rm -rf "$runtime" ;; \
+      esac; \
+    done \
+    && mv /app/publish/runtimes /app/runtimes
 
 FROM base AS final
 WORKDIR /app
+COPY --link --from=build /app/runtimes ./runtimes
+COPY --link --from=build /app/nuget .
 COPY --from=build /app/publish .
 ENTRYPOINT ["dotnet", "ProjectWarehouse.Server.dll"]

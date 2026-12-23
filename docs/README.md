@@ -213,6 +213,17 @@ through `/api/telemetry`) and the Aspire Dashboard on `http://localhost:18888`; 
 
 Use the credentials set in `Seed:AdminPassword`. The admin user is seeded on startup with all permissions.
 
+## Docker-образ сервера
+
+[Dockerfile](../src/ProjectWarehouse.Server/Dockerfile) выбирает нативные библиотеки для целевой
+архитектуры Linux по `TARGETARCH`. Для `linux/amd64` используются файлы из `linux-x64`.
+В образе каталог `/app/runtimes` занимает отдельный слой, который можно переиспользовать
+между релизами с тем же набором нативных библиотек.
+
+Управляемые DLL из пакетов NuGet и их языковые ресурсы лежат в отдельном слое.
+Они сохраняют относительные пути в `/app`, заданные публикацией .NET.
+Сборки проекта, манифест зависимостей и фронтенд входят в слой приложения.
+
 ## Licence note
 
 Image resizing uses **NetVips** (MIT) over libvips (LGPL-2.1, dynamically linked via `NetVips.Native`).

@@ -81,4 +81,18 @@
                       LogicalName="ProjectWarehouse.Server.Resources.Fonts.LabelFont.ttf" />
   </ItemGroup>
 
+  <Target Name="StageDockerNuGetAssemblies" AfterTargets="Publish" Condition="'$(DockerNuGetPublishDir)' != ''">
+    <ItemGroup>
+      <_DockerNuGetAssembly Include="@(ResolvedFileToPublish)"
+                           Condition="'%(ResolvedFileToPublish.NuGetPackageId)' != '' and
+                                      '%(ResolvedFileToPublish.RuntimeIdentifier)' == '' and
+                                      '%(ResolvedFileToPublish.Extension)' == '.dll' and
+                                      ('%(ResolvedFileToPublish.AssetType)' == 'runtime' or
+                                       '%(ResolvedFileToPublish.AssetType)' == 'resources')" />
+    </ItemGroup>
+    <MakeDir Directories="$(DockerNuGetPublishDir)" />
+    <Move SourceFiles="@(_DockerNuGetAssembly->'$(PublishDir)%(RelativePath)')"
+          DestinationFiles="@(_DockerNuGetAssembly->'$(DockerNuGetPublishDir)/%(RelativePath)')" />
+  </Target>
+
 </Project>
