@@ -17,7 +17,6 @@ import {
   Typography,
   useMediaQuery,
 } from "@mui/material";
-import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import SettingsIcon from "@mui/icons-material/Settings";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {useSnackbar} from "notistack";
@@ -92,52 +91,14 @@ export default function PrintSchedulePage() {
   });
   const options = warehouses.data ?? [];
   const selected = warehouseId ? options.find((option) => option.id === warehouseId) : options[0];
-  const {enqueueSnackbar} = useSnackbar();
   const [scheduleActions, setScheduleActions] = useState<HTMLDivElement | null>(null);
 
-  async function toggleFullscreen() {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await document.documentElement.requestFullscreen();
-    } catch {
-      enqueueSnackbar("Полноэкранный режим недоступен", {variant: "info"});
-    }
-  }
-
   return (
-    <Stack
-      spacing={2}
-      sx={(theme) => ({
-        width: "100%",
-        ":fullscreen &": {
-          position: "fixed",
-          inset: 0,
-          zIndex: theme.zIndex.appBar + 1,
-          overflow: "auto",
-          bgcolor: "background.default",
-          p: {xs: 1.5, md: 3},
-        },
-      })}
-    >
+    <Stack spacing={2} sx={{width: "100%"}}>
       <AppBreadcrumbs path={[{name: "3D-печать", link: "/print-planning"}, {name: "Расписание"}]} />
       <PageGenericHeader
         title="Расписание 3D-печати"
-        actions={
-          <>
-            <Box ref={setScheduleActions} sx={{height: 34}} style={{flex: "0 0 34px"}} />
-            {document.fullscreenEnabled && (
-              <Tooltip title="Полноэкранный режим">
-                <IconButton
-                  aria-label="Полноэкранный режим"
-                  size="small"
-                  onClick={toggleFullscreen}
-                >
-                  <FullscreenIcon />
-                </IconButton>
-              </Tooltip>
-            )}
-          </>
-        }
+        actions={<Box ref={setScheduleActions} sx={{height: 34}} style={{flex: "0 0 34px"}} />}
       >
         <Autocomplete
           options={options}

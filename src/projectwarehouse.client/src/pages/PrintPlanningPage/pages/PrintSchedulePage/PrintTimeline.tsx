@@ -1,13 +1,25 @@
-import {Box, Button, ButtonGroup, Chip, Stack, Tooltip, Typography} from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonGroup,
+  Chip,
+  IconButton,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import {alpha, keyframes} from "@mui/material/styles";
 import WavesIcon from "@mui/icons-material/Waves";
 import AccessTimeIcon from "@mui/icons-material/AccessTime";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutlineOutlined";
 import ErrorOutlineIcon from "@mui/icons-material/ErrorOutlineOutlined";
+import FullscreenIcon from "@mui/icons-material/Fullscreen";
+import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import HourglassEmptyIcon from "@mui/icons-material/HourglassEmpty";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
-import {useState} from "react";
+import {useEffect, useRef, useState} from "react";
+import {useSnackbar} from "notistack";
 import type {PrintRunDto, PrintScheduleBoard, PrintScheduleRun} from "@/api/types.gen";
 import {printerTypeLabels} from "@/features/printPlanning/printerTypes";
 import {printRunLabel} from "@/features/printPlanning/runLabel";
@@ -98,6 +110,31 @@ export default function PrintTimeline({
   onSelect,
   onSelectPrinter,
 }: Props) {
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const {enqueueSnackbar} = useSnackbar();
+  useEffect(() => {
+    function syncFullscreen() {
+      setFullscreen(document.fullscreenElement === timelineRef.current);
+    }
+
+    document.addEventListener("fullscreenchange", syncFullscreen);
+    return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+  }, []);
+
+  async function toggleFullscreen() {
+    const timeline = timelineRef.current;
+    if (!timeline) return;
+    try {
+      if (document.fullscreenElement === timeline) await document.exitFullscreen();
+      else await timeline.requestFullscreen();
+    } catch {
+      enqueueSnackbar("Полноэкранный режим недоступен", {variant: "info"});
+    }
+  }
+
+  const fullscreenLabel = fullscreen ? "Выйти из полноэкранного режима" : "Развернуть график";
+  const tooltipContainer = fullscreen ? () => timelineRef.current : undefined;
   const now = Date.parse(board.asOf);
   const boundaries = board.dayBoundaries.map((boundary) => Date.parse(boundary));
   const maxDay = boundaries.length - 1;
@@ -169,8 +206,18 @@ export default function PrintTimeline({
   const unscheduled = board.runs.filter((row) => row.slot === null);
 
   return (
-    <Stack spacing={1.5}>
-      <Stack direction="row" sx={{gap: 1, flexWrap: "wrap", alignItems: "center"}}>
+    <Stack
+      ref={timelineRef}
+      spacing={1.5}
+      sx={{
+        "&:fullscreen": {
+          bgcolor: "background.default",
+          p: {xs: 1.5, md: 3},
+          overflow: "auto",
+        },
+      }}
+    >
+      <Stack direction="row" sx={{gap: 1, flexWrap: "wrap", alignItems: "center", flexShrink: 0}}>
         <ButtonGroup size="small" aria-label="Навигация по расписанию">
           <Button disabled={offset === 0} onClick={() => setViewDay(Math.max(0, offset - days))}>
             Назад
@@ -208,6 +255,18 @@ export default function PrintTimeline({
         <Typography color="text.secondary" variant="body2">
           {format.format(start)} — {format.format(end)} · {board.timeZoneId}
         </Typography>
+        {document.fullscreenEnabled && (
+          <Tooltip title={fullscreenLabel} slotProps={{popper: {container: tooltipContainer}}}>
+            <IconButton
+              aria-label={fullscreenLabel}
+              size="small"
+              onClick={toggleFullscreen}
+              sx={{ml: "auto"}}
+            >
+              {fullscreen ? <FullscreenExitIcon /> : <FullscreenIcon />}
+            </IconButton>
+          </Tooltip>
+        )}
       </Stack>
       <Box
         role="region"
@@ -215,7 +274,9 @@ export default function PrintTimeline({
         tabIndex={0}
         sx={{
           overflow: "auto",
-          maxBlockSize: "min(55dvh, 36rem)",
+          maxBlockSize: fullscreen ? "none" : "min(55dvh, 36rem)",
+          flex: fullscreen ? "1 0 0" : undefined,
+          minBlockSize: fullscreen ? 72 : undefined,
           border: 1,
           borderColor: "divider",
           borderRadius: 2,
@@ -263,6 +324,7 @@ export default function PrintTimeline({
               <Tooltip
                 key={start}
                 title={`Нерабочее время · ${format.format(start)} — ${format.format(end)}`}
+                slotProps={{popper: {container: tooltipContainer}}}
               >
                 <WavesIcon
                   aria-label="Сжатый нерабочий интервал"
@@ -294,6 +356,7 @@ export default function PrintTimeline({
               ticks={ticks}
               percentage={percentage}
               breakPositions={breakPositions}
+              tooltipContainer={tooltipContainer}
             />
           ))}
           {board.printers.length === 0 && (
@@ -315,7 +378,7 @@ export default function PrintTimeline({
           )}
         </Box>
       </Box>
-      <Stack direction="row" sx={{gap: 1, flexWrap: "wrap", alignItems: "center"}}>
+      <Stack direction="row" sx={{gap: 1, flexWrap: "wrap", alignItems: "center", flexShrink: 0}}>
         <Chip
           size="small"
           variant="outlined"
@@ -328,7 +391,16 @@ export default function PrintTimeline({
           label="Подсветка фона — рабочее время"
         />
       </Stack>
-      <Stack spacing={1} sx={{p: 1.5, border: 1, borderColor: "divider", borderRadius: 2}}>
+      <Stack
+        spacing={1}
+        sx={{
+          p: 1.5,
+          border: 1,
+          borderColor: "divider",
+          borderRadius: 2,
+          display: fullscreen ? "none" : undefined,
+        }}
+      >
         <Typography variant="subtitle2">Прогоны без слота · {unscheduled.length}</Typography>
         <Stack
           direction="row"
@@ -378,6 +450,7 @@ type RowProps = Omit<Props, "focusRunKey"> & {
   ticks: number[];
   percentage: (at: number) => number;
   breakPositions: {start: number; position: number}[];
+  tooltipContainer: (() => HTMLDivElement | null) | undefined;
 };
 
 function Row({
@@ -394,6 +467,7 @@ function Row({
   ticks,
   percentage,
   breakPositions,
+  tooltipContainer,
 }: RowProps) {
   const bounds = (from: number, to: number) => ({
     left: `${percentage(Math.max(start, from))}%`,
@@ -530,6 +604,7 @@ function Row({
               describeChild
               placement="top"
               slotProps={{
+                popper: {container: tooltipContainer},
                 tooltip: {
                   sx: {
                     maxWidth: 340,
