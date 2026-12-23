@@ -14,6 +14,7 @@ public static class UniqueViolations
     private const string TagNameIndexName = "IX_Tags_TagType_Name";
     private const string PresetNameIndexName = "IX_StockMovementReportPresets_Name";
     private const string OrganizationInnIndexName = "IX_Organizations_Inn";
+    private const string UsernameIndexName = "UserNameIndex";
 
     /// <summary>The partial unique index behind "this inventory number is already taken for that catalog item".</summary>
     public static bool IsUnitInventoryNumber(Exception e) =>
@@ -38,4 +39,9 @@ public static class UniqueViolations
         e is DbUpdateException { InnerException: PostgresException pg }
         && pg.SqlState == PostgresErrorCodes.UniqueViolation
         && pg.ConstraintName == OrganizationInnIndexName;
+
+    public static bool IsUsername(Exception e) =>
+        e is DbUpdateException { InnerException: PostgresException pg }
+        && pg.SqlState == PostgresErrorCodes.UniqueViolation
+        && pg.ConstraintName == UsernameIndexName;
 }

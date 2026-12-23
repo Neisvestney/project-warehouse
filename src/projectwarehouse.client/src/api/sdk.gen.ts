@@ -56,9 +56,21 @@ import type {
   AnalyticsUpdateSettingsData,
   AnalyticsUpdateSettingsErrors,
   AnalyticsUpdateSettingsResponses,
+  AuthAcceptInvitationData,
+  AuthAcceptInvitationErrors,
+  AuthAcceptInvitationResponses,
+  AuthAcceptPasswordResetData,
+  AuthAcceptPasswordResetErrors,
+  AuthAcceptPasswordResetResponses,
   AuthChangeOwnPasswordData,
   AuthChangeOwnPasswordErrors,
   AuthChangeOwnPasswordResponses,
+  AuthGetInvitationData,
+  AuthGetInvitationErrors,
+  AuthGetInvitationResponses,
+  AuthGetPasswordResetData,
+  AuthGetPasswordResetErrors,
+  AuthGetPasswordResetResponses,
   AuthLoginData,
   AuthLoginErrors,
   AuthLoginResponses,
@@ -862,6 +874,9 @@ import type {
   UsersChangePasswordResponses,
   UsersCreateData,
   UsersCreateErrors,
+  UsersCreatePasswordResetLinkData,
+  UsersCreatePasswordResetLinkErrors,
+  UsersCreatePasswordResetLinkResponses,
   UsersCreateResponses,
   UsersDeleteData,
   UsersDeleteErrors,
@@ -878,6 +893,12 @@ import type {
   UsersGetForSelectData,
   UsersGetForSelectErrors,
   UsersGetForSelectResponses,
+  UsersInviteData,
+  UsersInviteErrors,
+  UsersInviteResponses,
+  UsersReissueInvitationData,
+  UsersReissueInvitationErrors,
+  UsersReissueInvitationResponses,
   UsersUpdateData,
   UsersUpdateErrors,
   UsersUpdateResponses,
@@ -2924,6 +2945,97 @@ export const authLogin = <ThrowOnError extends boolean = false>(
 ): RequestResult<AuthLoginResponses, AuthLoginErrors, ThrowOnError> =>
   (options.client ?? client).post<AuthLoginResponses, AuthLoginErrors, ThrowOnError>({
     url: "/api/auth/login",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Verify an invitation and return its username.
+ *
+ * Anonymous. Does not consume the invitation. Invalid, expired and used invitations all return
+ * 422 `tokenInvalid` on `root`.
+ */
+export const authGetInvitation = <ThrowOnError extends boolean = false>(
+  options: Options<AuthGetInvitationData, ThrowOnError>,
+): RequestResult<AuthGetInvitationResponses, AuthGetInvitationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AuthGetInvitationResponses,
+    AuthGetInvitationErrors,
+    ThrowOnError
+  >({
+    url: "/api/auth/invitation",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Accept an invitation by setting the account's first password.
+ *
+ * Anonymous. Invalid, expired and used invitations all return 422 `tokenInvalid` on `root`.
+ * A valid invitation with a password that fails the Identity policy returns 422 with the password
+ * validation errors on `root` and can be retried.
+ */
+export const authAcceptInvitation = <ThrowOnError extends boolean = false>(
+  options: Options<AuthAcceptInvitationData, ThrowOnError>,
+): RequestResult<AuthAcceptInvitationResponses, AuthAcceptInvitationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AuthAcceptInvitationResponses,
+    AuthAcceptInvitationErrors,
+    ThrowOnError
+  >({
+    url: "/api/auth/invitation/accept",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Verify a password reset link and return its username.
+ *
+ * Anonymous. Verification does not consume the link. Invalid, expired and used links all return
+ * 422 `tokenInvalid` on `root`.
+ */
+export const authGetPasswordReset = <ThrowOnError extends boolean = false>(
+  options: Options<AuthGetPasswordResetData, ThrowOnError>,
+): RequestResult<AuthGetPasswordResetResponses, AuthGetPasswordResetErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AuthGetPasswordResetResponses,
+    AuthGetPasswordResetErrors,
+    ThrowOnError
+  >({
+    url: "/api/auth/password-reset",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Use a password reset link to set a new password.
+ *
+ * Anonymous. On success the link is consumed and all existing sessions are invalidated.
+ * Invalid, expired and used links all return 422 `tokenInvalid` on `root`.
+ * Identity password policy errors also use `root` and leave the link available for retry.
+ * Concurrent modification can return 409 `entityLocked`.
+ */
+export const authAcceptPasswordReset = <ThrowOnError extends boolean = false>(
+  options: Options<AuthAcceptPasswordResetData, ThrowOnError>,
+): RequestResult<AuthAcceptPasswordResetResponses, AuthAcceptPasswordResetErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AuthAcceptPasswordResetResponses,
+    AuthAcceptPasswordResetErrors,
+    ThrowOnError
+  >({
+    url: "/api/auth/password-reset/accept",
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -7493,6 +7605,62 @@ export const usersGetAvatar = <ThrowOnError extends boolean = false>(
     url: "/api/users/{id}/avatar",
     ...options,
   });
+
+/**
+ * Create a passwordless user and issue a single-use invitation.
+ *
+ * Requires `users.create`. The invitation normally expires after 24 hours. Assign roles,
+ * permissions and warehouses separately. Returns 409 `userAlreadyExists` on `username`
+ * if the username is taken, or 422 `validationError` if Identity rejects the profile.
+ */
+export const usersInvite = <ThrowOnError extends boolean = false>(
+  options: Options<UsersInviteData, ThrowOnError>,
+): RequestResult<UsersInviteResponses, UsersInviteErrors, ThrowOnError> =>
+  (options.client ?? client).post<UsersInviteResponses, UsersInviteErrors, ThrowOnError>({
+    url: "/api/users/invite",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * Issue a fresh invitation for a user who has not set a password.
+ *
+ * Requires `users.reset_password`. Reissuing an invitation invalidates all prior invitations
+ * for the user. Returns 404 `userNotFound` for an unknown user or 422 `tokenInvalid`
+ * when the user cannot accept an invitation.
+ */
+export const usersReissueInvitation = <ThrowOnError extends boolean = false>(
+  options: Options<UsersReissueInvitationData, ThrowOnError>,
+): RequestResult<UsersReissueInvitationResponses, UsersReissueInvitationErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    UsersReissueInvitationResponses,
+    UsersReissueInvitationErrors,
+    ThrowOnError
+  >({url: "/api/users/{id}/invitation", ...options});
+
+/**
+ * Issue a 24-hour password reset link for an existing account.
+ *
+ * Requires `users.reset_password`. Issuing a link invalidates earlier reset links for this user.
+ * The current password and sessions remain valid until the link is used. Returns
+ * 404 `userNotFound` for an unknown user, 409 `entityLocked` for concurrent modification,
+ * or 422 `validationError` when the account has no password or Identity rejects the update.
+ */
+export const usersCreatePasswordResetLink = <ThrowOnError extends boolean = false>(
+  options: Options<UsersCreatePasswordResetLinkData, ThrowOnError>,
+): RequestResult<
+  UsersCreatePasswordResetLinkResponses,
+  UsersCreatePasswordResetLinkErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    UsersCreatePasswordResetLinkResponses,
+    UsersCreatePasswordResetLinkErrors,
+    ThrowOnError
+  >({url: "/api/users/{id}/password-reset-link", ...options});
 
 /**
  * Reset another user's password (admin action, no current password required).

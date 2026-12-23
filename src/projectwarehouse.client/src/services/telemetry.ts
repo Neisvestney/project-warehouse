@@ -1,3 +1,4 @@
+import type {Span} from "@opentelemetry/api";
 import {logs} from "@opentelemetry/api-logs";
 import {OTLPLogExporter} from "@opentelemetry/exporter-logs-otlp-http";
 import {OTLPTraceExporter} from "@opentelemetry/exporter-trace-otlp-http";
@@ -11,7 +12,11 @@ import {
   WebTracerProvider,
   type SpanProcessor,
 } from "@opentelemetry/sdk-trace-web";
-import {ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION} from "@opentelemetry/semantic-conventions";
+import {
+  ATTR_SERVICE_NAME,
+  ATTR_SERVICE_VERSION,
+  ATTR_URL_FULL,
+} from "@opentelemetry/semantic-conventions";
 import {getFreshAccessToken} from "@/services/apiClient";
 import {ATTR_APP_PAGE, getCurrentPage} from "@/services/currentPage";
 import {getCurrentUserAttributes} from "@/services/currentUser";
@@ -21,6 +26,10 @@ const SESSION_ID_KEY = "telemetrySessionId";
 const LOGGER_NAME = "projectwarehouse.client";
 
 let initialized = false;
+
+function stripDocumentFragment(span: Span) {
+  span.setAttribute(ATTR_URL_FULL, window.location.href.split("#", 1)[0]);
+}
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -85,7 +94,12 @@ export function initTelemetry() {
   registerInstrumentations({
     tracerProvider,
     instrumentations: [
-      new DocumentLoadInstrumentation(),
+      new DocumentLoadInstrumentation({
+        applyCustomAttributesOnSpan: {
+          documentLoad: stripDocumentFragment,
+          documentFetch: stripDocumentFragment,
+        },
+      }),
       new FetchInstrumentation({
         // traceparent must not leave for third-party domains
         propagateTraceHeaderCorsUrls: [new RegExp(`^${escapeRegExp(origin)}/api/`)],

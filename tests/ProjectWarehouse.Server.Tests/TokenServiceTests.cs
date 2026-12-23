@@ -223,8 +223,10 @@ public sealed class PostgresTheoryAttribute : TheoryAttribute
     }
 }
 
-public sealed class TokenDatabase : IAsyncLifetime
+public class TokenDatabase : IAsyncLifetime
 {
+    protected virtual void ConfigureServices(IServiceCollection services) { }
+
     private readonly string _databaseName = "pw_token_test_" + Guid.NewGuid().ToString("N");
     private string? _adminConnection;
     public ServiceProvider Services { get; private set; } = null!;
@@ -249,6 +251,7 @@ public sealed class TokenDatabase : IAsyncLifetime
         services.AddScoped<IEntityLockService, EntityLockService>();
         services.AddScoped<ITokenService, TokenService>();
         services.AddSingleton<IPermissionService, EmptyPermissions>();
+        ConfigureServices(services);
         Services = services.BuildServiceProvider();
         await using var scope = Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<ApplicationDbContext>().Database.EnsureCreatedAsync();

@@ -72,6 +72,7 @@ public class AppMapperProfile : Profile
             .ForMember(d => d.Permissions, opt => opt.MapFrom(s => s.RolePermissions.Select(rp => rp.Permission)));
         CreateMap<ApplicationUser, UserDetailDto>()
             .ForMember(d => d.Username, opt => opt.MapFrom(s => s.UserName))
+            .ForMember(d => d.IsInvitationPending, opt => opt.MapFrom(s => s.PasswordHash == null))
             .ForMember(d => d.Roles, opt => opt.MapFrom(s => s.UserRoles.Select(ur => ur.Role)))
             .ForMember(d => d.DirectPermissions, opt => opt.MapFrom(s => s.UserPermissions.Select(up => up.Permission)))
             .ForMember(d => d.AssignedWarehouses, opt => opt.MapFrom(s => s.AssignedWarehouses))

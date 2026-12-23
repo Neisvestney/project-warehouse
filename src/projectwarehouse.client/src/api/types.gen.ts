@@ -224,6 +224,12 @@ export type AbcTimelineRowDto = {
   cells: Array<AbcTimelineCellDto>;
 };
 
+export type AcceptInvitationRequest = {
+  password: string;
+  userId: string;
+  token: string;
+};
+
 export type AcceptPrintDemandPlanRequest = {
   proposalToken: string;
 };
@@ -1858,6 +1864,22 @@ export type InventoryItemSummaryDto = {
   catalogItemId: string;
   catalogItem: CatalogItemSummaryDto;
   count: number;
+};
+
+export type InvitationInfoDto = {
+  username: string;
+};
+
+export type InvitationRequest = {
+  userId: string;
+  token: string;
+};
+
+export type InviteUserRequest = {
+  username: string;
+  email?: null | string;
+  firstName?: null | string;
+  lastName?: null | string;
 };
 
 export type ItemsGroupDto = {
@@ -5904,6 +5926,7 @@ export type UserDetailDto = {
   email?: null | string;
   firstName?: null | string;
   lastName?: null | string;
+  isInvitationPending: boolean;
   avatar?: null | DataFileDto;
   roles: Array<RoleDto>;
   directPermissions: Array<string>;
@@ -5916,6 +5939,11 @@ export type UserDto = {
   email?: null | string;
   firstName?: null | string;
   lastName?: null | string;
+};
+
+export type UserInvitationDto = {
+  userId: string;
+  token: string;
 };
 
 export type WarehouseCountDto = {
@@ -10175,6 +10203,10 @@ export type AuthLoginErrors = {
    */
   403: AppProblemDetails;
   /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
    * Too Many Requests
    */
   429: AppProblemDetails;
@@ -10190,6 +10222,149 @@ export type AuthLoginResponses = {
 };
 
 export type AuthLoginResponse = AuthLoginResponses[keyof AuthLoginResponses];
+
+export type AuthGetInvitationData = {
+  body: InvitationRequest;
+  path?: never;
+  query?: never;
+  url: "/api/auth/invitation";
+};
+
+export type AuthGetInvitationErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type AuthGetInvitationError = AuthGetInvitationErrors[keyof AuthGetInvitationErrors];
+
+export type AuthGetInvitationResponses = {
+  /**
+   * OK
+   */
+  200: InvitationInfoDto;
+};
+
+export type AuthGetInvitationResponse =
+  AuthGetInvitationResponses[keyof AuthGetInvitationResponses];
+
+export type AuthAcceptInvitationData = {
+  body: AcceptInvitationRequest;
+  path?: never;
+  query?: never;
+  url: "/api/auth/invitation/accept";
+};
+
+export type AuthAcceptInvitationErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type AuthAcceptInvitationError =
+  AuthAcceptInvitationErrors[keyof AuthAcceptInvitationErrors];
+
+export type AuthAcceptInvitationResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type AuthAcceptInvitationResponse =
+  AuthAcceptInvitationResponses[keyof AuthAcceptInvitationResponses];
+
+export type AuthGetPasswordResetData = {
+  body: InvitationRequest;
+  path?: never;
+  query?: never;
+  url: "/api/auth/password-reset";
+};
+
+export type AuthGetPasswordResetErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type AuthGetPasswordResetError =
+  AuthGetPasswordResetErrors[keyof AuthGetPasswordResetErrors];
+
+export type AuthGetPasswordResetResponses = {
+  /**
+   * OK
+   */
+  200: InvitationInfoDto;
+};
+
+export type AuthGetPasswordResetResponse =
+  AuthGetPasswordResetResponses[keyof AuthGetPasswordResetResponses];
+
+export type AuthAcceptPasswordResetData = {
+  body: AcceptInvitationRequest;
+  path?: never;
+  query?: never;
+  url: "/api/auth/password-reset/accept";
+};
+
+export type AuthAcceptPasswordResetErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type AuthAcceptPasswordResetError =
+  AuthAcceptPasswordResetErrors[keyof AuthAcceptPasswordResetErrors];
+
+export type AuthAcceptPasswordResetResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type AuthAcceptPasswordResetResponse =
+  AuthAcceptPasswordResetResponses[keyof AuthAcceptPasswordResetResponses];
 
 export type AuthRefreshData = {
   body: RefreshRequest;
@@ -17628,6 +17803,129 @@ export type UsersGetAvatarResponses = {
    */
   200: unknown;
 };
+
+export type UsersInviteData = {
+  body: InviteUserRequest;
+  path?: never;
+  query?: never;
+  url: "/api/users/invite";
+};
+
+export type UsersInviteErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type UsersInviteError = UsersInviteErrors[keyof UsersInviteErrors];
+
+export type UsersInviteResponses = {
+  /**
+   * Created
+   */
+  201: UserInvitationDto;
+};
+
+export type UsersInviteResponse = UsersInviteResponses[keyof UsersInviteResponses];
+
+export type UsersReissueInvitationData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/users/{id}/invitation";
+};
+
+export type UsersReissueInvitationErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type UsersReissueInvitationError =
+  UsersReissueInvitationErrors[keyof UsersReissueInvitationErrors];
+
+export type UsersReissueInvitationResponses = {
+  /**
+   * OK
+   */
+  200: UserInvitationDto;
+};
+
+export type UsersReissueInvitationResponse =
+  UsersReissueInvitationResponses[keyof UsersReissueInvitationResponses];
+
+export type UsersCreatePasswordResetLinkData = {
+  body?: never;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/users/{id}/password-reset-link";
+};
+
+export type UsersCreatePasswordResetLinkErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type UsersCreatePasswordResetLinkError =
+  UsersCreatePasswordResetLinkErrors[keyof UsersCreatePasswordResetLinkErrors];
+
+export type UsersCreatePasswordResetLinkResponses = {
+  /**
+   * OK
+   */
+  200: UserInvitationDto;
+};
+
+export type UsersCreatePasswordResetLinkResponse =
+  UsersCreatePasswordResetLinkResponses[keyof UsersCreatePasswordResetLinkResponses];
 
 export type UsersChangePasswordData = {
   body: ChangePasswordRequest;

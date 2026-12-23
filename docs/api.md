@@ -55,6 +55,50 @@ Most additionally require a permission string present in the JWT claims — see
 [permissions.md](permissions.md) for the permission model and the `*_assigned` convention that narrows an
 operation to the caller's assigned warehouses.
 
+## Приглашение сотрудника
+
+При создании сотрудника администратор с правом `users.create` может задать пароль сразу
+или выбрать приглашение. Во втором случае `POST /api/users/invite` создаёт учётную запись
+без пароля и возвращает `userId` и `token`. Администратор копирует ссылку и передаёт её
+сотруднику лично. Приложение не отправляет письмо. Любой, у кого есть ссылка, может задать
+первый пароль, поэтому её следует передавать по закрытому каналу.
+
+Ссылка действует 24 часа. Пока у пользователя нет пароля, в карточке сотрудника
+`isInvitationPending` равен `true`, даже если срок ссылки истёк. С правом `users.reset_password`
+можно выпустить новую ссылку через `POST /api/users/{id}/invitation`. При этом меняется
+`SecurityStamp`, и предыдущая ссылка теряет силу. Если администратор сам задаст пароль,
+принять приглашение или выпустить новое уже нельзя.
+
+Страница `/invite` получает идентификатор и токен из фрагмента адреса после `#`.
+Оба запроса доступны без входа и передают эти данные в теле запроса.
+
+* `POST /api/auth/invitation` проверяет ссылку и возвращает логин. Просмотр не расходует приглашение.
+* `POST /api/auth/invitation/accept` принимает также `password`. Если пароль не соответствует
+  требованиям, сотрудник может повторить попытку по той же ссылке. После ответа `204` ссылка
+  недействительна. Сотрудник входит с выбранным паролем на странице входа.
+
+## Сброс пароля по ссылке
+
+Если у сотрудника уже есть пароль, администратор с правом `users.reset_password`
+может сменить его вручную или выпустить ссылку в карточке сотрудника.
+`POST /api/users/{id}/password-reset-link` возвращает `userId` и `token`.
+Администратор копирует ссылку и передаёт её сотруднику по закрытому каналу.
+Ссылка действует 24 часа. Повторный выпуск аннулирует предыдущую ссылку.
+До смены пароля сотрудник может входить со старым паролем и пользоваться открытыми сеансами.
+
+Страница `/reset-password` читает данные из фрагмента адреса и отправляет их в теле запроса.
+`POST /api/auth/password-reset` проверяет ссылку и возвращает логин.
+`POST /api/auth/password-reset/accept` принимает также новый пароль.
+Оба запроса доступны без входа. Токены приглашения и сброса пароля невзаимозаменяемы.
+Ошибка проверки сложности пароля позволяет повторить попытку по той же ссылке.
+
+После успешного сброса по ссылке сотрудник входит заново на всех устройствах.
+Сервер в одной транзакции меняет пароль, увеличивает `SecurityVersion` и удаляет
+все refresh-токены сотрудника, включая сохранённые ответы ротации.
+Вход, обновление сеанса и сброс используют блокировку одной записи пользователя.
+Перед выдачей токенов при входе сервер проверяет, что хеш пароля не изменился с момента
+проверки пароля. Смена пароля вручную также аннулирует ссылку.
+
 ## JWT authentication
 
 Access tokens are short-lived (15 min by default). Refresh tokens are long-lived (7 days), stored in the
@@ -111,11 +155,10 @@ fetched, so a bump landing mid-read cannot be cached away.
 wire.** `ErrorCode.TokenOutdated` exists in the enum and has a client-side message, but nothing emits it; do not
 write a client that branches on it.
 
-**Client behaviour** is therefore code-blind: `apiClient.ts` refreshes and replays the request once on *any* 401,
-and clears the session only when the refresh is *explicitly rejected* (4xx). That covers an expired token and an
-outdated `security_version` with one path, which is why distinguishing them was never needed. A refresh that
-fails because the server is unreachable or answers 5xx leaves the tokens in place — see
-[frontend.md](frontend.md) for the three-state outcome the client branches on.
+При ответе 401 клиент пытается обновить сеанс и после успеха повторяет запрос один раз.
+Если сервер отклоняет текущий refresh-токен с кодом 4xx, клиент очищает сеанс.
+При сетевой ошибке или ответе 5xx токены сохраняются. Если за время запроса пользователь
+вышел или сменил сеанс, клиент отбрасывает запоздавший ответ и не повторяет исходный запрос.
 
 **Restart behaviour**: the store starts empty; the first request per user loads the version from the DB once,
 then serves from memory for the lifetime of the process. Existing tokens survive a restart.

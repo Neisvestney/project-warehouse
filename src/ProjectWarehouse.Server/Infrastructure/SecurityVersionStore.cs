@@ -19,6 +19,7 @@ public sealed class SecurityVersionStore(IServiceScopeFactory scopeFactory)
     public const int NoSuchUser = -1;
 
     private readonly ConcurrentDictionary<Guid, int> _versions = new();
+    private readonly object _cacheLock = new();
 
     // Bumped on every invalidation. A read that started before an invalidation must not publish the value it
     // fetched, or a bump landing mid-read would be cached away and the revocation lost until the next one.
@@ -36,8 +37,11 @@ public sealed class SecurityVersionStore(IServiceScopeFactory scopeFactory)
         var user = await db.Users.FindAsync(userId);
         if (user is null) return NoSuchUser;
 
-        if (Interlocked.Read(ref _generation) == generation)
-            _versions[userId] = user.SecurityVersion;
+        lock (_cacheLock)
+        {
+            if (_generation == generation)
+                _versions[userId] = user.SecurityVersion;
+        }
 
         return user.SecurityVersion;
     }
@@ -54,7 +58,10 @@ public sealed class SecurityVersionStore(IServiceScopeFactory scopeFactory)
 
     public void Evict(Guid userId)
     {
-        Interlocked.Increment(ref _generation);
-        _versions.TryRemove(userId, out _);
+        lock (_cacheLock)
+        {
+            Interlocked.Increment(ref _generation);
+            _versions.TryRemove(userId, out _);
+        }
     }
 }

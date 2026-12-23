@@ -25,11 +25,13 @@ import TelemetryRouteLogger from "@/components/TelemetryRouteLogger.tsx";
 import ThemeColorMeta from "@/components/ThemeColorMeta.tsx";
 import PageTitle from "@/components/PageTitle.tsx";
 import {buildNavRoutes} from "@/navigation/buildNavRoutes.tsx";
+import {INVITATION_PATH, PASSWORD_RESET_PATH} from "@/features/users/invitation";
 
 const HomePage = React.lazy(() => import("@/pages/HomePage/HomePage.tsx"));
 const MyProfilePage = React.lazy(() => import("@/pages/MyProfilePage/MyProfilePage.tsx"));
 const ScannerPage = React.lazy(() => import("@/pages/ScannerPage/ScannerPage.tsx"));
 const LoginPage = React.lazy(() => import("@/pages/LoginPage/LoginPage.tsx"));
+const InvitePage = React.lazy(() => import("@/pages/InvitePage/InvitePage.tsx"));
 const PrintPage = React.lazy(() => import("@/pages/PrintPage/PrintPage.tsx"));
 const StocktakeNodePrintPage = React.lazy(
   () => import("@/pages/StocktakeNodePrintPage/StocktakeNodePrintPage.tsx"),
@@ -119,6 +121,22 @@ function App() {
                       element={
                         <PageTitle title="Вход">
                           <LoginPage />
+                        </PageTitle>
+                      }
+                    />
+                    <Route
+                      path={INVITATION_PATH}
+                      element={
+                        <PageTitle title="Принять приглашение">
+                          <InvitePage />
+                        </PageTitle>
+                      }
+                    />
+                    <Route
+                      path={PASSWORD_RESET_PATH}
+                      element={
+                        <PageTitle title="Сброс пароля">
+                          <InvitePage key="passwordReset" mode="passwordReset" />
                         </PageTitle>
                       }
                     />

@@ -13,6 +13,7 @@ using ProjectWarehouse.Server.Data;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Infrastructure.ChangeLog;
+using ProjectWarehouse.Server.Infrastructure.Concurrency;
 using ProjectWarehouse.Server.Infrastructure.Files;
 using ProjectWarehouse.Server.Infrastructure.Observability;
 using ProjectWarehouse.Server.Models;
@@ -30,7 +31,9 @@ public class UsersController(
     IDataFileBindingService fileBinding,
     IDataFileContentService fileContent,
     IOptions<DataFilesOptions> dataFilesOptions,
-    IChangeLogService<UserDetailDto> changeLogService) : AppControllerBase
+    IChangeLogService<UserDetailDto> changeLogService,
+    IUserInvitationService invitations,
+    IUserPasswordResetService passwordResets) : AppControllerBase
 {
     private Task<ApplicationUser?> LoadUserWithDetailsAsync(Guid id, CancellationToken ct = default) =>
         db.Users
@@ -246,6 +249,66 @@ public class UsersController(
         await changeLogService.CompareAndSaveToChangelog(null, dto);
 
         return CreatedAtAction(nameof(GetById), new { id = user.Id }, dto);
+    }
+
+    /// <summary>Create a passwordless user and issue a single-use invitation.</summary>
+    /// <remarks>
+    /// Requires <c>users.create</c>. The invitation normally expires after 24 hours. Assign roles,
+    /// permissions and warehouses separately. Returns 409 <c>userAlreadyExists</c> on <c>username</c>
+    /// if the username is taken, or 422 <c>validationError</c> if Identity rejects the profile.
+    /// </remarks>
+    [HttpPost("invite")]
+    [Transactional]
+    [Authorize(Policy = Permissions.Users.Create)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<UserInvitationDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> Invite([FromBody] InviteUserRequest request, CancellationToken ct = default)
+    {
+        var (invitation, error) = await invitations.InviteAsync(request, ct);
+        return error is null
+            ? CreatedAtAction(nameof(GetById), new { id = invitation!.UserId }, invitation)
+            : Problem(error);
+    }
+
+    /// <summary>Issue a fresh invitation for a user who has not set a password.</summary>
+    /// <remarks>
+    /// Requires <c>users.reset_password</c>. Reissuing an invitation invalidates all prior invitations
+    /// for the user. Returns 404 <c>userNotFound</c> for an unknown user or 422 <c>tokenInvalid</c>
+    /// when the user cannot accept an invitation.
+    /// </remarks>
+    [HttpPost("{id:guid}/invitation")]
+    [Transactional]
+    [Authorize(Policy = Permissions.Users.ResetPassword)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<UserInvitationDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> ReissueInvitation(Guid id)
+    {
+        var (invitation, error) = await invitations.ReissueAsync(id);
+        return error is null ? Ok(invitation) : Problem(error);
+    }
+
+    /// <summary>Issue a 24-hour password reset link for an existing account.</summary>
+    /// <remarks>
+    /// Requires <c>users.reset_password</c>. Issuing a link invalidates earlier reset links for this user.
+    /// The current password and sessions remain valid until the link is used. Returns
+    /// 404 <c>userNotFound</c> for an unknown user, 409 <c>entityLocked</c> for concurrent modification,
+    /// or 422 <c>validationError</c> when the account has no password or Identity rejects the update.
+    /// </remarks>
+    [HttpPost("{id:guid}/password-reset-link")]
+    [Authorize(Policy = Permissions.Users.ResetPassword)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<UserInvitationDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> CreatePasswordResetLink(Guid id, CancellationToken ct = default)
+    {
+        var (link, error) = await passwordResets.CreateLinkAsync(id, ct);
+        return error is null ? Ok(link) : Problem(error);
     }
 
     /// <summary>Update a user's profile, roles, and direct permissions atomically.</summary>

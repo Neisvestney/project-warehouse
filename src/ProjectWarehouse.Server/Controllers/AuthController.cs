@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Infrastructure;
+using ProjectWarehouse.Server.Infrastructure.Concurrency;
 using ProjectWarehouse.Server.Models;
 using ProjectWarehouse.Server.Models.Auth;
 using ProjectWarehouse.Server.Services;
@@ -19,9 +20,11 @@ public class AuthController(
     IPermissionService permissionService,
     SecurityVersionStore versionStore,
     AuthFeatures features,
-    ILogger<AuthController> logger) : AppControllerBase
+    ILogger<AuthController> logger,
+    IUserInvitationService invitations,
+    IUserPasswordResetService passwordResets) : AppControllerBase
 {
-    // Verified against when the username is unknown, so that path spends the same single PBKDF2 the known
+    // Verified against when the password hash is unavailable, so that path spends the same single PBKDF2 the known
     // one does. Hashing per call would spend two and make the unknown case the slower of the pair — the very
     // signal this exists to remove. The hash is produced by the configured hasher so its iteration count
     // matches what real accounts carry; the first request to reach here pays for it once, and a concurrent
@@ -39,17 +42,18 @@ public class AuthController(
     /// There is no per-account lockout: it would let anyone who knows a username keep that account shut, and
     /// a locked account is itself an answer to "does this login exist". Guessing is bounded by the rate limit
     /// instead — the endpoint is limited per client address and answers 429 <c>tooManyRequests</c> when the
-    /// limit is exceeded.
+    /// limit is exceeded. Concurrent modification can return 409 <c>entityLocked</c>.
     /// </remarks>
     [HttpPost("login")]
     [EnableRateLimiting(RateLimitPolicies.Login)]
     [ProducesResponseType<TokenResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
     {
         var user = await userManager.FindByNameAsync(request.Username);
-        if (user is null)
+        if (user?.PasswordHash is null)
         {
             // Spend the same work an existing user would, so a missing account is not visible in the timing.
             // Straight to the hasher: UserManager would add a store lookup the known path does not have.
@@ -62,8 +66,89 @@ public class AuthController(
         if (!await userManager.CheckPasswordAsync(user, request.Password))
             return Unauthorized(ErrorCode.InvalidCredentials, "Username or password is incorrect.");
 
-        var tokens = await tokenService.IssueTokensAsync(user);
-        return Ok(tokens);
+        try
+        {
+            return Ok(await tokenService.IssueTokensAsync(user));
+        }
+        catch (StaleCredentialsException)
+        {
+            return Unauthorized(ErrorCode.InvalidCredentials, "Username or password is incorrect.");
+        }
+        catch (EntityLockedException)
+        {
+            return Conflict(ErrorCode.EntityLocked, "The user is being changed by another request; nothing was written.");
+        }
+    }
+
+    /// <summary>Verify an invitation and return its username.</summary>
+    /// <remarks>
+    /// Anonymous. Does not consume the invitation. Invalid, expired and used invitations all return
+    /// 422 <c>tokenInvalid</c> on <c>root</c>.
+    /// </remarks>
+    [HttpPost("invitation")]
+    [AllowAnonymous]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<InvitationInfoDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> GetInvitation([FromBody] InvitationRequest request)
+    {
+        var (info, error) = await invitations.GetAsync(request.UserId, request.Token);
+        return error is null ? Ok(info) : Problem(error);
+    }
+
+    /// <summary>Accept an invitation by setting the account's first password.</summary>
+    /// <remarks>
+    /// Anonymous. Invalid, expired and used invitations all return 422 <c>tokenInvalid</c> on <c>root</c>.
+    /// A valid invitation with a password that fails the Identity policy returns 422 with the password
+    /// validation errors on <c>root</c> and can be retried.
+    /// </remarks>
+    [HttpPost("invitation/accept")]
+    [Transactional]
+    [AllowAnonymous]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> AcceptInvitation([FromBody] AcceptInvitationRequest request,
+        CancellationToken ct = default)
+    {
+        var error = await invitations.AcceptAsync(request.UserId, request.Token, request.Password, ct);
+        return error is null ? NoContent() : Problem(error);
+    }
+
+    /// <summary>Verify a password reset link and return its username.</summary>
+    /// <remarks>
+    /// Anonymous. Verification does not consume the link. Invalid, expired and used links all return
+    /// 422 <c>tokenInvalid</c> on <c>root</c>.
+    /// </remarks>
+    [HttpPost("password-reset")]
+    [AllowAnonymous]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<InvitationInfoDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> GetPasswordReset([FromBody] InvitationRequest request)
+    {
+        var (info, error) = await passwordResets.GetAsync(request.UserId, request.Token);
+        return error is null ? Ok(info) : Problem(error);
+    }
+
+    /// <summary>Use a password reset link to set a new password.</summary>
+    /// <remarks>
+    /// Anonymous. On success the link is consumed and all existing sessions are invalidated.
+    /// Invalid, expired and used links all return 422 <c>tokenInvalid</c> on <c>root</c>.
+    /// Identity password policy errors also use <c>root</c> and leave the link available for retry.
+    /// Concurrent modification can return 409 <c>entityLocked</c>.
+    /// </remarks>
+    [HttpPost("password-reset/accept")]
+    [AllowAnonymous]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> AcceptPasswordReset([FromBody] AcceptInvitationRequest request,
+        CancellationToken ct = default)
+    {
+        var error = await passwordResets.AcceptAsync(request.UserId, request.Token, request.Password, ct);
+        return error is null ? NoContent() : Problem(error);
     }
 
     /// <summary>Refresh an access token using a valid refresh token.</summary>

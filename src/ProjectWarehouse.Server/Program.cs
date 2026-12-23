@@ -617,6 +617,8 @@ try
         })
         .AddEntityFrameworkStores<ApplicationDbContext>()
         .AddDefaultTokenProviders();
+    builder.Services.Configure<DataProtectionTokenProviderOptions>(options =>
+        options.TokenLifespan = TimeSpan.FromHours(24));
 
     var devApiToken = builder.Environment.IsDevelopment() ? builder.Configuration["Dev:ApiToken"] : null;
     var defaultAuthScheme = string.IsNullOrEmpty(devApiToken)
@@ -769,6 +771,8 @@ try
     
     builder.Services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
     builder.Services.AddScoped<ITokenService, TokenService>();
+    builder.Services.AddScoped<IUserInvitationService, UserInvitationService>();
+    builder.Services.AddScoped<IUserPasswordResetService, UserPasswordResetService>();
     builder.Services.AddScoped<IPermissionService, PermissionService>();
     builder.Services.AddSingleton<SecurityVersionStore>();
     builder.Services.AddSingleton<RealtimeConnectionManager>();

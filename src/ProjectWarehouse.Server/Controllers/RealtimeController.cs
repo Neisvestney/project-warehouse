@@ -15,6 +15,7 @@ namespace ProjectWarehouse.Server.Controllers;
 [Route("api/realtime")]
 public class RealtimeController(
     RealtimeConnectionManager connections,
+    SecurityVersionStore versions,
     EntityPresenceService presence,
     EditLockStore locks,
     IRealtimeNotifier realtime,
@@ -47,8 +48,6 @@ public class RealtimeController(
 
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, connection.Aborted);
 
-        // The token is validated once, when the stream opens; closing at its expiry is what keeps
-        // SecurityVersion invalidation working for a long-lived connection.
         if (GetTokenLifetimeLeft() is { } left)
             lifetime.CancelAfter(left > TimeSpan.Zero ? left : TimeSpan.Zero);
 
@@ -246,6 +245,10 @@ public class RealtimeController(
 
     private async Task PumpAsync(RealtimeConnection connection, CancellationToken ct)
     {
+        var checkVersion = User.HasClaim(c => c.Type == JwtRegisteredClaimNames.Exp);
+        if (!int.TryParse(User.FindFirst("security_version")?.Value, out var version) && checkVersion)
+            return;
+
         using var keepAlive = new PeriodicTimer(KeepAliveInterval);
 
         var pending = connection.Reader.WaitToReadAsync(ct).AsTask();
@@ -258,13 +261,17 @@ public class RealtimeController(
                 if (!await pending) return;
 
                 while (connection.Reader.TryRead(out var evt))
+                {
+                    if (checkVersion && await versions.GetVersionAsync(connection.UserId) != version) return;
                     await WriteEventAsync(evt, ct);
+                }
 
                 pending = connection.Reader.WaitToReadAsync(ct).AsTask();
             }
             else
             {
                 if (!await tick) return;
+                if (checkVersion && await versions.GetVersionAsync(connection.UserId) != version) return;
 
                 // Proxies and mobile networks drop silent connections; the comment is ignored by the client.
                 await Response.WriteAsync(":ping\n\n", ct);

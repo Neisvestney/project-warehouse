@@ -1,16 +1,18 @@
 import PageLoader from "@/components/PageLoader";
 import {useCallback, useState} from "react";
 import {Link as RouterLink, useParams} from "react-router";
-import {Box, Button, Chip, Paper, Stack, Tooltip} from "@mui/material";
+import {Alert, Box, Button, Chip, Paper, Stack, Tooltip} from "@mui/material";
 import EditIcon from "@mui/icons-material/Edit";
 import {getPermissionLabel} from "@/utils/permissionLabels";
 import LockResetIcon from "@mui/icons-material/LockReset";
+import LinkIcon from "@mui/icons-material/Link";
 import DeleteIcon from "@mui/icons-material/Delete";
 import {useQuery, useQueryClient} from "@tanstack/react-query";
 import {byOperation} from "@/utils/queryKeys";
 import {useStaleData} from "@/hooks/useStaleData";
 import {usersGetByIdOptions} from "@/api/@tanstack/react-query.gen";
-import {isNotFoundError} from "@/utils/errorUtils";
+import {usersCreatePasswordResetLink} from "@/api/sdk.gen";
+import {extractErrorMessage, isNotFoundError} from "@/utils/errorUtils";
 import AppBreadcrumbs from "@/components/AppBreadcrumbs";
 import PageTitle from "@/components/PageTitle.tsx";
 import PageGenericHeader from "@/components/PageGenericHeader";
@@ -19,15 +21,26 @@ import NotFound from "@/components/NotFound";
 import QueryError from "@/components/QueryError";
 import ChangePasswordDialog from "./ChangePasswordDialog";
 import DeleteUserDialog from "./DeleteUserDialog";
+import PendingInvitation from "./PendingInvitation";
+import PasswordSetupLinkAlert, {type PasswordSetupLink} from "../../PasswordSetupLinkAlert";
 import InfoRow from "@/components/InfoRow.tsx";
 import LoadingOverlay from "@/components/LoadingOverlay";
 import {useHasPermission} from "@/hooks/usePermission.ts";
+import {useModal} from "@/hooks/useModal";
 
 function UserViewPage() {
   const {id} = useParams<{id: string}>();
+  return id ? <UserDetails key={id} id={id} /> : <NotFound />;
+}
+
+function UserDetails({id}: {id: string}) {
   const queryClient = useQueryClient();
+  const {showConfirm} = useModal();
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [resetLink, setResetLink] = useState<PasswordSetupLink | null>(null);
+  const [resetLinkError, setResetLinkError] = useState<string | null>(null);
+  const [creatingResetLink, setCreatingResetLink] = useState(false);
 
   const hasDeleteUserPermission = useHasPermission("users.delete");
   const hasChangeUserPasswordPermission = useHasPermission("users.reset_password");
@@ -42,13 +55,13 @@ function UserViewPage() {
     error,
     dataUpdatedAt,
   } = useQuery({
-    ...usersGetByIdOptions({path: {id: id!}}),
+    ...usersGetByIdOptions({path: {id}}),
     meta: {suppressGlobalError: true, suppressGlobalNotFound: true},
   });
 
   // Read-only, so there is nothing to lose: the warning never becomes a banner, the data just reloads.
   const refreshUser = useCallback(() => {
-    void queryClient.invalidateQueries({queryKey: byOperation("usersGetById", {path: {id: id!}})});
+    void queryClient.invalidateQueries({queryKey: byOperation("usersGetById", {path: {id}})});
   }, [queryClient, id]);
 
   const {showLoadingOverlay} = useStaleData("user", id, {
@@ -63,6 +76,32 @@ function UserViewPage() {
   if (isError && !isRefetchError)
     return isNotFoundError(error) ? <NotFound /> : <QueryError error={error} />;
   if (!user) return <NotFound />;
+
+  const canResetPassword = hasChangeUserPasswordPermission && !user.isInvitationPending;
+
+  const createResetLink = async () => {
+    const {pathname} = window.location;
+    setCreatingResetLink(true);
+    try {
+      const confirmed = await showConfirm({
+        title: "Выпустить ссылку для сброса пароля?",
+        message:
+          "Если вы уже выпускали ссылку для этого сотрудника, она сразу перестанет действовать. Когда сотрудник сохранит новый пароль, его сеансы завершатся.",
+        confirmText: "Выпустить ссылку",
+        severity: "warning",
+      });
+      if (!confirmed || window.location.pathname !== pathname) return;
+
+      setResetLink(null);
+      setResetLinkError(null);
+      const {data} = await usersCreatePasswordResetLink({path: {id}, throwOnError: true});
+      setResetLink(data);
+    } catch (error) {
+      setResetLinkError(extractErrorMessage(error));
+    } finally {
+      setCreatingResetLink(false);
+    }
+  };
 
   return (
     <Box sx={{position: "relative"}}>
@@ -91,14 +130,24 @@ function UserViewPage() {
                   Редактировать
                 </Button>
               )}
-              {hasChangeUserPasswordPermission && (
-                <Button
-                  variant="outlined"
-                  startIcon={<LockResetIcon />}
-                  onClick={() => setChangePasswordOpen(true)}
-                >
-                  Сменить пароль
-                </Button>
+              {canResetPassword && (
+                <>
+                  <Button
+                    variant="outlined"
+                    startIcon={<LockResetIcon />}
+                    onClick={() => setChangePasswordOpen(true)}
+                  >
+                    Сменить пароль
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    startIcon={<LinkIcon />}
+                    loading={creatingResetLink}
+                    onClick={createResetLink}
+                  >
+                    Ссылка для сброса пароля
+                  </Button>
+                </>
               )}
               {hasDeleteUserPermission && (
                 <Button
@@ -113,6 +162,26 @@ function UserViewPage() {
             </>
           }
         />
+
+        {canResetPassword && resetLink && (
+          <PasswordSetupLinkAlert
+            link={resetLink}
+            mode="passwordReset"
+            onClose={() => setResetLink(null)}
+          />
+        )}
+        {canResetPassword && resetLinkError && (
+          <Alert severity="error" onClose={() => setResetLinkError(null)}>
+            {resetLinkError}
+          </Alert>
+        )}
+        {user.isInvitationPending && (
+          <PendingInvitation
+            key={user.id}
+            userId={user.id}
+            canReissue={hasChangeUserPasswordPermission}
+          />
+        )}
 
         <Paper>
           <Stack
@@ -179,12 +248,12 @@ function UserViewPage() {
 
         <ChangePasswordDialog
           open={changePasswordOpen}
-          userId={id!}
+          userId={id}
           onClose={() => setChangePasswordOpen(false)}
         />
         <DeleteUserDialog
           open={deleteOpen}
-          userId={id!}
+          userId={id}
           username={user.username}
           onClose={() => setDeleteOpen(false)}
         />

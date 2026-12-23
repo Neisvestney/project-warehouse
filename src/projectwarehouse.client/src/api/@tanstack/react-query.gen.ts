@@ -25,7 +25,11 @@ import {
   analyticsGetPayoutsTimeseries,
   analyticsGetSettings,
   analyticsUpdateSettings,
+  authAcceptInvitation,
+  authAcceptPasswordReset,
   authChangeOwnPassword,
+  authGetInvitation,
+  authGetPasswordReset,
   authLogin,
   authLogout,
   authMe,
@@ -294,11 +298,14 @@ import {
   transfersExecute,
   usersChangePassword,
   usersCreate,
+  usersCreatePasswordResetLink,
   usersDelete,
   usersGetAll,
   usersGetAvatar,
   usersGetById,
   usersGetForSelect,
+  usersInvite,
+  usersReissueInvitation,
   usersUpdate,
   warehouseGatewaysDetail,
   warehouseGatewaysDiscover,
@@ -377,9 +384,21 @@ import type {
   AnalyticsUpdateSettingsData,
   AnalyticsUpdateSettingsError,
   AnalyticsUpdateSettingsResponse,
+  AuthAcceptInvitationData,
+  AuthAcceptInvitationError,
+  AuthAcceptInvitationResponse,
+  AuthAcceptPasswordResetData,
+  AuthAcceptPasswordResetError,
+  AuthAcceptPasswordResetResponse,
   AuthChangeOwnPasswordData,
   AuthChangeOwnPasswordError,
   AuthChangeOwnPasswordResponse,
+  AuthGetInvitationData,
+  AuthGetInvitationError,
+  AuthGetInvitationResponse,
+  AuthGetPasswordResetData,
+  AuthGetPasswordResetError,
+  AuthGetPasswordResetResponse,
   AuthLoginData,
   AuthLoginError,
   AuthLoginResponse,
@@ -1171,6 +1190,9 @@ import type {
   UsersChangePasswordResponse,
   UsersCreateData,
   UsersCreateError,
+  UsersCreatePasswordResetLinkData,
+  UsersCreatePasswordResetLinkError,
+  UsersCreatePasswordResetLinkResponse,
   UsersCreateResponse,
   UsersDeleteData,
   UsersDeleteError,
@@ -1186,6 +1208,12 @@ import type {
   UsersGetForSelectData,
   UsersGetForSelectError,
   UsersGetForSelectResponse,
+  UsersInviteData,
+  UsersInviteError,
+  UsersInviteResponse,
+  UsersReissueInvitationData,
+  UsersReissueInvitationError,
+  UsersReissueInvitationResponse,
   UsersUpdateData,
   UsersUpdateError,
   UsersUpdateResponse,
@@ -4900,6 +4928,129 @@ export const authLoginMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const {data} = await authLogin({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Verify an invitation and return its username.
+ *
+ * Anonymous. Does not consume the invitation. Invalid, expired and used invitations all return
+ * 422 `tokenInvalid` on `root`.
+ */
+export const authGetInvitationMutation = (
+  options?: Partial<Options<AuthGetInvitationData>>,
+): UseMutationOptions<
+  AuthGetInvitationResponse,
+  AuthGetInvitationError,
+  Options<AuthGetInvitationData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    AuthGetInvitationResponse,
+    AuthGetInvitationError,
+    Options<AuthGetInvitationData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await authGetInvitation({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Accept an invitation by setting the account's first password.
+ *
+ * Anonymous. Invalid, expired and used invitations all return 422 `tokenInvalid` on `root`.
+ * A valid invitation with a password that fails the Identity policy returns 422 with the password
+ * validation errors on `root` and can be retried.
+ */
+export const authAcceptInvitationMutation = (
+  options?: Partial<Options<AuthAcceptInvitationData>>,
+): UseMutationOptions<
+  AuthAcceptInvitationResponse,
+  AuthAcceptInvitationError,
+  Options<AuthAcceptInvitationData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    AuthAcceptInvitationResponse,
+    AuthAcceptInvitationError,
+    Options<AuthAcceptInvitationData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await authAcceptInvitation({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Verify a password reset link and return its username.
+ *
+ * Anonymous. Verification does not consume the link. Invalid, expired and used links all return
+ * 422 `tokenInvalid` on `root`.
+ */
+export const authGetPasswordResetMutation = (
+  options?: Partial<Options<AuthGetPasswordResetData>>,
+): UseMutationOptions<
+  AuthGetPasswordResetResponse,
+  AuthGetPasswordResetError,
+  Options<AuthGetPasswordResetData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    AuthGetPasswordResetResponse,
+    AuthGetPasswordResetError,
+    Options<AuthGetPasswordResetData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await authGetPasswordReset({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Use a password reset link to set a new password.
+ *
+ * Anonymous. On success the link is consumed and all existing sessions are invalidated.
+ * Invalid, expired and used links all return 422 `tokenInvalid` on `root`.
+ * Identity password policy errors also use `root` and leave the link available for retry.
+ * Concurrent modification can return 409 `entityLocked`.
+ */
+export const authAcceptPasswordResetMutation = (
+  options?: Partial<Options<AuthAcceptPasswordResetData>>,
+): UseMutationOptions<
+  AuthAcceptPasswordResetResponse,
+  AuthAcceptPasswordResetError,
+  Options<AuthAcceptPasswordResetData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    AuthAcceptPasswordResetResponse,
+    AuthAcceptPasswordResetError,
+    Options<AuthAcceptPasswordResetData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await authAcceptPasswordReset({
         ...options,
         ...fnOptions,
         throwOnError: true,
@@ -12298,6 +12449,96 @@ export const usersGetAvatarOptions = (options: Options<UsersGetAvatarData>) =>
     },
     queryKey: usersGetAvatarQueryKey(options),
   });
+
+/**
+ * Create a passwordless user and issue a single-use invitation.
+ *
+ * Requires `users.create`. The invitation normally expires after 24 hours. Assign roles,
+ * permissions and warehouses separately. Returns 409 `userAlreadyExists` on `username`
+ * if the username is taken, or 422 `validationError` if Identity rejects the profile.
+ */
+export const usersInviteMutation = (
+  options?: Partial<Options<UsersInviteData>>,
+): UseMutationOptions<UsersInviteResponse, UsersInviteError, Options<UsersInviteData>> => {
+  const mutationOptions: UseMutationOptions<
+    UsersInviteResponse,
+    UsersInviteError,
+    Options<UsersInviteData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await usersInvite({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Issue a fresh invitation for a user who has not set a password.
+ *
+ * Requires `users.reset_password`. Reissuing an invitation invalidates all prior invitations
+ * for the user. Returns 404 `userNotFound` for an unknown user or 422 `tokenInvalid`
+ * when the user cannot accept an invitation.
+ */
+export const usersReissueInvitationMutation = (
+  options?: Partial<Options<UsersReissueInvitationData>>,
+): UseMutationOptions<
+  UsersReissueInvitationResponse,
+  UsersReissueInvitationError,
+  Options<UsersReissueInvitationData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    UsersReissueInvitationResponse,
+    UsersReissueInvitationError,
+    Options<UsersReissueInvitationData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await usersReissueInvitation({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
+
+/**
+ * Issue a 24-hour password reset link for an existing account.
+ *
+ * Requires `users.reset_password`. Issuing a link invalidates earlier reset links for this user.
+ * The current password and sessions remain valid until the link is used. Returns
+ * 404 `userNotFound` for an unknown user, 409 `entityLocked` for concurrent modification,
+ * or 422 `validationError` when the account has no password or Identity rejects the update.
+ */
+export const usersCreatePasswordResetLinkMutation = (
+  options?: Partial<Options<UsersCreatePasswordResetLinkData>>,
+): UseMutationOptions<
+  UsersCreatePasswordResetLinkResponse,
+  UsersCreatePasswordResetLinkError,
+  Options<UsersCreatePasswordResetLinkData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    UsersCreatePasswordResetLinkResponse,
+    UsersCreatePasswordResetLinkError,
+    Options<UsersCreatePasswordResetLinkData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await usersCreatePasswordResetLink({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
+};
 
 /**
  * Reset another user's password (admin action, no current password required).

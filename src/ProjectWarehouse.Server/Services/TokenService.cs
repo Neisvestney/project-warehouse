@@ -28,7 +28,19 @@ public class TokenService(
     private readonly IDataProtector _rotationProtector =
         dataProtection.CreateProtector("ProjectWarehouse.RefreshTokenRotation.v1");
 
-    public async Task<TokenResponse> IssueTokensAsync(ApplicationUser user)
+    public Task<TokenResponse> IssueTokensAsync(ApplicationUser user) =>
+        db.Database.ExecuteInTransactionAsync("auth.login", async () =>
+        {
+            await locks.LockAsync<ApplicationUser>(user.Id, CancellationToken.None);
+            var current = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == user.Id);
+            // Password verification may have raced a reset before this lock was acquired.
+            if (current is null || current.PasswordHash != user.PasswordHash)
+                throw new StaleCredentialsException();
+
+            return await IssueTokensLockedAsync(current);
+        });
+
+    private async Task<TokenResponse> IssueTokensLockedAsync(ApplicationUser user)
     {
         var claims = await BuildClaimsAsync(user);
         var accessToken = CreateJwt(claims);
@@ -97,7 +109,7 @@ public class TokenService(
                 return null;
             }
 
-            var response = await IssueTokensAsync(user);
+            var response = await IssueTokensLockedAsync(user);
             var replacementId = db.ChangeTracker.Entries<RefreshToken>()
                 .Single(e => e.Entity.TokenHash == HashToken(response.RefreshToken)).Entity.Id;
             var recovery = new RotationRecovery(response, replacementId, user.SecurityVersion,

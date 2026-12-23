@@ -7,12 +7,13 @@ function claimString(value: unknown): string | null {
   return typeof value === "string" && value ? value : null;
 }
 
-export function parseJwtUser(): JwtUser | null {
+export function parseJwtUser({allowExpired = false} = {}): JwtUser | null {
   const token = localStorage.getItem("accessToken");
   if (!token) return null;
   try {
     const claims = decodeJwtClaims(token);
-    if (typeof claims.exp === "number" && claims.exp * 1000 < Date.now()) return null;
+    if (!allowExpired && typeof claims.exp === "number" && claims.exp * 1000 < Date.now())
+      return null;
 
     // A payload without `sub` is not a token of ours — treat it as no user rather than an empty one.
     const id = claimString(claims.sub);

@@ -5,10 +5,10 @@ import {broadcastAuth, clearAuthChannelStorage, setupAuthChannel} from "@/servic
 import {isAppProblemDetails} from "@/utils/errorUtils";
 
 /**
- * `invalid` is the only outcome that ends the session. `unavailable` means the server could not answer —
- * the refresh token is still good, so the caller keeps it and lets the user retry.
+ * `invalid` means there is no usable session. `unavailable` keeps the current session.
+ * `superseded` discards the result of a refresh for a session that changed while it was in flight.
  */
-export type RefreshOutcome = "ok" | "invalid" | "unavailable";
+export type RefreshOutcome = "ok" | "invalid" | "unavailable" | "superseded";
 
 let refreshingPromise: Promise<RefreshOutcome> | null = null;
 
@@ -49,7 +49,7 @@ async function lockedRefresh(): Promise<RefreshOutcome> {
 
 async function doRefreshTokens(): Promise<RefreshOutcome> {
   const refreshToken = localStorage.getItem("refreshToken");
-  if (!refreshToken) return "invalid";
+  if (!refreshToken) return rejectRefresh();
 
   let res: Response;
   try {
@@ -63,16 +63,25 @@ async function doRefreshTokens(): Promise<RefreshOutcome> {
   }
 
   if (!res.ok) {
-    return res.status >= 400 && res.status < 500 ? "invalid" : "unavailable";
+    if (localStorage.getItem("refreshToken") !== refreshToken) return "superseded";
+    return res.status >= 400 && res.status < 500 ? rejectRefresh() : "unavailable";
   }
 
   try {
-    storeTokens(await res.json());
+    const tokens: TokenResponse = await res.json();
+    if (localStorage.getItem("refreshToken") !== refreshToken) return "superseded";
+    storeTokens(tokens);
   } catch {
     // 200 with a body that is not a token pair — a captive portal or a proxy, not our server.
     return "unavailable";
   }
   return "ok";
+}
+
+function rejectRefresh(): RefreshOutcome {
+  window.dispatchEvent(new CustomEvent("auth:refreshTokenInvalid"));
+  clearTokens();
+  return "invalid";
 }
 
 export function storeTokens(tokens: TokenResponse) {
@@ -94,11 +103,8 @@ export async function getFreshAccessToken(): Promise<string | null> {
   if (expiry <= 0 || Date.now() + 30_000 > expiry) {
     // A rejected refresh ends the session here rather than letting a known-dead token go out and come
     // back as a 401 the interceptor has to refresh all over again.
-    if ((await refreshTokens()) === "invalid") {
-      window.dispatchEvent(new CustomEvent("auth:refreshTokenInvalid"));
-      clearTokens();
-      return null;
-    }
+    const outcome = await refreshTokens();
+    if (outcome === "invalid" || outcome === "superseded") return null;
   }
 
   return localStorage.getItem("accessToken");
@@ -151,16 +157,7 @@ export function setupApiClient() {
     const replay = retryClones.get(request) ?? (request.body === null ? request : null);
     retryClones.delete(request);
 
-    if (outcome === "invalid") {
-      window.dispatchEvent(new CustomEvent("auth:refreshTokenInvalid"));
-      clearTokens();
-      return response;
-    }
-
-    // Unreachable server, or a request with a body that never passed through the request interceptor
-    // and so has nothing to replay: neither says anything about the session, so the caller just sees
-    // the 401.
-    if (outcome === "unavailable" || !replay) return response;
+    if (outcome !== "ok" || !replay) return response;
 
     const newToken = localStorage.getItem("accessToken");
     const headers = new Headers(replay.headers);
