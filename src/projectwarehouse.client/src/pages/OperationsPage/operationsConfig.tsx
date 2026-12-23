@@ -56,13 +56,13 @@ export const operationsSections: SectionConfig[] = [
         icon: <HubIcon fontSize="small" />,
         requiredPermission: ["orders.view"],
       },
-      {
-        label: "Поставки FBO",
-        path: "fbo-supply",
-        component: React.lazy(() => import("./pages/OrdersFboSupplyPage/OrdersFboSupplyPage.tsx")),
-        icon: <PalletIcon fontSize="small" />,
-        requiredPermission: ["orders.view", "orders.view_assigned"],
-      },
+      // {
+      //   label: "Поставки FBO",
+      //   path: "fbo-supply",
+      //   component: React.lazy(() => import("./pages/OrdersFboSupplyPage/OrdersFboSupplyPage.tsx")),
+      //   icon: <PalletIcon fontSize="small" />,
+      //   requiredPermission: ["orders.view", "orders.view_assigned"],
+      // },
     ],
   },
   {
