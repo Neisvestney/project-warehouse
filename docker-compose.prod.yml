@@ -23,7 +23,7 @@ services:
   projectwarehouse.server:
     image: ${REGISTRY_HOST}/projectwarehouse.server:${SERVER_IMAGE_TAG}
     ports:
-      - "8001:8080"
+      - "${SERVER_PORT:-8001}:8080"
     networks:
       - projectwarehouse
     environment:

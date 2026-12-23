@@ -75,11 +75,13 @@ dotnet run
 docker compose up --build
 
 # Prod
-cp .env.example .env.prod  # заполнить POSTGRES_PASSWORD
-docker compose --env-file .env.prod up --build
+docker compose -f docker-compose.prod.yml up -d
 ```
 
-Приложение доступно на http://localhost:4587.
+В режиме разработки приложение доступно на http://localhost:4587.
+Для запуска на проде задайте `REGISTRY_HOST`, `SERVER_IMAGE_TAG` и секреты из `.env.example` в `.env`.
+Внешний порт приложения на проде задаётся через `SERVER_PORT` в этом файле, например `SERVER_PORT=18001`.
+Если переменная отсутствует или пуста, Docker Compose публикует порт `8001`. Для отдельного файла настроек передайте `--env-file .env.prod`.
 
 Образ собирается из `src/ProjectWarehouse.Server/Dockerfile` в две стадии: SDK-стадия
 восстанавливает NuGet-пакеты и `npm ci`, затем `dotnet publish` собирает бэкенд и
