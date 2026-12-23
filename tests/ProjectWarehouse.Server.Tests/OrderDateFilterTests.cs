@@ -39,6 +39,29 @@ public class OrderDateFilterTests(TokenDatabase database) : IClassFixture<TokenD
     }
 
     [Fact]
+    public void EffectiveDateRangeAndCalendarGroupingTranslateToSql()
+    {
+        using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseNpgsql().UseProjectables().Options);
+        var date = new DateOnly(2026, 3, 8);
+        const string zoneId = "America/New_York";
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(zoneId);
+        var filtered = OrdersController.WhereDateRange(db.Orders, o => o.EffectiveDate, date, date, zone);
+
+        var rangeSql = filtered.Select(o => o.Id).ToQueryString();
+        var groupingSql = db.Orders
+            .GroupBy(o => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(o.EffectiveDate, zoneId)))
+            .Select(g => new { Date = g.Key, Count = g.Count() })
+            .ToQueryString();
+
+        Assert.Contains("COALESCE(", rangeSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("05:00:00", rangeSql);
+        Assert.Contains("04:00:00", rangeSql);
+        Assert.Contains("AT TIME ZONE", groupingSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("GROUP BY", groupingSql, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void RangePredicatesTranslateToSqlWithNullableTimestampsAndParcelAggregates()
     {
         using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseNpgsql().Options);

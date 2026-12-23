@@ -38,7 +38,9 @@ public class EventsController(
     {
         // The offset travels into the projection through AutoMapper, so it has to be known before the query
         // is built rather than applied to the result.
-        var offsetMinutes = (await timeZones.ResolveAsync(null, ct)).CurrentOffsetMinutes();
+        var zone = await timeZones.ResolveAsync(null, ct);
+        var offsetMinutes = zone.CurrentOffsetMinutes();
+        var zoneId = zone.IanaId();
 
         var receiptsQueryable = await queryFilter.GetReceiptsAsync(User, ct);
         var receiptsEvents = await receiptsQueryable
@@ -65,7 +67,7 @@ public class EventsController(
         
         var fbsOrdersGroupedEvents = await ordersQueryable
             .Where(x => x.Type == OrderType.FBS && !x.IsExternal)
-            .GroupBy(x => DateOnly.FromDateTime(x.EffectiveDate.AddMinutes(offsetMinutes)))
+            .GroupBy(x => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(x.EffectiveDate, zoneId)))
             .Select(x => new EventDto
             {
                 AppEntity = new AppEntity

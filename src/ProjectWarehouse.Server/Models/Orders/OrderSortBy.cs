@@ -6,6 +6,7 @@ public enum OrderSortBy
     Status = 1,
     CreatedAt = 2,
     PlannedShipmentAt = 3,
+    EffectiveDate = 23,
     WarehouseName = 4,
     AssembledAt = 5,
     ShippedAt = 6,

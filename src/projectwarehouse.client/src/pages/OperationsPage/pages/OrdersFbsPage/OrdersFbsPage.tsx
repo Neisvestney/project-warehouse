@@ -23,6 +23,14 @@ function SupplyCell({order}: {order: OrderSummaryDto}) {
 
 const EXTRA_COLUMNS: OrdersListExtraColumn[] = [
   {
+    key: "effectiveDate",
+    label: "Дата в календаре",
+    sortBy: "effectiveDate",
+    defaultHidden: false,
+    noWrap: true,
+    render: (order) => new Date(order.effectiveDate).toLocaleDateString("ru-RU"),
+  },
+  {
     key: "labelFetchedAt",
     label: "Дата получения стикера",
     sortBy: "labelFetchedAt",

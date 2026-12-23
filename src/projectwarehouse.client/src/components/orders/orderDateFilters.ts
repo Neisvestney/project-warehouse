@@ -11,6 +11,7 @@ const commonDateFields = {
 
 export const dateFields = {
   ...commonDateFields,
+  effective: "Дата в календаре",
   inProcess: "Оформление на площадке",
   labelFetched: "Получение стикера",
   shipmentDate: "Срок отгрузки на площадке",

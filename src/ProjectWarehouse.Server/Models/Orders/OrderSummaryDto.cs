@@ -14,6 +14,7 @@ public class OrderSummaryDto
     public bool ExcludedFromAnalytics { get; init; }
     public string? Notes { get; init; }
     public DateTime? PlannedShipmentAt { get; init; }
+    public DateTime EffectiveDate { get; init; }
     public DateTime CreatedAt { get; init; }
     public DateTime? AssemblyStartedAt { get; init; }
     public DateTime? AssembledAt { get; init; }

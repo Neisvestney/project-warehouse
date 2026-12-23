@@ -2850,7 +2850,8 @@ export type OrderSortBy =
   | "supply"
   | "componentCount"
   | "shipmentDateWithoutDelay"
-  | "assemblyStartedAt";
+  | "assemblyStartedAt"
+  | "effectiveDate";
 
 export type OrderStatus = "draft" | "confirmed" | "assembly" | "assembled" | "shipped" | "canceled";
 
@@ -2866,6 +2867,7 @@ export type OrderSummaryDto = {
   excludedFromAnalytics: boolean;
   notes?: null | string;
   plannedShipmentAt?: null | string;
+  effectiveDate: string;
   createdAt: string;
   assemblyStartedAt?: null | string;
   assembledAt?: null | string;
@@ -12339,6 +12341,8 @@ export type OrdersGetAllData = {
     deliveringTo?: string;
     statusSyncedFrom?: string;
     statusSyncedTo?: string;
+    effectiveFrom?: string;
+    effectiveTo?: string;
     sortBy?: OrderSortBy;
     sortOrder?: SortOrder;
   };

@@ -458,6 +458,7 @@ public class OrdersController(
     /// <c>marketplaceStatus</c>, <c>supplyId</c>, <c>includeExternal</c> (default false), <c>catalogItemIds</c>, <c>tagIds</c>,
     /// <c>excludedTagIds</c>, <c>overdue</c>, <c>unmapped</c> (default false), <c>createdFrom</c>, <c>createdTo</c>,
     /// <c>confirmedFrom</c>, <c>confirmedTo</c>, <c>plannedShipmentFrom</c>, <c>plannedShipmentTo</c>,
+    /// <c>effectiveFrom</c>, <c>effectiveTo</c>,
     /// <c>assemblyStartedFrom</c>, <c>assemblyStartedTo</c>, <c>assembledFrom</c>, <c>assembledTo</c>,
     /// <c>shippedFrom</c>, <c>shippedTo</c>, <c>inProcessFrom</c>, <c>inProcessTo</c>, <c>labelFetchedFrom</c>,
     /// <c>labelFetchedTo</c>, <c>shipmentDateFrom</c>, <c>shipmentDateTo</c>, <c>shipmentDateWithoutDelayFrom</c>,
@@ -479,6 +480,7 @@ public class OrdersController(
     /// Date filters combine with AND and apply to every count in <c>meta</c>. Each bound is an inclusive
     /// calendar day in <c>X-Time-Zone</c> or the server zone, including when a warehouse is selected.
     /// An order with no timestamp for a filtered date is excluded.
+    /// The effective date filter uses the same order date as the calendar.
     /// The in-process, label fetch, marketplace shipment, shipment without delay, delivery handoff and status sync
     /// date filters apply only to FBS. They narrow results to FBS when <c>type</c> is omitted and are ignored when
     /// another type is requested. The label fetch filter uses the latest fetch across the posting's parcels.
@@ -534,6 +536,8 @@ public class OrdersController(
         [FromQuery] DateOnly? deliveringTo = null,
         [FromQuery] DateOnly? statusSyncedFrom = null,
         [FromQuery] DateOnly? statusSyncedTo = null,
+        [FromQuery] DateOnly? effectiveFrom = null,
+        [FromQuery] DateOnly? effectiveTo = null,
         [FromQuery] OrderSortBy sortBy = OrderSortBy.Number,
         [FromQuery] SortOrder sortOrder = SortOrder.Desc,
         CancellationToken ct = default)
@@ -562,6 +566,7 @@ public class OrdersController(
 
         // Warehouse facets must keep the same day boundaries when the selection changes.
         var zone = requestTimeZone.TimeZone ?? TimeZoneInfo.Local;
+        facetQuery = WhereDateRange(facetQuery, o => o.EffectiveDate, effectiveFrom, effectiveTo, zone);
         facetQuery = WhereDateRange(facetQuery, o => o.CreatedAt, createdFrom, createdTo, zone);
         facetQuery = WhereDateRange(facetQuery, o => o.ConfirmedAt, confirmedFrom, confirmedTo, zone);
         facetQuery = WhereDateRange(facetQuery, o => o.PlannedShipmentAt, plannedShipmentFrom, plannedShipmentTo, zone);
@@ -602,6 +607,7 @@ public class OrdersController(
             OrderSortBy.Status           => baseQuery.Sort(o => o.Status, sortOrder).ThenBy(o => o.Id),
             OrderSortBy.CreatedAt        => baseQuery.Sort(o => o.CreatedAt, sortOrder).ThenBy(o => o.Id),
             OrderSortBy.PlannedShipmentAt => baseQuery.Sort(o => o.PlannedShipmentAt, sortOrder).ThenBy(o => o.Id),
+            OrderSortBy.EffectiveDate    => baseQuery.Sort(o => o.EffectiveDate, sortOrder).ThenBy(o => o.Id),
             OrderSortBy.WarehouseName    => baseQuery.Sort(o => o.Warehouse != null ? o.Warehouse.Name : null, sortOrder).ThenBy(o => o.Id),
             OrderSortBy.AssembledAt      => baseQuery.Sort(o => o.AssembledAt, sortOrder).ThenBy(o => o.Id),
             OrderSortBy.ShippedAt        => baseQuery.Sort(o => o.ShippedAt, sortOrder).ThenBy(o => o.Id),

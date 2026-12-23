@@ -28,6 +28,8 @@ The mobile range ends today by default; navigation shifts it by three days in ei
 across month boundaries. Its last day is stored in `eventDay` (`yyyy-MM-dd`), independently of the desktop
 `month` param; today is omitted from the URL. Both views use `/api/events` and `resolveEntity` for event
 titles, status colors and document links.
+В календаре и в мобильных карточках нажатие на группу FBS открывает
+[заказы за день события](../domains/orders/operations.md#фильтры-списка).
 Mobile cards reserve 232 px while collapsed and show as many complete content-sized event rows as fit
 above the reserved button area. «Ещё» shows the hidden event count and expands the full list and clipped
 titles, while «Свернуть» restores the fixed height. The last completed range keeps its dates and events

@@ -31,7 +31,9 @@ const ru = {
   },
 };
 import {eventsGetEventsOptions} from "@/api/@tanstack/react-query.gen";
+import type {EventDto} from "@/api/types.gen";
 import {resolveEntity} from "@/utils/appEntityUtils";
+import {encodeOrderDates} from "@/components/orders/orderDateFilters";
 import {
   addDays,
   formatDateOnly,
@@ -73,6 +75,14 @@ function parseDay(q: string | null): string {
 
 function formatDay(day: string): string | null {
   return day === todayDateOnly() ? null : day;
+}
+
+function resolveCalendarEvent({appEntity, startDate, endDate}: EventDto) {
+  const event = resolveEntity(appEntity);
+  if (event.type !== "fbsOrdersGrouped") return event;
+
+  const dates = encodeOrderDates([{field: "effective", from: startDate, to: endDate}])!;
+  return {...event, link: `${event.link}?${new URLSearchParams({status: "all", dates})}`};
 }
 
 export interface AppEventsProps {}
@@ -119,7 +129,7 @@ function AppEvents({}: AppEventsProps) {
   const data = mobileSnapshot.data;
   const settledMobile = useSettledValue(mobileSnapshot, isFetching);
 
-  const resolved = useMemo(() => data.map((dto) => resolveEntity(dto.appEntity)), [data]);
+  const resolved = useMemo(() => data.map(resolveCalendarEvent), [data]);
 
   const events: SchedulerEvent[] = useMemo(
     () =>
@@ -170,7 +180,7 @@ function AppEvents({}: AppEventsProps) {
                 day={day}
                 events={shownData
                   .filter((dto) => dto.startDate <= day && dto.endDate >= day)
-                  .map((dto) => resolveEntity(dto.appEntity))}
+                  .map(resolveCalendarEvent)}
                 loading={isFetching || isError}
               />
             ))}

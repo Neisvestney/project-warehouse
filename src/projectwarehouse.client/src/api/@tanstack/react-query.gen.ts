@@ -4916,7 +4916,7 @@ export const analyticsUpdateSettingsMutation = (
  * There is no per-account lockout: it would let anyone who knows a username keep that account shut, and
  * a locked account is itself an answer to "does this login exist". Guessing is bounded by the rate limit
  * instead — the endpoint is limited per client address and answers 429 `tooManyRequests` when the
- * limit is exceeded.
+ * limit is exceeded. Concurrent modification can return 409 `entityLocked`.
  */
 export const authLoginMutation = (
   options?: Partial<Options<AuthLoginData>>,
@@ -7363,6 +7363,7 @@ export const ordersGetAllQueryKey = (options?: Options<OrdersGetAllData>) =>
  * `marketplaceStatus`, `supplyId`, `includeExternal` (default false), `catalogItemIds`, `tagIds`,
  * `excludedTagIds`, `overdue`, `unmapped` (default false), `createdFrom`, `createdTo`,
  * `confirmedFrom`, `confirmedTo`, `plannedShipmentFrom`, `plannedShipmentTo`,
+ * `effectiveFrom`, `effectiveTo`,
  * `assemblyStartedFrom`, `assemblyStartedTo`, `assembledFrom`, `assembledTo`,
  * `shippedFrom`, `shippedTo`, `inProcessFrom`, `inProcessTo`, `labelFetchedFrom`,
  * `labelFetchedTo`, `shipmentDateFrom`, `shipmentDateTo`, `shipmentDateWithoutDelayFrom`,
@@ -7384,6 +7385,7 @@ export const ordersGetAllQueryKey = (options?: Options<OrdersGetAllData>) =>
  * Date filters combine with AND and apply to every count in `meta`. Each bound is an inclusive
  * calendar day in `X-Time-Zone` or the server zone, including when a warehouse is selected.
  * An order with no timestamp for a filtered date is excluded.
+ * The effective date filter uses the same order date as the calendar.
  * The in-process, label fetch, marketplace shipment, shipment without delay, delivery handoff and status sync
  * date filters apply only to FBS. They narrow results to FBS when `type` is omitted and are ignored when
  * another type is requested. The label fetch filter uses the latest fetch across the posting's parcels.
@@ -7424,6 +7426,7 @@ export const ordersGetAllInfiniteQueryKey = (
  * `marketplaceStatus`, `supplyId`, `includeExternal` (default false), `catalogItemIds`, `tagIds`,
  * `excludedTagIds`, `overdue`, `unmapped` (default false), `createdFrom`, `createdTo`,
  * `confirmedFrom`, `confirmedTo`, `plannedShipmentFrom`, `plannedShipmentTo`,
+ * `effectiveFrom`, `effectiveTo`,
  * `assemblyStartedFrom`, `assemblyStartedTo`, `assembledFrom`, `assembledTo`,
  * `shippedFrom`, `shippedTo`, `inProcessFrom`, `inProcessTo`, `labelFetchedFrom`,
  * `labelFetchedTo`, `shipmentDateFrom`, `shipmentDateTo`, `shipmentDateWithoutDelayFrom`,
@@ -7445,6 +7448,7 @@ export const ordersGetAllInfiniteQueryKey = (
  * Date filters combine with AND and apply to every count in `meta`. Each bound is an inclusive
  * calendar day in `X-Time-Zone` or the server zone, including when a warehouse is selected.
  * An order with no timestamp for a filtered date is excluded.
+ * The effective date filter uses the same order date as the calendar.
  * The in-process, label fetch, marketplace shipment, shipment without delay, delivery handoff and status sync
  * date filters apply only to FBS. They narrow results to FBS when `type` is omitted and are ignored when
  * another type is requested. The label fetch filter uses the latest fetch across the posting's parcels.
