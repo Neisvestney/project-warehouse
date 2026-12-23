@@ -1,4 +1,5 @@
-import {useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
+import type {SyntheticEvent} from "react";
 import {
   Alert,
   Box,
@@ -29,7 +30,7 @@ import {useRetainedValue} from "@/hooks/useRetainedValue";
 import {useBackClosable} from "@/hooks/useBackClosable";
 import CatalogItemsSelect from "@/components/CatalogItemsSelect";
 import {ClampedIntegerField} from "@/components/form/ClampedIntegerField";
-import type {ReceiptDto} from "@/api/types.gen";
+import type {CatalogItemSelectDto, ReceiptDto} from "@/api/types.gen";
 
 interface ItemRow {
   catalogItemId: string | null;
@@ -110,6 +111,11 @@ function ReceiptItemsEditorContent({
     },
   });
 
+  const selectedItems = useRef(new Map<string, CatalogItemSelectDto>());
+  const rememberSelectedItem = (item: CatalogItemSelectDto | null) => {
+    if (item) selectedItems.current.set(item.id, item);
+  };
+
   const {fields, append, remove} = useFieldArray({
     control: form.control,
     name: "items",
@@ -133,19 +139,34 @@ function ReceiptItemsEditorContent({
     return () => onSavingChange(false);
   }, [isPending, onSavingChange]);
 
-  const onSubmit = form.handleSubmit((values) => {
+  const saveItems = (values: {items: ItemRow[]}) => {
     const hasEmpty = values.items.some((i) => i.catalogItemId === null);
     if (hasEmpty) {
       form.setError("root", {message: "Заполните товар во всех строках или удалите пустые"});
       return;
     }
-    const ids = values.items.map((i) => i.catalogItemId);
-    const unique = new Set(ids);
-    if (ids.length !== unique.size) {
-      form.setError("root", {message: "Один и тот же товар добавлен несколько раз"});
+    const typedItems = values.items as (ItemRow & {catalogItemId: string})[];
+    const rowsByItemId = new Map<string, number[]>();
+    typedItems.forEach(({catalogItemId}, index) => {
+      const rows = rowsByItemId.get(catalogItemId);
+      if (rows) rows.push(index + 1);
+      else rowsByItemId.set(catalogItemId, [index + 1]);
+    });
+    const duplicates = [...rowsByItemId].filter(([, rows]) => rows.length > 1);
+    if (duplicates.length > 0) {
+      const receiptItems = new Map(
+        receipt.items.map(({catalogItem}) => [catalogItem.id, catalogItem]),
+      );
+      const descriptions = duplicates.map(([id, rows]) => {
+        const item = selectedItems.current.get(id) ?? receiptItems.get(id);
+        const rowNumbers = `строки ${rows.join(", ")}`;
+        return item ? `${item.fullName} (${item.article}, ${rowNumbers})` : rowNumbers;
+      });
+      form.setError("root", {
+        message: `Повторяющиеся позиции:\n${descriptions.join("\n")}`,
+      });
       return;
     }
-    const typedItems = values.items as (ItemRow & {catalogItemId: string})[];
     mutation.mutate({
       path: {id: receipt.id},
       body: typedItems.map((i) => ({
@@ -154,7 +175,8 @@ function ReceiptItemsEditorContent({
         notes: i.notes || null,
       })),
     });
-  });
+  };
+  const onSubmit = (event: SyntheticEvent) => form.handleSubmit(saveItems)(event);
 
   return (
     <Box sx={{display: "flex", flexDirection: "column", height: "100%"}}>
@@ -181,6 +203,7 @@ function ReceiptItemsEditorContent({
                       <CatalogItemsSelect
                         value={f.value}
                         onChange={f.onChange}
+                        onDtoChange={rememberSelectedItem}
                         types={["standard", "unit"]}
                         size="small"
                         disabled={mutation.isPending}
@@ -266,6 +289,7 @@ function ReceiptItemsEditorContent({
                         <CatalogItemsSelect
                           value={f.value}
                           onChange={f.onChange}
+                          onDtoChange={rememberSelectedItem}
                           types={["standard", "unit"]}
                           size="small"
                           disabled={mutation.isPending}
@@ -335,7 +359,7 @@ function ReceiptItemsEditorContent({
         )}
 
         {form.formState.errors.root && (
-          <Alert severity="error" sx={{mt: 1}}>
+          <Alert severity="error" sx={{mt: 1, whiteSpace: "pre-line"}}>
             {form.formState.errors.root.message}
           </Alert>
         )}
