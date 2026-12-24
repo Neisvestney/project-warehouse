@@ -2,20 +2,22 @@ import {useState} from "react";
 import {
   Button,
   Chip,
-  FormControlLabel,
   MenuItem,
   Select,
   Stack,
-  Switch,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
   TableSortLabel,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import ArchiveIcon from "@mui/icons-material/Archive";
 import AutoFixHighIcon from "@mui/icons-material/AutoFixHigh";
+import StarIcon from "@mui/icons-material/Star";
 import SyncAltIcon from "@mui/icons-material/SyncAlt";
 import {useQuery, useQueryClient} from "@tanstack/react-query";
 import {
@@ -85,10 +87,10 @@ function AccountCardsTab({accountId}: AccountCardsTabProps) {
     (v) => (v === "all" ? null : v),
   );
 
-  const [includeArchived, setIncludeArchived] = useSyncedWithQueryState(
+  const [isArchived, setIsArchived] = useSyncedWithQueryState<boolean | null>(
     "archived",
-    (q) => q === "true",
-    (v) => (v ? "true" : null),
+    (q) => (q === "only" ? true : q === "true" ? null : false),
+    (v) => (v === true ? "only" : v === null ? "true" : null),
   );
 
   const [catalogItemIds, setCatalogItemIds] = useSyncedWithQueryState<string[]>(
@@ -107,11 +109,12 @@ function AccountCardsTab({accountId}: AccountCardsTabProps) {
       searchString: searchString || undefined,
       catalogItemIds: catalogItemIds.length > 0 ? catalogItemIds : undefined,
       mappingState,
-      includeArchived,
+      isArchived: isArchived ?? undefined,
+      includeArchived: isArchived === null,
       sortBy,
       sortOrder,
     },
-    [searchString, catalogItemIds, mappingState, includeArchived, sortBy, sortOrder],
+    [searchString, catalogItemIds, mappingState, isArchived, sortBy, sortOrder],
     {defaultPageSize: 50},
   );
 
@@ -132,15 +135,18 @@ function AccountCardsTab({accountId}: AccountCardsTabProps) {
     <Stack spacing={2}>
       <FiltersBar
         activeCount={
-          [searchString, catalogItemIds.length > 0, mappingState !== "all", includeArchived].filter(
-            Boolean,
-          ).length
+          [
+            searchString,
+            catalogItemIds.length > 0,
+            mappingState !== "all",
+            isArchived !== false,
+          ].filter(Boolean).length
         }
         onReset={() => {
           setSearchString("");
           setCatalogItemIds([]);
           setMappingState("all");
-          setIncludeArchived(false);
+          setIsArchived(false);
         }}
         actions={
           canMap ? (
@@ -184,15 +190,22 @@ function AccountCardsTab({accountId}: AccountCardsTabProps) {
             </MenuItem>
           ))}
         </Select>
-        <FormControlLabel
-          control={
-            <Switch
-              checked={includeArchived}
-              onChange={(e) => setIncludeArchived(e.target.checked)}
-            />
-          }
-          label="Показывать архивные"
-        />
+        <ToggleButtonGroup
+          exclusive
+          size="small"
+          value={isArchived}
+          aria-label="Архив карточек"
+          onChange={(_, value: boolean | null) => setIsArchived(value)}
+        >
+          <ToggleButton value={false} sx={{gap: 0.5}}>
+            <StarIcon fontSize="small" />
+            Активные
+          </ToggleButton>
+          <ToggleButton value={true} sx={{gap: 0.5}}>
+            <ArchiveIcon fontSize="small" />
+            Архивные
+          </ToggleButton>
+        </ToggleButtonGroup>
       </FiltersBar>
       <DataTableContainer
         isFetching={isFetching}

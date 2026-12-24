@@ -20,7 +20,7 @@
 | `GET` | `/accounts/{id}/sync-runs` | `integrations.view` | История запусков, новые по `QueuedAt` сверху |
 | `GET` | `/accounts/{id}/warehouses` | `integrations.view` | Склады маркетплейса |
 | `PUT` | `/warehouses/{id}/mapping` | `integrations.map` | Привязка склада, `{ warehouseId }`, `null` — снять |
-| `GET` | `/accounts/{id}/cards` | `integrations.view` | Карточки (поиск, `catalogItemIds` — привязанные к любой из позиций, `mappingState` = `all`/`unmapped`/`mapped`/`archivedItem`, `includeArchived`) |
+| `GET` | `/accounts/{id}/cards` | `integrations.view` | Карточки (поиск, `catalogItemIds` — привязанные к любой из позиций, `mappingState` = `all`/`unmapped`/`mapped`/`archivedItem`, `isArchived`, `includeArchived`) |
 | `PUT` | `/cards/{id}/mapping` | `integrations.map` | Привязка карточки, `{ catalogItemId, isMarkedArchived }`, `catalogItemId: null` — снять привязку |
 | `POST` | `/accounts/cards/auto-map` | `integrations.map` | Автосопоставление по нескольким аккаунтам с режимами перезаписи и пробным прогоном (см. «Ручной запуск») |
 | `GET` | `/auto-map-rules` | `integrations.view` | Правила автосопоставления в порядке применения (`priority` по убыванию), без пагинации; `searchString` ищет по значению правила, имени и артикулу товара |
@@ -31,6 +31,8 @@
 | `GET` | `/accounts/order-sync-targets` | `integrations.sync` | Аккаунты, доступные для синхронизации заказов, — источник данных для модалки |
 | `POST` | `/accounts/sync-orders` | `integrations.sync` | Запуск синхронизации заказов по нескольким аккаунтам, тело `{ accountIds }` → `202` |
 | `GET` | `/sync-runs` | `integrations.view` | Прогоны по списку идентификаторов, `?ids=` — один опрос на всю модалку |
+
+В списке карточек `isArchived=true` выбирает архивные карточки, а `isArchived=false` — активные. Без `isArchived` выдаются активные карточки, а с `includeArchived=true` — карточки обоих состояний.
 
 Этикетки живут в контроллере заказов, а не интеграций, — они запрашиваются из списка заказов и скоупятся по складу вместе с остальными операциями над заказами:
 

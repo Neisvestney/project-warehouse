@@ -898,7 +898,8 @@ public class MarketplacesController(
     /// <remarks>
     /// Query params: <c>page</c> (default 1), <c>pageSize</c> (default 50, max 200), <c>searchString</c>,
     /// <c>mappingState</c> (default <c>All</c>; <c>Unmapped</c>, <c>Mapped</c>, <c>ArchivedItem</c>),
-    /// <c>includeArchived</c> (default false), <c>catalogItemIds</c>, <c>sortBy</c> (default <c>Name</c>),
+    /// <c>isArchived</c> (true for archived only, false for active only), <c>includeArchived</c>
+    /// (default false, applies when <c>isArchived</c> is omitted), <c>catalogItemIds</c>, <c>sortBy</c> (default <c>Name</c>),
     /// <c>sortOrder</c> (default <c>Asc</c>). <c>catalogItemIds</c> keeps cards mapped to any of those catalog items.
     /// An unknown account id yields an empty page rather than a 404.
     /// Requires <c>integrations.view</c>; 403 <c>permissionDenied</c> otherwise.
@@ -915,13 +916,16 @@ public class MarketplacesController(
         [FromQuery] MarketplaceCardSortBy sortBy = MarketplaceCardSortBy.Name,
         [FromQuery] SortOrder sortOrder = SortOrder.Asc,
         [FromQuery] IReadOnlyList<Guid>? catalogItemIds = null,
+        [FromQuery] bool? isArchived = null,
         CancellationToken ct = default)
     {
         var query = db.MarketplaceCards
             .Where(c => c.MarketplaceAccountId == id)
             .WhereMatchesSearch(c => c.SearchString, searchString, fuzzy: true);
 
-        if (!includeArchived)
+        if (isArchived is { } archived)
+            query = query.Where(c => c.EffectiveIsArchived == archived);
+        else if (!includeArchived)
             query = query.Where(c => !c.EffectiveIsArchived);
 
         if (catalogItemIds is {Count: > 0})

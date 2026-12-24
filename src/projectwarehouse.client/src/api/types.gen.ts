@@ -11960,6 +11960,7 @@ export type MarketplacesGetCardsData = {
     sortBy?: MarketplaceCardSortBy;
     sortOrder?: SortOrder;
     catalogItemIds?: Array<string>;
+    isArchived?: boolean;
   };
   url: "/api/integrations/marketplaces/accounts/{id}/cards";
 };
