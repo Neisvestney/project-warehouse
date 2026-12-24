@@ -1,4 +1,15 @@
 import type {StocktakeDifferenceResolution, StocktakeStatus, StocktakeType} from "@/api/types.gen";
+import {matchesSearchTokens, normalizeSearch} from "@/utils/searchUtils";
+
+export function matchesStocktakeItem(
+  item: {catalogItemName: string; inventoryNumber?: string | null},
+  tokens: readonly string[],
+): boolean {
+  return matchesSearchTokens(
+    normalizeSearch(`${item.catalogItemName} ${item.inventoryNumber ?? ""}`),
+    tokens,
+  );
+}
 
 export const STOCKTAKE_STATUS_LABELS: Record<StocktakeStatus, string> = {
   planned: "Запланирована",

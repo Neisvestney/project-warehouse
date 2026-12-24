@@ -1,3 +1,4 @@
+import {useState} from "react";
 import {
   Alert,
   Box,
@@ -16,9 +17,15 @@ import {
 import {useDrawerSearchParamsState} from "@/hooks/useDrawerSearchParamsState";
 import {CatalogItemDrawer} from "@/components/catalog/CatalogItemDrawer";
 import NotesTableCell from "@/components/NotesTableCell";
+import SearchInput from "@/components/SearchInput";
 import StocktakeItemName from "@/components/stocktakes/StocktakeItemName";
 import {formatStoragePlaceNodeName} from "@/components/shared/nodePathUtils";
-import {deltaColor, formatDelta} from "@/components/stocktakes/stocktakeUtils";
+import {
+  deltaColor,
+  formatDelta,
+  matchesStocktakeItem,
+} from "@/components/stocktakes/stocktakeUtils";
+import {toSearchTokens} from "@/utils/searchUtils";
 import type {StocktakeDto, StocktakeItemDto} from "@/api/types.gen";
 
 // Lines arrive in catalog order; a stable partition keeps that order inside each half
@@ -37,6 +44,7 @@ interface StocktakeResultSectionProps {
 }
 
 function StocktakeResultSection({stocktake}: StocktakeResultSectionProps) {
+  const [search, setSearch] = useState("");
   const [openedCatalogItemId, openCatalogDrawer, closeCatalogDrawer] =
     useDrawerSearchParamsState("catalogItem");
   const theme = useTheme();
@@ -47,6 +55,15 @@ function StocktakeResultSection({stocktake}: StocktakeResultSectionProps) {
   const surplus = allItems.reduce((sum, i) => sum + Math.max(i.appliedDelta ?? 0, 0), 0);
   const shortage = allItems.reduce((sum, i) => sum - Math.min(i.appliedDelta ?? 0, 0), 0);
   const isCanceled = stocktake.status === "canceled";
+  const searchTokens = toSearchTokens(search);
+  const visibleNodes = searchTokens.length
+    ? stocktake.nodes
+        .map((node) => ({
+          ...node,
+          items: node.items.filter((item) => matchesStocktakeItem(item, searchTokens)),
+        }))
+        .filter((node) => node.items.length > 0)
+    : stocktake.nodes;
 
   return (
     <Paper>
@@ -73,7 +90,21 @@ function StocktakeResultSection({stocktake}: StocktakeResultSectionProps) {
           <Alert severity="warning">Инвентаризация отменена, остатки не менялись.</Alert>
         )}
 
-        {stocktake.nodes.map((node) => (
+        {allItems.length > 0 && (
+          <SearchInput
+            label="Поиск позиции в результатах"
+            placeholder="Название или инвентарный номер"
+            value={search}
+            onChange={setSearch}
+          />
+        )}
+        {searchTokens.length > 0 && visibleNodes.length === 0 && (
+          <Typography variant="body2" color="text.secondary">
+            Позиции не найдены.
+          </Typography>
+        )}
+
+        {visibleNodes.map((node) => (
           <Box key={node.id}>
             <Typography variant="subtitle2" sx={{mb: 0.5}}>
               {formatStoragePlaceNodeName(node.nodePath)}

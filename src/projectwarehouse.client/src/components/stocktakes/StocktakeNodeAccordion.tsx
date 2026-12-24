@@ -30,6 +30,9 @@ import PrintQuantityMenu from "@/components/print/PrintQuantityMenu";
 import {formatStoragePlaceNodeName} from "@/components/shared/nodePathUtils";
 import StocktakeAddItemModal from "@/components/stocktakes/StocktakeAddItemModal";
 import StocktakeCountRows from "@/components/stocktakes/StocktakeCountRows";
+import SearchInput from "@/components/SearchInput";
+import {matchesStocktakeItem} from "@/components/stocktakes/stocktakeUtils";
+import {toSearchTokens} from "@/utils/searchUtils";
 import type {DraftRow} from "@/components/stocktakes/stocktakeDraft";
 import {
   buildDraftRows,
@@ -60,6 +63,7 @@ function StocktakeNodeAccordion({
   const queryClient = useQueryClient();
   const {enqueueSnackbar} = useSnackbar();
   const [expanded, setExpanded] = useState(false);
+  const [search, setSearch] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [printAnchor, setPrintAnchor] = useState<HTMLElement | null>(null);
 
@@ -140,6 +144,11 @@ function StocktakeNodeAccordion({
   };
 
   const differencesCount = rows?.filter((r) => r.counted !== r.expected).length ?? 0;
+  const searchTokens = toSearchTokens(search);
+  const visibleRows =
+    rows && searchTokens.length > 0
+      ? rows.filter((row) => matchesStocktakeItem(row, searchTokens))
+      : rows;
 
   return (
     <Accordion expanded={expanded} onChange={(_, v) => setExpanded(v)} disableGutters>
@@ -188,19 +197,31 @@ function StocktakeNodeAccordion({
           </Box>
         ) : (
           <Stack spacing={2}>
+            {(rows.length > 0 || search) && (
+              <SearchInput
+                label="Поиск позиции в ячейке"
+                placeholder="Название или инвентарный номер"
+                value={search}
+                onChange={setSearch}
+              />
+            )}
             {rows.length === 0 ? (
               <Alert severity="info">
                 В ячейке ничего не числится. Если товар всё же найден — добавьте его как излишек.
               </Alert>
-            ) : (
+            ) : visibleRows?.length ? (
               <StocktakeCountRows
-                rows={rows}
+                rows={visibleRows}
                 canEdit={canEdit}
                 disabled={mutation.isPending}
                 onPatch={patchRow}
                 onRemove={removeRow}
                 onOpenCatalogItem={onOpenCatalogItem}
               />
+            ) : (
+              <Typography variant="body2" color="text.secondary">
+                Позиции не найдены.
+              </Typography>
             )}
 
             {hasDifferences(rows) && (
