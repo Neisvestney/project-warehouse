@@ -61,6 +61,7 @@ import {
   marketplaceAutoMapRulesUpdateRule,
   marketplacesAutoMapCards,
   marketplacesCreateAccount,
+  marketplacesCreateCatalogItems,
   marketplacesDeleteAccount,
   marketplacesDiscoverYandexCampaigns,
   marketplacesGetAccount,
@@ -488,6 +489,9 @@ import type {
   MarketplacesCreateAccountData,
   MarketplacesCreateAccountError,
   MarketplacesCreateAccountResponse,
+  MarketplacesCreateCatalogItemsData,
+  MarketplacesCreateCatalogItemsError,
+  MarketplacesCreateCatalogItemsResponse,
   MarketplacesDeleteAccountData,
   MarketplacesDeleteAccountError,
   MarketplacesDeleteAccountResponse,
@@ -5347,6 +5351,7 @@ export const catalogGetAllInfiniteOptions = (options?: Options<CatalogGetAllData
  * * 422 catalogItemGtinInvalid (field gtin) — wrong length, non-digits or a bad check digit
  * * 422 catalogItemGtinDuplicate (field gtin) — another item already has this GTIN
  * * 422 dataFileNotFound (field mainImageFileId) — the uploaded file was collected before the form was saved
+ * * 409 entityLocked — another request is changing catalog identifiers
  */
 export const catalogCreateMutation = (
   options?: Partial<Options<CatalogCreateData>>,
@@ -5529,6 +5534,7 @@ export const catalogGetByIdOptions = (options: Options<CatalogGetByIdData>) =>
  * children.mainImageFileId, children.images) — a referenced upload no longer exists
  * * 409 catalogItemIsInUse — a child removed from children is still stored in a warehouse
  * * 409 catalogItemHasHistory — a removed child has print demand history
+ * * 409 entityLocked — another request is changing catalog identifiers
  */
 export const catalogUpdateMutation = (
   options?: Partial<Options<CatalogUpdateData>>,
@@ -6859,6 +6865,7 @@ export const marketplacesGetWarehousesQueryKey = (
  * Query params: `page` (default 1), `pageSize` (default 50, max 200),
  * `includeArchived` (default false), `sortBy` (default `Name`), `sortOrder` (default `Asc`).
  * An unknown account id yields an empty page rather than a 404.
+ * `meta.unmapped` counts all unmapped cards matching the filters.
  * Requires `integrations.view`; 403 `permissionDenied` otherwise.
  */
 export const marketplacesGetWarehousesOptions = (options: Options<MarketplacesGetWarehousesData>) =>
@@ -6891,6 +6898,7 @@ export const marketplacesGetWarehousesInfiniteQueryKey = (
  * Query params: `page` (default 1), `pageSize` (default 50, max 200),
  * `includeArchived` (default false), `sortBy` (default `Name`), `sortOrder` (default `Asc`).
  * An unknown account id yields an empty page rather than a 404.
+ * `meta.unmapped` counts all unmapped cards matching the filters.
  * Requires `integrations.view`; 403 `permissionDenied` otherwise.
  */
 export const marketplacesGetWarehousesInfiniteOptions = (
@@ -7058,6 +7066,45 @@ export const marketplacesGetCardsInfiniteOptions = (options: Options<Marketplace
     },
   );
   return opts as Omit<typeof opts, "initialData">;
+};
+
+/**
+ * Creates and maps one catalog item for each of the selected marketplace cards.
+ *
+ *     Requires `integrations.map` and `catalog.edit`. Cards must be unmapped and belong to this account.
+ * Creates all items, sets manual mappings and binds eligible orders in one transaction.
+ * Supported catalog types are `standard`, `unit`, `variation` and `bundle`.
+ * Errors:
+ * * 404 marketplaceAccountNotFound
+ * * 409 entityLocked — another request holds a required lock
+ * * 422 marketplaceCardNotFound on items[i].cardId — the card is missing from this account
+ * * 422 marketplaceCardAlreadyMapped on items[i].cardId — the card already has a mapping
+ * * 422 validationError on items[i].cardId — the card is repeated in this request
+ * * 422 marketplaceCardMappingTypeNotAllowed on items[i].type
+ * * 422 catalogItemArticleDuplicate or catalogItemBarcodeDuplicate on the corresponding field — duplicates an item in the catalog or in this request
+ */
+export const marketplacesCreateCatalogItemsMutation = (
+  options?: Partial<Options<MarketplacesCreateCatalogItemsData>>,
+): UseMutationOptions<
+  MarketplacesCreateCatalogItemsResponse,
+  MarketplacesCreateCatalogItemsError,
+  Options<MarketplacesCreateCatalogItemsData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    MarketplacesCreateCatalogItemsResponse,
+    MarketplacesCreateCatalogItemsError,
+    Options<MarketplacesCreateCatalogItemsData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const {data} = await marketplacesCreateCatalogItems({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      });
+      return data;
+    },
+  };
+  return mutationOptions;
 };
 
 /**

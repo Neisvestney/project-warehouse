@@ -133,6 +133,7 @@ public enum ErrorCode
     MarketplaceSyncInterrupted = 84,
     MarketplaceWarehouseNotFound = 87,
     MarketplaceCardNotFound = 88,
+    MarketplaceCardAlreadyMapped = 241,
     MarketplaceSupplyNotFound = 171,
     MarketplaceCampaignDuplicate = 173,
     MarketplaceAccrualsPaused = 174,

@@ -163,6 +163,9 @@ import type {
   MarketplacesCreateAccountData,
   MarketplacesCreateAccountErrors,
   MarketplacesCreateAccountResponses,
+  MarketplacesCreateCatalogItemsData,
+  MarketplacesCreateCatalogItemsErrors,
+  MarketplacesCreateCatalogItemsResponses,
   MarketplacesDeleteAccountData,
   MarketplacesDeleteAccountErrors,
   MarketplacesDeleteAccountResponses,
@@ -3203,6 +3206,7 @@ export const catalogGetAll = <ThrowOnError extends boolean = false>(
  * * 422 catalogItemGtinInvalid (field gtin) — wrong length, non-digits or a bad check digit
  * * 422 catalogItemGtinDuplicate (field gtin) — another item already has this GTIN
  * * 422 dataFileNotFound (field mainImageFileId) — the uploaded file was collected before the form was saved
+ * * 409 entityLocked — another request is changing catalog identifiers
  */
 export const catalogCreate = <ThrowOnError extends boolean = false>(
   options: Options<CatalogCreateData, ThrowOnError>,
@@ -3330,6 +3334,7 @@ export const catalogGetById = <ThrowOnError extends boolean = false>(
  * children.mainImageFileId, children.images) — a referenced upload no longer exists
  * * 409 catalogItemIsInUse — a child removed from children is still stored in a warehouse
  * * 409 catalogItemHasHistory — a removed child has print demand history
+ * * 409 entityLocked — another request is changing catalog identifiers
  */
 export const catalogUpdate = <ThrowOnError extends boolean = false>(
   options: Options<CatalogUpdateData, ThrowOnError>,
@@ -4070,6 +4075,7 @@ export const marketplacesSyncOrders = <ThrowOnError extends boolean = false>(
  * Query params: `page` (default 1), `pageSize` (default 50, max 200),
  * `includeArchived` (default false), `sortBy` (default `Name`), `sortOrder` (default `Asc`).
  * An unknown account id yields an empty page rather than a 404.
+ * `meta.unmapped` counts all unmapped cards matching the filters.
  * Requires `integrations.view`; 403 `permissionDenied` otherwise.
  */
 export const marketplacesGetWarehouses = <ThrowOnError extends boolean = false>(
@@ -4135,6 +4141,41 @@ export const marketplacesGetCards = <ThrowOnError extends boolean = false>(
     MarketplacesGetCardsErrors,
     ThrowOnError
   >({url: "/api/integrations/marketplaces/accounts/{id}/cards", ...options});
+
+/**
+ * Creates and maps one catalog item for each of the selected marketplace cards.
+ *
+ *     Requires `integrations.map` and `catalog.edit`. Cards must be unmapped and belong to this account.
+ * Creates all items, sets manual mappings and binds eligible orders in one transaction.
+ * Supported catalog types are `standard`, `unit`, `variation` and `bundle`.
+ * Errors:
+ * * 404 marketplaceAccountNotFound
+ * * 409 entityLocked — another request holds a required lock
+ * * 422 marketplaceCardNotFound on items[i].cardId — the card is missing from this account
+ * * 422 marketplaceCardAlreadyMapped on items[i].cardId — the card already has a mapping
+ * * 422 validationError on items[i].cardId — the card is repeated in this request
+ * * 422 marketplaceCardMappingTypeNotAllowed on items[i].type
+ * * 422 catalogItemArticleDuplicate or catalogItemBarcodeDuplicate on the corresponding field — duplicates an item in the catalog or in this request
+ */
+export const marketplacesCreateCatalogItems = <ThrowOnError extends boolean = false>(
+  options: Options<MarketplacesCreateCatalogItemsData, ThrowOnError>,
+): RequestResult<
+  MarketplacesCreateCatalogItemsResponses,
+  MarketplacesCreateCatalogItemsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    MarketplacesCreateCatalogItemsResponses,
+    MarketplacesCreateCatalogItemsErrors,
+    ThrowOnError
+  >({
+    url: "/api/integrations/marketplaces/accounts/{id}/cards/create-catalog-items",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * Maps a card to a catalog item. Null clears the mapping.

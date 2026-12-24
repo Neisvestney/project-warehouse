@@ -32,7 +32,7 @@ const MAPPABLE_TYPES: CatalogItemType[] = ["standard", "unit", "bundle", "variat
 interface CardMappingDialogProps {
   card: MarketplaceCardDto | null;
   onClose: () => void;
-  onSaved: () => Promise<void> | void;
+  onSaved: (updated: MarketplaceCardDto) => Promise<void> | void;
   /** `dataUpdatedAt` of the card list this dialog was opened from. */
   dataUpdatedAt: number;
 }
@@ -53,8 +53,8 @@ function CardMappingDialog({card, onClose, onSaved, dataUpdatedAt}: CardMappingD
   const mutation = useMutation({
     ...marketplacesSetCardMappingMutation(),
     meta: {suppressGlobalError: true},
-    onSuccess: async () => {
-      await onSaved();
+    onSuccess: async (updated) => {
+      await onSaved(updated);
       onClose();
     },
   });

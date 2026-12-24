@@ -275,14 +275,18 @@ public class CatalogController(
     ///   <item>422 <c>catalogItemGtinInvalid</c> (field <c>gtin</c>) — wrong length, non-digits or a bad check digit</item>
     ///   <item>422 <c>catalogItemGtinDuplicate</c> (field <c>gtin</c>) — another item already has this GTIN</item>
     ///   <item>422 <c>dataFileNotFound</c> (field <c>mainImageFileId</c>) — the uploaded file was collected before the form was saved</item>
+    ///   <item>409 <c>entityLocked</c> — another request is changing catalog identifiers</item>
     /// </list>
     /// </remarks>
     [HttpPost]
     [Authorize(Policy = Permissions.Catalog.Edit)]
+    [Transactional]
     [ProducesResponseType<CatalogItemDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public async Task<IActionResult> Create([FromBody] CreateCatalogItemRequest request, CancellationToken ct = default)
     {
+        await catalogService.LockIdentifiersAsync(ct);
         var gtin = NormalizeGtin(request.Gtin);
         var duplicateErrors = await ValidateDuplicates(request.Article, request.Barcode, request.Gtin, gtin,
             excludeItemId: null, ct);
@@ -348,16 +352,19 @@ public class CatalogController(
     ///         <c>children.mainImageFileId</c>, <c>children.images</c>) — a referenced upload no longer exists</item>
     ///   <item>409 <c>catalogItemIsInUse</c> — a child removed from <c>children</c> is still stored in a warehouse</item>
     ///   <item>409 <c>catalogItemHasHistory</c> — a removed child has print demand history</item>
+    ///   <item>409 <c>entityLocked</c> — another request is changing catalog identifiers</item>
     /// </list>
     /// </remarks>
     [HttpPut("{id:guid}")]
     [Authorize(Policy = Permissions.Catalog.Edit)]
+    [Transactional]
     [ProducesResponseType<CatalogItemDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Update(Guid id, [FromBody] UpdateCatalogItemRequest request, CancellationToken ct = default)
     {
+        await catalogService.LockIdentifiersAsync(ct);
         var item = await db.CatalogItems
             .AsSplitQuery()
             .Include(c => c.Group)
@@ -821,7 +828,6 @@ public class CatalogController(
                 return Conflict(ErrorCode.CatalogItemHasHistory, "A removed child has print demand history.");
         }
 
-        // Validate article/barcode/GTIN uniqueness
         var duplicateErrors = new List<(string, ErrorCode, string, IReadOnlyDictionary<string, object>?)>();
 
         var gtins = children.Select(c => NormalizeGtin(c.Gtin)).ToList();
@@ -830,68 +836,11 @@ public class CatalogController(
                 duplicateErrors.Add(($"children[{i}].gtin", ErrorCode.CatalogItemGtinInvalid,
                     $"'{c.Gtin}' is not a valid GTIN.", null));
 
-        var articleGroups = children.Select((c, i) => (c.Article, i)).GroupBy(x => x.Article);
-        foreach (var g in articleGroups.Where(x => x.Count() > 1))
-            foreach (var (_, idx) in g)
-                duplicateErrors.Add(($"children[{idx}].article", ErrorCode.CatalogItemArticleDuplicate,
-                    $"Duplicate article '{g.Key}' within children list.", null));
-
-        var barcodeGroups = children
-            .Select((c, i) => (c.Barcode, i))
-            .Where(x => x.Barcode != null)
-            .GroupBy(x => x.Barcode!);
-        foreach (var g in barcodeGroups.Where(x => x.Count() > 1))
-            foreach (var (_, idx) in g)
-                duplicateErrors.Add(($"children[{idx}].barcode", ErrorCode.CatalogItemBarcodeDuplicate,
-                    $"Duplicate barcode '{g.Key}' within children list.", null));
-
-        var gtinGroups = gtins
-            .Select((g, i) => (Gtin: g, i))
-            .Where(x => x.Gtin != null)
-            .GroupBy(x => x.Gtin!);
-        foreach (var g in gtinGroups.Where(x => x.Count() > 1))
-            foreach (var (_, idx) in g)
-                duplicateErrors.Add(($"children[{idx}].gtin", ErrorCode.CatalogItemGtinDuplicate,
-                    $"Duplicate GTIN '{g.Key}' within children list.", null));
-
-        // Batch DB check — exclude updated children (old values) and deleted children (being removed in same request)
         var excludeFromDuplicateCheck = requestIdSet.Concat(toDelete.Select(c => c.Id)).ToHashSet();
-
-        var requestArticles = children.Select(c => c.Article).Distinct().ToList();
-        var conflictingArticles = (await db.CatalogItems
-            .Where(c => requestArticles.Contains(c.Article) && !excludeFromDuplicateCheck.Contains(c.Id))
-            .Select(c => c.Article)
-            .ToListAsync(ct)).ToHashSet();
-        foreach (var (c, i) in children.Select((c, i) => (c, i)))
-            if (conflictingArticles.Contains(c.Article))
-                duplicateErrors.Add(($"children[{i}].article", ErrorCode.CatalogItemArticleDuplicate,
-                    $"A catalog item with article '{c.Article}' already exists.", null));
-
-        var requestBarcodes = children.Select(c => c.Barcode).Where(b => b != null).Select(b => b!).Distinct().ToList();
-        if (requestBarcodes.Count > 0)
-        {
-            var conflictingBarcodes = (await db.CatalogItems
-                .Where(c => c.Barcode != null && requestBarcodes.Contains(c.Barcode) && !excludeFromDuplicateCheck.Contains(c.Id))
-                .Select(c => c.Barcode!)
-                .ToListAsync(ct)).ToHashSet();
-            foreach (var (c, i) in children.Select((c, i) => (c, i)))
-                if (c.Barcode != null && conflictingBarcodes.Contains(c.Barcode))
-                    duplicateErrors.Add(($"children[{i}].barcode", ErrorCode.CatalogItemBarcodeDuplicate,
-                        $"A catalog item with barcode '{c.Barcode}' already exists.", null));
-        }
-
-        var requestGtins = gtins.OfType<string>().Distinct().ToList();
-        if (requestGtins.Count > 0)
-        {
-            var conflictingGtins = (await db.CatalogItems
-                .Where(c => c.Gtin != null && requestGtins.Contains(c.Gtin) && !excludeFromDuplicateCheck.Contains(c.Id))
-                .Select(c => c.Gtin!)
-                .ToListAsync(ct)).ToHashSet();
-            foreach (var (g, i) in gtins.Select((g, i) => (g, i)))
-                if (g != null && conflictingGtins.Contains(g))
-                    duplicateErrors.Add(($"children[{i}].gtin", ErrorCode.CatalogItemGtinDuplicate,
-                        $"A catalog item with GTIN '{g}' already exists.", null));
-        }
+        var identifiers = children.Select((child, i) =>
+            new CatalogItemIdentifiers($"children[{i}].", child.Article, child.Barcode, gtins[i])).ToList();
+        duplicateErrors.AddRange(await catalogService.FindDuplicateIdentifiersAsync(identifiers,
+            excludeFromDuplicateCheck, ct));
 
         if (duplicateErrors.Count > 0) return Problem(AppProblems.UnprocessableEntities(duplicateErrors));
 
@@ -1001,34 +950,12 @@ public class CatalogController(
         ValidateDuplicates(string article, string? barcode, string? rawGtin, string? gtin, Guid? excludeItemId,
             CancellationToken ct)
     {
-        var errors = new List<(string, ErrorCode, string, IReadOnlyDictionary<string, object>?)>();
-
-        var articleExists = await db.CatalogItems
-            .AnyAsync(c => c.Article == article && (excludeItemId == null || c.Id != excludeItemId), ct);
-        if (articleExists)
-            errors.Add(("article", ErrorCode.CatalogItemArticleDuplicate,
-                $"A catalog item with article '{article}' already exists.", null));
-
-        if (barcode is not null)
-        {
-            var barcodeExists = await db.CatalogItems
-                .AnyAsync(c => c.Barcode == barcode && (excludeItemId == null || c.Id != excludeItemId), ct);
-            if (barcodeExists)
-                errors.Add(("barcode", ErrorCode.CatalogItemBarcodeDuplicate,
-                    $"A catalog item with barcode '{barcode}' already exists.", null));
-        }
+        var errors = await catalogService.FindDuplicateIdentifiersAsync(
+            [new CatalogItemIdentifiers("", article, barcode, gtin)],
+            excludeItemId is { } id ? [id] : [], ct);
 
         if (rawGtin is not null && gtin is null)
             errors.Add(("gtin", ErrorCode.CatalogItemGtinInvalid, $"'{rawGtin}' is not a valid GTIN.", null));
-
-        if (gtin is not null)
-        {
-            var gtinExists = await db.CatalogItems
-                .AnyAsync(c => c.Gtin == gtin && (excludeItemId == null || c.Id != excludeItemId), ct);
-            if (gtinExists)
-                errors.Add(("gtin", ErrorCode.CatalogItemGtinDuplicate,
-                    $"A catalog item with GTIN '{gtin}' already exists.", null));
-        }
 
         return errors;
     }

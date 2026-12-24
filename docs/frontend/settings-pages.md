@@ -154,13 +154,10 @@ Tabs:
 - **Склады** — sortable table with an inline `WarehousesSelect` per row saving on change; unmapped rows carry a
   warning icon, the Seller API status renders as a `WarehouseStatusChip`. `?archived=` toggles archived
   warehouses.
-- **Карточки** — image, название, артикул, цена, обновлена, SKU, позиция каталога, `CardMappingChip`. Filters
-  in URL (`?search=`, `?mappingState=`, `?archived=`); **`mappingState` defaults to `unmapped`** because that is
-  the working list. **Сопоставить автоматически** opens `AutoMapCardsDialog` fixed to this account, **Перепривязать внешние
-  заказы** — `RebindExternalOrdersDialog`, likewise. Clicking a row opens `CardMappingDialog` (requires `integrations.map`); a mapped
-  row's catalog cell is a `CatalogItemLink` opening `CatalogItemDrawer` (the tab is wrapped in
-  `CatalogItemDrawerHost`, drawer state in `?catalogItem=`). The thumbnail is a `CardImage` — opens the
-  full-size marketplace image in a new tab.
+- **Карточки** — фильтры в URL (`search`, `item`, `mappingState`, `archived`), по умолчанию видны активные карточки с любым состоянием привязки.
+  `BulkBar` показывает сводку и открывает `CreateCardItemsDialog` для [создания позиций по выбранным карточкам](../domains/marketplaces/workflow.md#шаг-4--привязка-карточек).
+  Щелчок по строке открывает `CardMappingDialog` с правом `integrations.map`, по позиции каталога — `CatalogItemDrawer` (`catalogItem` в URL), по миниатюре — изображение в новой вкладке.
+  `AutoMapCardsDialog` и `RebindExternalOrdersDialog` работают в пределах текущего аккаунта.
 - **История** — run history. The **Обработано** column is `syncRunProcessedTotal` — the sum of the
   `*Processed` counters of the sections the run's scope covers (`SYNC_SCOPE_SECTIONS`: склады, карточки,
   заказы, возвраты); **Новых** is `syncRunCreatedTotal` — the same sum over the `*Created` counters (склады

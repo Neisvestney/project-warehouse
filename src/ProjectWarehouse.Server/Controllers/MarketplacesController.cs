@@ -17,6 +17,7 @@ using ProjectWarehouse.Server.Infrastructure.Realtime;
 using ProjectWarehouse.Server.Integrations.Abstractions;
 using ProjectWarehouse.Server.Integrations.Sync;
 using ProjectWarehouse.Server.Models;
+using ProjectWarehouse.Server.Models.Catalog;
 using ProjectWarehouse.Server.Models.Integrations;
 using ProjectWarehouse.Server.Models.Organizations;
 using ProjectWarehouse.Server.Services;
@@ -39,6 +40,8 @@ public class MarketplacesController(
     IChangeLogService changeLog,
     IChangeLogService<MarketplaceAccountDto> accountChangeLog,
     IChangeLogService<MarketplaceCardDto> cardChangeLog,
+    IChangeLogService<CatalogItemDto> catalogChangeLog,
+    ICatalogService catalogService,
     IYandexMarketConnectionService yandexConnection) : AppControllerBase
 {
     // ---------- accounts ----------
@@ -902,11 +905,12 @@ public class MarketplacesController(
     /// (default false, applies when <c>isArchived</c> is omitted), <c>catalogItemIds</c>, <c>sortBy</c> (default <c>Name</c>),
     /// <c>sortOrder</c> (default <c>Asc</c>). <c>catalogItemIds</c> keeps cards mapped to any of those catalog items.
     /// An unknown account id yields an empty page rather than a 404.
+    /// <c>meta.unmapped</c> counts all unmapped cards matching the filters.
     /// Requires <c>integrations.view</c>; 403 <c>permissionDenied</c> otherwise.
     /// </remarks>
     [HttpGet("accounts/{id:guid}/cards")]
     [Authorize(Policy = Permissions.Integrations.View)]
-    [ProducesResponseType<Paginated<MarketplaceCardDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<PaginatedWithMeta<MarketplaceCardDto, MarketplaceCardListMetaDto>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetCards(Guid id,
         [FromQuery] [Range(1, int.MaxValue)] int page = 1,
         [FromQuery] [Range(1, 200)] int pageSize = 50,
@@ -939,6 +943,10 @@ public class MarketplacesController(
             _ => query,
         };
 
+        var counts = await query.GroupBy(c => c.CatalogItemId == null)
+            .Select(g => new { Unmapped = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(c => c.Unmapped, c => c.Count, ct);
+
         var sorted = sortBy switch
         {
             MarketplaceCardSortBy.OfferId => query.Sort(c => c.OfferId, sortOrder),
@@ -950,9 +958,114 @@ public class MarketplacesController(
         var paginated = await sorted
             .ThenBy(c => c.Id)
             .ProjectTo<MarketplaceCardDto>(mapper.ConfigurationProvider)
-            .ToPaginatedAsync(page, pageSize, ct);
+            .ToPaginatedAsync(page, pageSize, counts.Values.Sum(), ct);
 
-        return Ok(paginated);
+        return Ok(paginated.WithMeta(new MarketplaceCardListMetaDto { Unmapped = counts.GetValueOrDefault(true) }));
+    }
+
+    /// <summary>Creates and maps one catalog item for each of the selected marketplace cards.</summary>
+    /// <remarks>
+    /// Requires <c>integrations.map</c> and <c>catalog.edit</c>. Cards must be unmapped and belong to this account.
+    /// Creates all items, sets manual mappings and binds eligible orders in one transaction.
+    /// Supported catalog types are <c>standard</c>, <c>unit</c>, <c>variation</c> and <c>bundle</c>.
+    /// Errors:
+    /// <list type="bullet">
+    ///   <item>404 <c>marketplaceAccountNotFound</c></item>
+    ///   <item>409 <c>entityLocked</c> — another request holds a required lock</item>
+    ///   <item>422 <c>marketplaceCardNotFound</c> on <c>items[i].cardId</c> — the card is missing from this account</item>
+    ///   <item>422 <c>marketplaceCardAlreadyMapped</c> on <c>items[i].cardId</c> — the card already has a mapping</item>
+    ///   <item>422 <c>validationError</c> on <c>items[i].cardId</c> — the card is repeated in this request</item>
+    ///   <item>422 <c>marketplaceCardMappingTypeNotAllowed</c> on <c>items[i].type</c></item>
+    ///   <item>422 <c>catalogItemArticleDuplicate</c> or <c>catalogItemBarcodeDuplicate</c> on the corresponding field — duplicates an item in the catalog or in this request</item>
+    /// </list>
+    /// </remarks>
+    [LocksEntity<MarketplaceAccount>]
+    [HttpPost("accounts/{id:guid}/cards/create-catalog-items")]
+    [Authorize(Policy = Permissions.Integrations.Map)]
+    [Authorize(Policy = Permissions.Catalog.Edit)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<IActionResult> CreateCatalogItems(Guid id, [FromBody] CreateMarketplaceCatalogItemsRequest request,
+        CancellationToken ct)
+    {
+        var account = await db.MarketplaceAccounts.FirstOrDefaultAsync(a => a.Id == id, ct);
+        if (account is null)
+            return NotFound(ErrorCode.MarketplaceAccountNotFound, "Marketplace account not found.");
+
+        var requestedCardIds = request.Items.OfType<CreateMarketplaceCatalogItemRequest>()
+            .Select(item => item.CardId).ToArray();
+        var cardQuery = db.MarketplaceCards.Where(c => c.MarketplaceAccountId == id && requestedCardIds.Contains(c.Id));
+        var cardIds = await cardQuery.Select(c => c.Id).ToListAsync(ct);
+        await locks.LockManyAsync<MarketplaceCard>(cardIds, ct);
+        var cards = await cardQuery.ToDictionaryAsync(c => c.Id, ct);
+
+        var repeatedCardIds = requestedCardIds.GroupBy(cardId => cardId)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        var errors = new List<(string, ErrorCode, string, IReadOnlyDictionary<string, object>?)>();
+        var identifiers = new List<CatalogItemIdentifiers>(request.Items.Count);
+        for (var i = 0; i < request.Items.Count; i++)
+        {
+            if (request.Items[i] is not { } item)
+            {
+                errors.Add(($"items[{i}]", ErrorCode.Required, "The item input is required.", null));
+                continue;
+            }
+
+            var cardField = $"items[{i}].cardId";
+            if (!cards.TryGetValue(item.CardId, out var card))
+                errors.Add((cardField, ErrorCode.MarketplaceCardNotFound, "Marketplace card not found in this account.", null));
+            else if (card.CatalogItemId is not null)
+                errors.Add((cardField, ErrorCode.MarketplaceCardAlreadyMapped, "The marketplace card is already mapped.", null));
+            else if (repeatedCardIds.Contains(item.CardId))
+                errors.Add((cardField, ErrorCode.ValidationError, "The marketplace card appears more than once.", null));
+
+            if (!MarketplaceMapping.MappableTypes.Contains(item.Type))
+                errors.Add(($"items[{i}].type", ErrorCode.MarketplaceCardMappingTypeNotAllowed,
+                    "This catalog item type cannot back a marketplace card.", null));
+
+            identifiers.Add(new CatalogItemIdentifiers($"items[{i}].", item.Article, item.Barcode));
+        }
+
+        if (errors.Count > 0) return Problem(AppProblems.UnprocessableEntities(errors));
+
+        await catalogService.LockIdentifiersAsync(ct);
+        errors.AddRange(await catalogService.FindDuplicateIdentifiersAsync(identifiers, [], ct));
+        if (errors.Count > 0) return Problem(AppProblems.UnprocessableEntities(errors));
+
+        var before = cards.ToDictionary(pair => pair.Key, pair => mapper.Map<MarketplaceCardDto>(pair.Value));
+        var mappedAt = DateTime.UtcNow;
+        var items = new List<CatalogItem>(request.Items.Count);
+        foreach (var input in request.Items)
+        {
+            var item = new CatalogItem
+            {
+                Id = Guid.NewGuid(),
+                Type = input.Type,
+                Name = input.Name,
+                Article = input.Article,
+                Barcode = input.Barcode,
+            };
+            items.Add(item);
+
+            var card = cards[input.CardId];
+            card.CatalogItem = item;
+            card.MappingSource = MarketplaceMappingSource.Manual;
+            card.MappedAt = mappedAt;
+        }
+
+        db.CatalogItems.AddRange(items);
+        await db.SaveChangesAsync(ct);
+        await rebind.BindUnmappedAsync(cardIds, ct);
+
+        await catalogChangeLog.CompareAndSaveBatchToChangelog(items.Select(item =>
+            new ChangeLogChange<CatalogItemDto>(null, mapper.Map<CatalogItemDto>(item))), ct);
+        await cardChangeLog.CompareAndSaveBatchToChangelog(cards.Values.Select(card =>
+            new ChangeLogChange<MarketplaceCardDto>(before[card.Id], mapper.Map<MarketplaceCardDto>(card),
+                MarketplaceActions.MappingSet, new { catalogItemId = card.CatalogItemId, source = "manual" })), ct);
+
+        return NoContent();
     }
 
     /// <summary>Maps a card to a catalog item. Null clears the mapping.</summary>

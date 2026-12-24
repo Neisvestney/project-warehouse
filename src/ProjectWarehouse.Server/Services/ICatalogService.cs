@@ -5,6 +5,12 @@ namespace ProjectWarehouse.Server.Services;
 
 public interface ICatalogService
 {
+    Task LockIdentifiersAsync(CancellationToken ct);
+
+    Task<List<(string Field, ErrorCode Code, string Message, IReadOnlyDictionary<string, object>? Args)>>
+        FindDuplicateIdentifiersAsync(IReadOnlyList<CatalogItemIdentifiers> request,
+            IReadOnlyCollection<Guid> excludedIds, CancellationToken ct);
+
     /// <summary>
     /// Validates that saving <paramref name="rootId"/> (of type <paramref name="rootType"/>,
     /// either Bundle or Variation) with the given component/member IDs would not introduce a
@@ -51,3 +57,5 @@ public interface ICatalogService
         Guid candidateId,
         CancellationToken ct = default);
 }
+
+public record CatalogItemIdentifiers(string FieldPrefix, string Article, string? Barcode, string? Gtin = null);

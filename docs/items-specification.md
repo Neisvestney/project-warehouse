@@ -127,6 +127,9 @@ from the barcode printed on the item. The server accepts GTIN-8/12/13/14, checks
 padded to 14 digits (the form a mark carries after AI `01`); like `Barcode`, it is unique across the catalog and
 is part of `SearchString`.
 
+Создание и редактирование позиций каталога, включая [создание по карточкам маркетплейса](domains/marketplaces/workflow.md#шаг-4--привязка-карточек), используют общую транзакционную блокировку `catalog:identifiers`.
+Артикул, заполненный штрихкод и GTIN проверяются на совпадения каждый в своём поле, включая архивные позиции. Если запрос не дождался блокировки, сервер возвращает `409 entityLocked`.
+
 ---
 
 ## Inventory Storage

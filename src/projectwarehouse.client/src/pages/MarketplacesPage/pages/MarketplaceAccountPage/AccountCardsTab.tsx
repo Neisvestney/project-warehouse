@@ -16,6 +16,7 @@ import {
   Typography,
 } from "@mui/material";
 import ArchiveIcon from "@mui/icons-material/Archive";
+import AddIcon from "@mui/icons-material/Add";
 import AutoFixHighIcon from "@mui/icons-material/AutoFixHigh";
 import StarIcon from "@mui/icons-material/Star";
 import SyncAltIcon from "@mui/icons-material/SyncAlt";
@@ -25,6 +26,12 @@ import {
   marketplacesGetCardsOptions,
 } from "@/api/@tanstack/react-query.gen";
 import {usePaginatedParams} from "@/hooks/usePaginatedParams";
+import {useSelectedItems} from "@/hooks/useSelectedItems";
+import {useSettledValue} from "@/hooks/useSettledValue";
+import {byOperation} from "@/utils/queryKeys";
+import BulkBar from "@/components/BulkBar";
+import SelectionTableCell from "@/components/SelectionTableCell";
+import CreateCardItemsDialog from "./CreateCardItemsDialog";
 import {useSyncedWithQueryState} from "@/hooks/useSyncedWithQueryState";
 import {useTableSort} from "@/hooks/useTableSort";
 import {useHasPermission} from "@/hooks/usePermission";
@@ -66,6 +73,9 @@ interface AccountCardsTabProps {
 function AccountCardsTab({accountId}: AccountCardsTabProps) {
   const queryClient = useQueryClient();
   const canMap = useHasPermission("integrations.map");
+  const canCreate = useHasPermission(["integrations.map", "catalog.edit"], "all");
+  const [creating, setCreating] = useState<MarketplaceCardDto[] | null>(null);
+  const columnCount = canCreate ? 9 : 8;
   const openCatalogItem = useOpenCatalogItem();
 
   const [editingCard, setEditingCard] = useState<MarketplaceCardDto | null>(null);
@@ -123,9 +133,16 @@ function AccountCardsTab({accountId}: AccountCardsTabProps) {
     query: fetchParams,
   });
   const {data, isLoading, isFetching, dataUpdatedAt} = useQuery(listQueryOptions);
+  const settled = useSettledValue(data, isFetching);
+  const selection = useSelectedItems((card: MarketplaceCardDto) => card.id, data?.items);
+  const unmapped = selection.selectedItems.filter((card) => !card.catalogItemId);
+  const total = settled?.total ?? 0;
+  const unmappedCount = settled?.meta.unmapped ?? 0;
 
   const invalidate = async () => {
-    await queryClient.invalidateQueries({queryKey: listQueryOptions.queryKey});
+    await queryClient.invalidateQueries({
+      queryKey: byOperation("marketplacesGetCards", {path: {id: accountId}}),
+    });
     await queryClient.invalidateQueries({
       queryKey: marketplacesGetAccountQueryKey({path: {id: accountId}}),
     });
@@ -207,6 +224,36 @@ function AccountCardsTab({accountId}: AccountCardsTabProps) {
           </ToggleButton>
         </ToggleButtonGroup>
       </FiltersBar>
+      <BulkBar
+        count={canCreate ? selection.selectedItems.length : 0}
+        countLabel={{one: "карточка выбрана", few: "карточки выбрано", many: "карточек выбрано"}}
+        onClear={selection.clear}
+        info={[
+          {key: "total", label: "Всего:", value: total.toLocaleString("ru-RU")},
+          {
+            key: "mapped",
+            label: "Привязано:",
+            value: (total - unmappedCount).toLocaleString("ru-RU"),
+          },
+          {key: "unmapped", label: "Без привязки:", value: unmappedCount.toLocaleString("ru-RU")},
+        ]}
+        infoLoading={isFetching}
+        actions={
+          canCreate
+            ? [
+                {
+                  key: "create",
+                  label: "Создать позиции каталога",
+                  icon: <AddIcon />,
+                  count: unmapped.length,
+                  disabled: unmapped.length === 0,
+                  primary: true,
+                  onClick: () => setCreating(unmapped),
+                },
+              ]
+            : []
+        }
+      />
       <DataTableContainer
         isFetching={isFetching}
         count={data?.total ?? 0}
@@ -218,6 +265,14 @@ function AccountCardsTab({accountId}: AccountCardsTabProps) {
         <Table size="small">
           <TableHead>
             <TableRow>
+              {canCreate && (
+                <SelectionTableCell
+                  checked={selection.allPageSelected}
+                  indeterminate={!selection.allPageSelected && selection.somePageSelected}
+                  onCheck={selection.toggleAll}
+                  checkboxLabel="Выбрать все карточки на странице"
+                />
+              )}
               <TableCell />
               {SORT_COLUMNS.map(({key, label}) => (
                 <TableCell key={key} sortDirection={sortBy === key ? sortOrder : false}>
@@ -237,13 +292,14 @@ function AccountCardsTab({accountId}: AccountCardsTabProps) {
           </TableHead>
           <TableBody>
             {isLoading ? (
-              <TableRowLoader colSpan={8} />
+              <TableRowLoader colSpan={columnCount} />
             ) : data?.items.length === 0 ? (
-              <TableRowEmpty colSpan={8} message="Карточки не найдены" />
+              <TableRowEmpty colSpan={columnCount} message="Карточки не найдены" />
             ) : (
               data?.items.map((card) => (
                 <TableRow
                   key={card.id}
+                  selected={canCreate && selection.isSelected(card.id)}
                   hover
                   sx={{
                     cursor: canMap ? "pointer" : "default",
@@ -252,6 +308,13 @@ function AccountCardsTab({accountId}: AccountCardsTabProps) {
                   }}
                   onClick={() => canMap && setEditingCard(card)}
                 >
+                  {canCreate && (
+                    <SelectionTableCell
+                      checked={selection.isSelected(card.id)}
+                      onCheck={(extendRange) => selection.toggle(card, extendRange)}
+                      checkboxLabel={`Выбрать карточку ${card.offerId}`}
+                    />
+                  )}
                   <TableCell sx={{width: 56}}>
                     <CardImage src={card.primaryImageUrl} name={card.name} />
                   </TableCell>
@@ -299,16 +362,38 @@ function AccountCardsTab({accountId}: AccountCardsTabProps) {
         </Table>
       </DataTableContainer>
 
+      {canCreate && (
+        <CreateCardItemsDialog
+          cards={creating}
+          accountId={accountId}
+          onClose={() => setCreating(null)}
+          onCreated={() => {
+            selection.clear();
+            void invalidate();
+            for (const id of [
+              "catalogGetAll",
+              "marketplacesGetAccounts",
+              "marketplacesGetUnmappedCount",
+            ])
+              void queryClient.invalidateQueries({queryKey: byOperation(id)});
+          }}
+        />
+      )}
+
       <CardMappingDialog
         card={editingCard}
         onClose={() => setEditingCard(null)}
-        onSaved={invalidate}
+        onSaved={(updated) => {
+          selection.updateSelected(updated);
+          return invalidate();
+        }}
         dataUpdatedAt={dataUpdatedAt}
       />
 
       <AutoMapCardsDialog
         open={isAutoMapOpen}
         onClose={() => setAutoMapOpen(false)}
+        onApplied={selection.removeIds}
         accountId={accountId}
       />
 

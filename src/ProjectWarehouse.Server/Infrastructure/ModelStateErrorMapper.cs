@@ -68,7 +68,8 @@ internal static class ModelStateErrorMapper
             key = key[1..];
 
         if (key.Length == 0) return "root";
-        return char.ToLowerInvariant(key[0]) + key[1..];
+        return string.Join('.', key.Split('.').Select(part =>
+            part.Length == 0 ? part : char.ToLowerInvariant(part[0]) + part[1..]));
     }
 
     private static readonly Regex NumberInQuotes = new(@"'(\d+)'", RegexOptions.Compiled);

@@ -22,6 +22,7 @@
 | `PUT` | `/warehouses/{id}/mapping` | `integrations.map` | Привязка склада, `{ warehouseId }`, `null` — снять |
 | `GET` | `/accounts/{id}/cards` | `integrations.view` | Карточки (поиск, `catalogItemIds` — привязанные к любой из позиций, `mappingState` = `all`/`unmapped`/`mapped`/`archivedItem`, `isArchived`, `includeArchived`) |
 | `PUT` | `/cards/{id}/mapping` | `integrations.map` | Привязка карточки, `{ catalogItemId, isMarkedArchived }`, `catalogItemId: null` — снять привязку |
+| `POST` | `/accounts/{id}/cards/create-catalog-items` | `integrations.map` и `catalog.edit` | Создание и ручная привязка позиций одной транзакцией. Каждая строка `items` содержит `cardId`, `type`, `name`, `article` и необязательный `barcode`. При успехе ответ `204` |
 | `POST` | `/accounts/cards/auto-map` | `integrations.map` | Автосопоставление по нескольким аккаунтам с режимами перезаписи и пробным прогоном (см. «Ручной запуск») |
 | `GET` | `/auto-map-rules` | `integrations.view` | Правила автосопоставления в порядке применения (`priority` по убыванию), без пагинации; `searchString` ищет по значению правила, имени и артикулу товара |
 | `POST` | `/auto-map-rules` | `integrations.map` | Создание правила |
@@ -32,7 +33,7 @@
 | `POST` | `/accounts/sync-orders` | `integrations.sync` | Запуск синхронизации заказов по нескольким аккаунтам, тело `{ accountIds }` → `202` |
 | `GET` | `/sync-runs` | `integrations.view` | Прогоны по списку идентификаторов, `?ids=` — один опрос на всю модалку |
 
-В списке карточек `isArchived=true` выбирает архивные карточки, а `isArchived=false` — активные. Без `isArchived` выдаются активные карточки, а с `includeArchived=true` — карточки обоих состояний.
+В списке карточек `isArchived=true` выбирает архивные карточки, а `isArchived=false` — активные. Без `isArchived` выдаются активные карточки, а с `includeArchived=true` — карточки обоих состояний. Поле `meta.unmapped` показывает число карточек без привязки на всех страницах с учётом фильтров.
 
 Этикетки живут в контроллере заказов, а не интеграций, — они запрашиваются из списка заказов и скоупятся по складу вместе с остальными операциями над заказами:
 
@@ -63,6 +64,7 @@
 | `marketplaceApiError` | 502 | Маркетплейс вернул ошибку или недоступен |
 | `marketplaceSyncAlreadyRunning` | 409 | По аккаунту уже идёт синхронизация |
 | `marketplaceCardMappingTypeNotAllowed` | 422 | Попытка привязать карточку к `ProductGroup` |
+| `marketplaceCardAlreadyMapped` | 422 | При создании позиции у карточки уже есть привязка. Ошибка относится к `items[i].cardId` |
 | `marketplaceCardMappingArchivedItem` | 422 | Целевая позиция каталога в архиве |
 | `marketplaceSyncInterrupted` | — | Запуск прерван остановкой приложения; проставляется реконсиляцией при старте, наружу по HTTP не отдаётся |
 | `marketplaceWarehouseNotFound` | 404 | Склад маркетплейса не найден |

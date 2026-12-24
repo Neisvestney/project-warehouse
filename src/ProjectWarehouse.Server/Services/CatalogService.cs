@@ -5,8 +5,57 @@ using ProjectWarehouse.Server.Infrastructure;
 
 namespace ProjectWarehouse.Server.Services;
 
-public class CatalogService(ApplicationDbContext db) : ICatalogService
+public class CatalogService(ApplicationDbContext db, IEntityLockService locks) : ICatalogService
 {
+    public Task LockIdentifiersAsync(CancellationToken ct) =>
+        locks.LockKeyAsync("catalog", "identifiers", ct);
+
+    public async Task<List<(string Field, ErrorCode Code, string Message, IReadOnlyDictionary<string, object>? Args)>>
+        FindDuplicateIdentifiersAsync(IReadOnlyList<CatalogItemIdentifiers> request,
+            IReadOnlyCollection<Guid> excludedIds, CancellationToken ct)
+    {
+        if (request.Count == 0) return [];
+
+        var articles = request.Select(item => item.Article).Distinct().ToArray();
+        var barcodes = request.Select(item => item.Barcode).OfType<string>().Distinct().ToArray();
+        var gtins = request.Select(item => item.Gtin).OfType<string>().Distinct().ToArray();
+        var candidates = await db.CatalogItems
+            .Where(item => !excludedIds.Contains(item.Id) &&
+                           (articles.Contains(item.Article) ||
+                            (item.Barcode != null && barcodes.Contains(item.Barcode)) ||
+                            (item.Gtin != null && gtins.Contains(item.Gtin))))
+            .Select(item => new { item.Article, item.Barcode, item.Gtin })
+            .ToListAsync(ct);
+
+        var errors = new List<(string, ErrorCode, string, IReadOnlyDictionary<string, object>?)>();
+        AddConflicts(item => item.Article, candidates.Select(item => item.Article),
+            "article", "article", ErrorCode.CatalogItemArticleDuplicate);
+        AddConflicts(item => item.Barcode, candidates.Select(item => item.Barcode),
+            "barcode", "barcode", ErrorCode.CatalogItemBarcodeDuplicate);
+        AddConflicts(item => item.Gtin, candidates.Select(item => item.Gtin),
+            "gtin", "GTIN", ErrorCode.CatalogItemGtinDuplicate);
+        return errors;
+
+        void AddConflicts(Func<CatalogItemIdentifiers, string?> select, IEnumerable<string?> existing,
+            string field, string label, ErrorCode code)
+        {
+            var existingValues = existing.OfType<string>().ToHashSet();
+            var groups = request.GroupBy(select);
+            foreach (var group in groups)
+            {
+                if (group.Key is not { } value) continue;
+
+                var message = existingValues.Contains(value)
+                    ? $"A catalog item with {label} '{value}' already exists."
+                    : group.Count() > 1 ? $"Duplicate {label} '{value}' within the request." : null;
+                if (message is null) continue;
+
+                foreach (var item in group)
+                    errors.Add(($"{item.FieldPrefix}{field}", code, message, null));
+            }
+        }
+    }
+
     public async Task EnsureNoCycleAsync(
         Guid rootId,
         CatalogItemType rootType,

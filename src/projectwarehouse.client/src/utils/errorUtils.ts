@@ -220,6 +220,7 @@ export const errorCodeMessages: Record<ErrorCode, string> = {
   marketplaceSyncAlreadyRunning: "По этому аккаунту уже идёт синхронизация",
   marketplaceSyncInterrupted: "Синхронизация прервана остановкой приложения",
   marketplaceCardMappingTypeNotAllowed: "К карточке нельзя привязать позицию этого типа",
+  marketplaceCardAlreadyMapped: "Карточка уже привязана к позиции каталога",
   marketplaceCardMappingArchivedItem: "Нельзя привязать карточку к архивной позиции каталога",
   marketplaceWarehouseNotFound: "Склад маркетплейса не найден",
   marketplaceSupplyNotFound: "Поставка не найдена",

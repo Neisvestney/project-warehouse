@@ -1345,6 +1345,18 @@ export type CreateMarketplaceAccountRequest = {
   isActive: boolean;
 };
 
+export type CreateMarketplaceCatalogItemRequest = {
+  cardId: string;
+  type: CatalogItemType;
+  name: string;
+  article: string;
+  barcode?: null | string;
+};
+
+export type CreateMarketplaceCatalogItemsRequest = {
+  items: Array<CreateMarketplaceCatalogItemRequest>;
+};
+
 export type CreateOrderBoxRequest = {
   label?: null | string;
 };
@@ -1809,7 +1821,8 @@ export type ErrorCode =
   | "printPlateAlreadyHasActiveVersion"
   | "printRemoteStartInterrupted"
   | "printScheduleReplanning"
-  | "printerReadinessUnavailable";
+  | "printerReadinessUnavailable"
+  | "marketplaceCardAlreadyMapped";
 
 export type EventDto = {
   appEntity: AppEntity;
@@ -2135,6 +2148,13 @@ export type MarketplaceCardDto = {
  * Card field an auto-mapping rule matches against. MarketplaceCardField.Barcode matches if any barcode does.
  */
 export type MarketplaceCardField = "offerId" | "sku" | "externalId" | "name" | "barcode";
+
+export type MarketplaceCardListMetaDto = {
+  /**
+   * Number of unmapped cards matching all current filters, across all pages.
+   */
+  unmapped: number;
+};
 
 /**
  * Mapping-state filter for the cards tab.
@@ -2983,16 +3003,6 @@ export type PaginatedOfMarketplaceAccountSummaryDto = {
   hasPreviousPage: boolean;
 };
 
-export type PaginatedOfMarketplaceCardDto = {
-  items: Array<MarketplaceCardDto>;
-  total: number;
-  page: number;
-  pageSize: number;
-  totalPages: number;
-  hasNextPage: boolean;
-  hasPreviousPage: boolean;
-};
-
 export type PaginatedOfMarketplaceSyncRunDto = {
   items: Array<MarketplaceSyncRunDto>;
   total: number;
@@ -3189,6 +3199,20 @@ export type PaginatedOfWarehouseSummaryDto = {
 export type PaginatedWithMetaOfCatalogItemSummaryDtoAndCatalogListMetaDto = {
   meta: CatalogListMetaDto;
   items: Array<CatalogItemSummaryDto>;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  hasNextPage: boolean;
+  hasPreviousPage: boolean;
+};
+
+/**
+ * A page plus aggregates computed over the whole filtered set, not just the page.
+ */
+export type PaginatedWithMetaOfMarketplaceCardDtoAndMarketplaceCardListMetaDto = {
+  meta: MarketplaceCardListMetaDto;
+  items: Array<MarketplaceCardDto>;
   total: number;
   page: number;
   pageSize: number;
@@ -10611,6 +10635,10 @@ export type CatalogCreateErrors = {
    */
   403: AppProblemDetails;
   /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
    * Unprocessable Entity
    */
   422: AppProblemDetails;
@@ -11983,11 +12011,56 @@ export type MarketplacesGetCardsResponses = {
   /**
    * OK
    */
-  200: PaginatedOfMarketplaceCardDto;
+  200: PaginatedWithMetaOfMarketplaceCardDtoAndMarketplaceCardListMetaDto;
 };
 
 export type MarketplacesGetCardsResponse =
   MarketplacesGetCardsResponses[keyof MarketplacesGetCardsResponses];
+
+export type MarketplacesCreateCatalogItemsData = {
+  body: CreateMarketplaceCatalogItemsRequest;
+  path: {
+    id: string;
+  };
+  query?: never;
+  url: "/api/integrations/marketplaces/accounts/{id}/cards/create-catalog-items";
+};
+
+export type MarketplacesCreateCatalogItemsErrors = {
+  /**
+   * Unauthorized
+   */
+  401: AppProblemDetails;
+  /**
+   * Forbidden
+   */
+  403: AppProblemDetails;
+  /**
+   * Not Found
+   */
+  404: AppProblemDetails;
+  /**
+   * Conflict
+   */
+  409: AppProblemDetails;
+  /**
+   * Unprocessable Entity
+   */
+  422: AppProblemDetails;
+};
+
+export type MarketplacesCreateCatalogItemsError =
+  MarketplacesCreateCatalogItemsErrors[keyof MarketplacesCreateCatalogItemsErrors];
+
+export type MarketplacesCreateCatalogItemsResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type MarketplacesCreateCatalogItemsResponse =
+  MarketplacesCreateCatalogItemsResponses[keyof MarketplacesCreateCatalogItemsResponses];
 
 export type MarketplacesSetCardMappingData = {
   body: SetCardMappingRequest;

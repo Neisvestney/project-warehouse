@@ -270,7 +270,7 @@ function MarketplaceAccountPage() {
         {activeTab === "warehouses" && <AccountWarehousesTab accountId={account.id} />}
         {activeTab === "cards" && (
           <CatalogItemDrawerHost>
-            <AccountCardsTab accountId={account.id} />
+            <AccountCardsTab key={account.id} accountId={account.id} />
           </CatalogItemDrawerHost>
         )}
         {activeTab === "runs" && (

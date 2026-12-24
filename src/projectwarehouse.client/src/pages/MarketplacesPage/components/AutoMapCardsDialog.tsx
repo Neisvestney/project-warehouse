@@ -40,13 +40,14 @@ import {byOperation} from "@/utils/queryKeys";
 import {NOUNS, pluralCount} from "@/utils/pluralUtils";
 
 interface AutoMapCardsDialogProps {
+  onApplied?: (changedIds: string[]) => void;
   open: boolean;
   onClose: () => void;
   /** Fixes the run to one account and hides the account picker. */
   accountId?: string;
 }
 
-function AutoMapCardsDialog({open, onClose, accountId}: AutoMapCardsDialogProps) {
+function AutoMapCardsDialog({open, onClose, accountId, onApplied}: AutoMapCardsDialogProps) {
   const queryClient = useQueryClient();
   const [shown, releaseShown] = useRetainedValue(open || null);
   // Kept outside the mutation: a second mutate() clears `data` while pending, which would drop the
@@ -62,6 +63,7 @@ function AutoMapCardsDialog({open, onClose, accountId}: AutoMapCardsDialogProps)
     onSuccess: (data, variables) => {
       setOutcome({request: variables.body, response: data});
       if (variables.body.dryRun) return;
+      onApplied?.(data.items.map((item) => item.cardId));
       // not awaited: the mutation would stay pending and swallow «Закрыть» until the refetches land
       for (const id of [
         "marketplacesGetCards",
