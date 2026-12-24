@@ -27,6 +27,7 @@ public class StocktakesController(
     IStocktakeDiffCalculator diffCalculator,
     EntityAccessRegistry access,
     IChangeLogService<StocktakeDto> changeLog,
+    IDocumentStageActorService stageActors,
     IDataFileBindingService fileBinding,
     IStocktakeService stocktakes,
     IDocumentBatchService batch,
@@ -245,7 +246,15 @@ public class StocktakesController(
         var (stocktake, error) = await LoadStocktakeWithViewAccessAsync(id, ct, includeItems: true);
         if (error is not null) return error;
 
-        return Ok(await BuildDtoAsync(stocktake!, ct));
+        var dto = await BuildDtoAsync(stocktake!, ct);
+        dto.StageActors = await stageActors.GetAsync(AppEntityType.Stocktake, id,
+            [
+                new(nameof(dto.CreatedAt), dto.CreatedAt),
+                new(nameof(dto.StartedAt), dto.StartedAt, StocktakeActions.Started),
+                new(nameof(dto.FinishedAt), dto.FinishedAt, StocktakeActions.Finished),
+                new(nameof(dto.CanceledAt), dto.CanceledAt, StocktakeActions.Canceled),
+            ], ct);
+        return Ok(dto);
     }
 
     // ── POST create ───────────────────────────────────────────────────────────

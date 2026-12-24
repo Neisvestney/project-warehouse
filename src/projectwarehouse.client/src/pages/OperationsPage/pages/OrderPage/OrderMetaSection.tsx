@@ -23,8 +23,9 @@ import {ru} from "date-fns/locale";
 import MarketplaceAccountChip from "@/components/marketplace/MarketplaceAccountChip";
 import InfoRow from "@/components/InfoRow";
 import CopyableText from "@/components/CopyableText";
-import UserChip from "@/components/shared/UserChip";
 import WarehouseChip from "@/components/shared/WarehouseChip";
+import DocumentStageRow from "@/components/shared/DocumentStageRow";
+import {updateDocumentDetail} from "@/features/warehouse/documentStageActors";
 import {formatPostingNumber, formatLabelBarcode} from "@/utils/postingNumberUtils";
 import {MARKETPLACE_TYPE_COLORS} from "@/components/marketplace/marketplaceUtils";
 import OrderMarketplaceReturnsDetails from "./OrderMarketplaceReturnsDetails";
@@ -141,7 +142,7 @@ function OrderMetaSection({order, canEdit, onEditingChange}: OrderMetaSectionPro
   const tagsMutation = useMutation({
     ...ordersUpdateTagsMutation(),
     onSuccess: (updated) =>
-      queryClient.setQueryData(ordersGetByIdQueryKey({path: {id: order.id}}), updated),
+      updateDocumentDetail(queryClient, ordersGetByIdQueryKey({path: {id: order.id}}), updated),
   });
 
   function setEditing(value: boolean) {
@@ -160,23 +161,54 @@ function OrderMetaSection({order, canEdit, onEditingChange}: OrderMetaSectionPro
         value={<WarehouseChip warehouseId={order.warehouseId} name={order.warehouseName} />}
       />
 
-      <InfoRow label="Создан" value={formatDate(order.createdAt)} />
-
-      {order.createdByName && (
-        <InfoRow
-          label="Создал"
-          value={<UserChip userId={order.createdById} name={order.createdByName} />}
-        />
-      )}
+      <DocumentStageRow
+        document={order}
+        stage="createdAt"
+        label="Создан"
+        actor={
+          order.createdByName
+            ? {userId: order.createdById, userName: order.createdByName}
+            : undefined
+        }
+        formatDate={formatDate}
+      />
 
       <InfoRow label="Плановая отгрузка" value={formatDate(order.plannedShipmentAt)} />
-      {order.confirmedAt && <InfoRow label="Подтверждён" value={formatDate(order.confirmedAt)} />}
-      {order.assemblyStartedAt && (
-        <InfoRow label="Сборка начата" value={formatDate(order.assemblyStartedAt)} />
-      )}
-      {order.assembledAt && <InfoRow label="Собран" value={formatDate(order.assembledAt)} />}
-      {order.shippedAt && <InfoRow label="Отгружен" value={formatDate(order.shippedAt)} />}
-      {order.canceledAt && <InfoRow label="Отменён" value={formatDate(order.canceledAt)} />}
+      <DocumentStageRow
+        document={order}
+        stage="confirmedAt"
+        label="Подтверждён"
+        formatDate={formatDate}
+        hideWhenEmpty
+      />
+      <DocumentStageRow
+        document={order}
+        stage="assemblyStartedAt"
+        label="Сборка начата"
+        formatDate={formatDate}
+        hideWhenEmpty
+      />
+      <DocumentStageRow
+        document={order}
+        stage="assembledAt"
+        label="Собран"
+        formatDate={formatDate}
+        hideWhenEmpty
+      />
+      <DocumentStageRow
+        document={order}
+        stage="shippedAt"
+        label="Отгружен"
+        formatDate={formatDate}
+        hideWhenEmpty
+      />
+      <DocumentStageRow
+        document={order}
+        stage="canceledAt"
+        label="Отменён"
+        formatDate={formatDate}
+        hideWhenEmpty
+      />
 
       <InfoRow label="Заметки" value={order.notes || "—"} />
 

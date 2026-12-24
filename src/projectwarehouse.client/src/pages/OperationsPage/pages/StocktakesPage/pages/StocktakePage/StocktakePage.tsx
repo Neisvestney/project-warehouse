@@ -32,6 +32,8 @@ import NotFound from "@/components/NotFound";
 import QueryError from "@/components/QueryError";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import InfoRow from "@/components/InfoRow";
+import DocumentStageRow from "@/components/shared/DocumentStageRow";
+import {updateDocumentDetail} from "@/features/warehouse/documentStageActors";
 import WarehouseChip from "@/components/shared/WarehouseChip";
 import StocktakeStatusChip from "@/components/stocktakes/StocktakeStatusChip";
 import StocktakeNodesSection from "@/components/stocktakes/StocktakeNodesSection";
@@ -201,10 +203,9 @@ function StocktakePage() {
   });
 
   const updateLocal = (updated: StocktakeDto) => {
-    queryClient.setQueryData(queryOptions.queryKey, updated);
+    updateDocumentDetail(queryClient, queryOptions.queryKey, updated);
   };
 
-  // Mutations write the DTO straight back, so refreshing has to invalidate rather than reuse that path.
   const refreshStocktake = useCallback(() => {
     void queryClient.invalidateQueries({
       queryKey: byOperation("stocktakesGetById", {path: {id: id!}}),
@@ -439,32 +440,15 @@ function StocktakePage() {
                     }
                   />
                 )}
-                <InfoRow
-                  label="Создано"
-                  value={new Date(stocktake.createdAt).toLocaleString("ru-RU")}
+                <DocumentStageRow document={stocktake} stage="createdAt" label="Создано" />
+                <DocumentStageRow document={stocktake} stage="startedAt" label="Начата" />
+                <DocumentStageRow document={stocktake} stage="finishedAt" label="Завершена" />
+                <DocumentStageRow
+                  document={stocktake}
+                  stage="canceledAt"
+                  label="Отменена"
+                  hideWhenEmpty
                 />
-                <InfoRow
-                  label="Начата"
-                  value={
-                    stocktake.startedAt
-                      ? new Date(stocktake.startedAt).toLocaleString("ru-RU")
-                      : "—"
-                  }
-                />
-                <InfoRow
-                  label="Завершена"
-                  value={
-                    stocktake.finishedAt
-                      ? new Date(stocktake.finishedAt).toLocaleString("ru-RU")
-                      : "—"
-                  }
-                />
-                {stocktake.canceledAt && (
-                  <InfoRow
-                    label="Отменена"
-                    value={new Date(stocktake.canceledAt).toLocaleString("ru-RU")}
-                  />
-                )}
                 <InfoRow label="Примечания" value={stocktake.notes ?? "—"} />
                 <DocumentTagsRow
                   kind="stocktake"

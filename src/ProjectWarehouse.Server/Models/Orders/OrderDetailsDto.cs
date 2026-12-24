@@ -1,6 +1,7 @@
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Models.Files;
+using System.Text.Json.Serialization;
 
 namespace ProjectWarehouse.Server.Models.Orders;
 
@@ -22,6 +23,11 @@ public class OrderDetailsDto : IHasIdentity
     public DateTime? AssembledAt { get; init; }
     public DateTime? ShippedAt { get; init; }
     public DateTime? CanceledAt { get; init; }
+
+    /// <summary>Filled on the order page from audit entries matching the current stage timestamps.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<DocumentStageActorDto>? StageActors { get; set; }
+
     /// <summary>Null for an external order: it never entered a WMS warehouse.</summary>
     public Guid? WarehouseId { get; init; }
     public string? WarehouseName { get; init; }

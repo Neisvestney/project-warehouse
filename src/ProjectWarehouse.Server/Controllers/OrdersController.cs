@@ -40,6 +40,7 @@ public class OrdersController(
     IRealtimeNotifier realtime,
     ICatalogService catalog,
     IChangeLogService<OrderDetailsDto> changeLog,
+    IDocumentStageActorService stageActors,
     IDataFileBindingService fileBinding,
     IAssemblyChangeNotifier assemblyChanges,
     IEntityLockService locks,
@@ -893,7 +894,18 @@ public class OrdersController(
         if (AccessError(await Rule.CheckAsync(User, AccessLevel.View, order, ct)) is { } denied)
             return denied;
 
-        return Ok(await MapDetailsAsync(order, ct));
+        var details = await MapDetailsAsync(order, ct);
+        if (!order.IsExternal)
+            details.StageActors = await stageActors.GetAsync(AppEntityType.Order, id,
+                [
+                    new(nameof(details.ConfirmedAt), details.ConfirmedAt, OrderActions.Confirmed, OrderActions.RolledBack),
+                    new(nameof(details.AssemblyStartedAt), details.AssemblyStartedAt,
+                        OrderActions.SentToAssembly, OrderActions.Assigned, OrderActions.SelfAssigned),
+                    new(nameof(details.AssembledAt), details.AssembledAt, OrderActions.Assembled),
+                    new(nameof(details.ShippedAt), details.ShippedAt, OrderActions.Shipped),
+                    new(nameof(details.CanceledAt), details.CanceledAt, OrderActions.Canceled),
+                ], ct);
+        return Ok(details);
     }
 
     // ── GET /api/orders/{id}/composition-preview ──────────────────────────────
@@ -2608,7 +2620,6 @@ public class OrdersController(
     /// Requires <c>orders.assemble_assigned</c>, <c>orders.edit</c> or <c>orders.edit_assigned</c>, plus an
     /// assignment to the order's warehouse in every case (403 <c>orderNotAssignedToWarehouse</c>).
     /// </remarks>
-    [PublishesEntityChanged(AppEntityType.Order)]
     [PublishesAssemblyChanged(AssemblyChangeScope.Task)]
     [LocksEntity<Order>]
     [HttpPut("{id:guid}/assembly-tasks/{taskId:guid}/status")]
@@ -2633,13 +2644,41 @@ public class OrdersController(
 
         try
         {
-            await orders.TransitionTaskStatusAsync(task, request.TargetStatus, order!, ct);
+            var completedOrder = await TransitionTaskStatusWithChangelogAsync(task, request.TargetStatus, order!,
+                publishRealtime: true, ct);
+            if (!completedOrder)
+                await realtime.PublishEntityChangedAsync(AppEntityType.Order, id, HttpContext, ct);
+
             return Ok(mapper.Map<AssemblyTaskDto>(task));
         }
         catch (ValidationException ex)
         {
             return UnprocessableEntity(ex);
         }
+    }
+
+    private async Task<bool> TransitionTaskStatusWithChangelogAsync(
+        AssemblyTask task, AssemblyTaskStatus target, Order order, bool publishRealtime, CancellationToken ct)
+    {
+        OrderDetailsDto? before = null;
+        Dictionary<Guid, StoragePlaceNode>? nodeById = null;
+        if (order.Status == OrderStatus.Assembly && task.Status == AssemblyTaskStatus.InProgress
+            && target == AssemblyTaskStatus.Done
+            && !await db.AssemblyTasks.AnyAsync(t => t.OrderId == order.Id && t.Id != task.Id
+                && t.Status != AssemblyTaskStatus.Done, ct))
+        {
+            var full = await LoadOrderDetailsAsync(order.Id, ct);
+            nodeById = await LoadWarehouseNodesAsync([order.WarehouseId], ct);
+            before = MapDetails(full!, nodeById);
+        }
+
+        await orders.TransitionTaskStatusAsync(task, target, order, ct);
+        if (before is null || order.Status != OrderStatus.Assembled)
+            return false;
+
+        await changeLog.CompareAndSaveBatchToChangelog(
+            [new(before, MapDetails(order, nodeById!), OrderActions.Assembled, PublishRealtime: publishRealtime)], ct);
+        return true;
     }
 
     // ── PUT .../boxes/{tbid}/components/{cid} (admin edit during assembly) ────
@@ -3174,7 +3213,8 @@ public class OrdersController(
                             return;
 
                         if (task.Status == AssemblyTaskStatus.InProgress)
-                            await orders.TransitionTaskStatusAsync(task, AssemblyTaskStatus.Done, fullOrder, ct);
+                            await TransitionTaskStatusWithChangelogAsync(task, AssemblyTaskStatus.Done, fullOrder,
+                                publishRealtime: false, ct);
 
                         completed = true;
                     }, ct);
@@ -3184,6 +3224,7 @@ public class OrdersController(
                     // Auto-complete is best-effort; partial success is acceptable, but a failed save leaves the
                     // task and order statuses Modified for the next item's save to flush outside the savepoint.
                     db.ChangeTracker.Clear();
+                    continue;
                 }
 
                 if (completed)

@@ -28,15 +28,9 @@ The bulk tag endpoints run inside `[Transactional]`: tag bindings and audit entr
 Entity-change events are queued only after the audit save succeeds; the request's realtime outbox publishes
 them after commit and discards them on rollback. Single-entry calls save immediately.
 
-**Every written entry also publishes a realtime `entityChanged`** to the object's watchers, addressed past the
-author so nobody is told their own save made the screen stale. The publication sits here rather than in each
-controller for three reasons: the method already takes `(entityType, entityId)` — the exact key watchers are
-addressed by — it already knows the acting user, and it does not write when the comparison found nothing, so a
-save that changed nothing raises no event either. Order create/update/delete/status transitions and self-assign
-go through `IChangeLogService<OrderDetailsDto>` like any other tracked entity; box, component, assembly-task,
-and fulfillment mutations on an order are not tracked in the changelog and instead publish the same event
-through a `[PublishesEntityChanged]` action filter on their own endpoint. Entities without a changelog service
-publish only through that filter. See [realtime-specification.md](realtime-specification.md).
+Сервис журнала по умолчанию публикует `entityChanged` подписчикам сущности после записи и исключает автора действия из получателей. При отсутствии изменений записи и события нет.
+
+Создание, редактирование, удаление, смена статуса, самоназначение и автоматическое завершение сборки заказа записываются через `IChangeLogService<OrderDetailsDto>`. Операции с коробками, компонентами, заданиями и фулфилментами также уведомляют подписчиков заказа. При массовой сборке аудит завершения сохраняется в одной точке сохранения транзакции со статусом задания. Контроллер отправляет события для заказов, изменения которых сохранились. Подробнее об уведомлениях см. [спецификацию обновлений](realtime-specification.md).
 
 ## Domain Model Notes
 

@@ -1559,6 +1559,12 @@ export type DocumentBatchTransitionResponse = {
   failedItems: Array<DocumentBatchTransitionFailedItem>;
 };
 
+export type DocumentStageActorDto = {
+  stage: string;
+  userId: string;
+  userName: string;
+};
+
 /**
  * What the client needs to render "being edited by …".
  */
@@ -2664,6 +2670,10 @@ export type OrderDetailsDto = {
   assembledAt?: null | string;
   shippedAt?: null | string;
   canceledAt?: null | string;
+  /**
+   * Filled on the order page from audit entries matching the current stage timestamps.
+   */
+  stageActors?: null | Array<DocumentStageActorDto>;
   /**
    * Null for an external order: it never entered a WMS warehouse.
    */
@@ -4484,6 +4494,7 @@ export type ReceiptDto = {
   startedAt?: null | string;
   finishedAt?: null | string;
   canceledAt?: null | string;
+  stageActors?: null | Array<DocumentStageActorDto>;
   warehouseId: string;
   warehouseName: string;
   totalPlannedCount: number;
@@ -5421,6 +5432,7 @@ export type StocktakeDto = {
   startedAt?: null | string;
   finishedAt?: null | string;
   canceledAt?: null | string;
+  stageActors?: null | Array<DocumentStageActorDto>;
   warehouseId: string;
   warehouseName: string;
   tags: Array<StocktakeTagDto>;
@@ -6117,6 +6129,7 @@ export type WriteoffDto = {
   createdAt: string;
   finishedAt?: null | string;
   canceledAt?: null | string;
+  stageActors?: null | Array<DocumentStageActorDto>;
   warehouseId: string;
   warehouseName: string;
   tags: Array<WriteoffTagDto>;

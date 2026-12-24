@@ -13,7 +13,7 @@ public abstract class TypedChangeLogService<T>(IChangeLogService changeLogServic
     public Task CompareAndSaveBatchToChangelog(IEnumerable<ChangeLogChange<T>> changes, CancellationToken ct = default) =>
         changeLogService.CompareAndSaveBatchToChangelog(changes.Select(change => new ChangeLogComparison(
             entityType, NormalizeEntityId(change.Before?.Id ?? change.After?.Id ?? Guid.Empty), change.Before, change.After,
-            CreateCompareLogic(), change.Action, change.ActionData)), ct);
+            CreateCompareLogic(), change.Action, change.ActionData, change.PublishRealtime)), ct);
 
     public IQueryable<ChangeLogEntry> GetChangelog(Guid entityId) =>
         changeLogService.GetChangelog(entityType, NormalizeEntityId(entityId));

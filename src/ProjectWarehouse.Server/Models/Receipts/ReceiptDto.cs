@@ -1,6 +1,7 @@
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Models.Files;
+using System.Text.Json.Serialization;
 
 namespace ProjectWarehouse.Server.Models.Receipts;
 
@@ -18,6 +19,8 @@ public class ReceiptDto : IHasIdentity
     public DateTime? StartedAt { get; init; }
     public DateTime? FinishedAt { get; init; }
     public DateTime? CanceledAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<DocumentStageActorDto>? StageActors { get; set; }
     public Guid WarehouseId { get; init; }
     public string WarehouseName { get; init; } = null!;
     public int TotalPlannedCount { get; init; }

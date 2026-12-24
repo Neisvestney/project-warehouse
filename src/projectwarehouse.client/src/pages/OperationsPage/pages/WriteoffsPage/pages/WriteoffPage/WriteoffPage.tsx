@@ -29,6 +29,8 @@ import NotFound from "@/components/NotFound";
 import QueryError from "@/components/QueryError";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import InfoRow from "@/components/InfoRow";
+import DocumentStageRow from "@/components/shared/DocumentStageRow";
+import {updateDocumentDetail} from "@/features/warehouse/documentStageActors";
 import WarehouseChip from "@/components/shared/WarehouseChip";
 import WriteoffStatusChip from "@/components/writeoffs/WriteoffStatusChip";
 import WriteoffItemsSection from "@/components/writeoffs/WriteoffItemsSection";
@@ -184,10 +186,9 @@ function WriteoffPage() {
   });
 
   const updateLocal = (updated: WriteoffDto) => {
-    queryClient.setQueryData(queryOptions.queryKey, updated);
+    updateDocumentDetail(queryClient, queryOptions.queryKey, updated);
   };
 
-  // Mutations write the DTO straight back, so refreshing has to invalidate rather than reuse that path.
   const refreshWriteoff = useCallback(() => {
     void queryClient.invalidateQueries({
       queryKey: byOperation("writeoffsGetById", {path: {id: id!}}),
@@ -340,24 +341,14 @@ function WriteoffPage() {
                     />
                   }
                 />
-                <InfoRow
-                  label="Создано"
-                  value={new Date(writeoff.createdAt).toLocaleString("ru-RU")}
+                <DocumentStageRow document={writeoff} stage="createdAt" label="Создано" />
+                <DocumentStageRow document={writeoff} stage="finishedAt" label="Завершено" />
+                <DocumentStageRow
+                  document={writeoff}
+                  stage="canceledAt"
+                  label="Отменено"
+                  hideWhenEmpty
                 />
-                <InfoRow
-                  label="Завершено"
-                  value={
-                    writeoff.finishedAt
-                      ? new Date(writeoff.finishedAt).toLocaleString("ru-RU")
-                      : "—"
-                  }
-                />
-                {writeoff.canceledAt && (
-                  <InfoRow
-                    label="Отменено"
-                    value={new Date(writeoff.canceledAt).toLocaleString("ru-RU")}
-                  />
-                )}
                 <InfoRow label="Примечания" value={writeoff.notes ?? "—"} />
                 <DocumentTagsRow
                   kind="writeoff"

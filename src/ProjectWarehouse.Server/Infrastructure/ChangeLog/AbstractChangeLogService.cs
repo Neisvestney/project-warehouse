@@ -71,16 +71,20 @@ public abstract class AbstractChangeLogService : IChangeLogService
     public async Task CompareAndSaveBatchToChangelog(IEnumerable<ChangeLogComparison> changes, CancellationToken ct = default)
     {
         var entries = new List<ChangeLogEntry>();
+        var entriesToPublish = new List<ChangeLogEntry>();
         foreach (var change in changes)
         {
             ct.ThrowIfCancellationRequested();
             var entry = CreateEntry(change.EntityType, change.EntityId, change.Before, change.After,
                 change.Logic, change.Action, change.ActionData);
-            if (entry is not null) entries.Add(entry);
+            if (entry is null) continue;
+            entries.Add(entry);
+            if (change.PublishRealtime)
+                entriesToPublish.Add(entry);
         }
         if (entries.Count == 0) return;
         await AddNewEntries(entries, ct);
-        foreach (var entry in entries)
+        foreach (var entry in entriesToPublish)
             await PublishAsync(entry);
     }
 
@@ -157,9 +161,10 @@ public interface IChangeLogService
 }
 
 public record ChangeLogComparison(AppEntityType EntityType, Guid EntityId, object? Before, object? After,
-    CompareLogic? Logic = null, string? Action = null, object? ActionData = null);
+    CompareLogic? Logic = null, string? Action = null, object? ActionData = null, bool PublishRealtime = true);
 
-public record ChangeLogChange<T>(T? Before, T? After, string? Action = null, object? ActionData = null);
+public record ChangeLogChange<T>(T? Before, T? After, string? Action = null, object? ActionData = null,
+    bool PublishRealtime = true);
 
 public interface IChangeLogService<T>
 {

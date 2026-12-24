@@ -42,6 +42,8 @@ import NotFound from "@/components/NotFound";
 import QueryError from "@/components/QueryError";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import InfoRow from "@/components/InfoRow";
+import DocumentStageRow from "@/components/shared/DocumentStageRow";
+import {updateDocumentDetail} from "@/features/warehouse/documentStageActors";
 import WarehouseChip from "@/components/shared/WarehouseChip";
 import ReceiptStatusChip from "@/components/receipts/ReceiptStatusChip";
 import ReceiptItemsSection from "@/components/receipts/ReceiptItemsSection";
@@ -203,7 +205,7 @@ function ReceiptPage() {
   });
 
   const updateLocalReceipt = (updated: ReceiptDto) => {
-    queryClient.setQueryData(queryKey, updated);
+    updateDocumentDetail(queryClient, queryKey, updated);
     if (updated.items.some((item) => item.isProductionOutput)) {
       void queryClient.invalidateQueries({
         queryKey: byOperation("printOutputGetReleases", {path: {warehouseId: updated.warehouseId}}),
@@ -211,7 +213,6 @@ function ReceiptPage() {
     }
   };
 
-  // Mutations write the DTO straight back, so refreshing has to invalidate rather than reuse that path.
   const refreshReceipt = useCallback(() => {
     void queryClient.invalidateQueries({
       queryKey: byOperation("receiptsGetById", {path: {id: id!}}),
@@ -455,28 +456,15 @@ function ReceiptPage() {
                     <WarehouseChip warehouseId={receipt.warehouseId} name={receipt.warehouseName} />
                   }
                 />
-                <InfoRow
-                  label="Создана"
-                  value={new Date(receipt.createdAt).toLocaleString("ru-RU")}
+                <DocumentStageRow document={receipt} stage="createdAt" label="Создана" />
+                <DocumentStageRow document={receipt} stage="startedAt" label="Начата" />
+                <DocumentStageRow document={receipt} stage="finishedAt" label="Завершена" />
+                <DocumentStageRow
+                  document={receipt}
+                  stage="canceledAt"
+                  label="Отменена"
+                  hideWhenEmpty
                 />
-                <InfoRow
-                  label="Начата"
-                  value={
-                    receipt.startedAt ? new Date(receipt.startedAt).toLocaleString("ru-RU") : "—"
-                  }
-                />
-                <InfoRow
-                  label="Завершена"
-                  value={
-                    receipt.finishedAt ? new Date(receipt.finishedAt).toLocaleString("ru-RU") : "—"
-                  }
-                />
-                {receipt.canceledAt && (
-                  <InfoRow
-                    label="Отменена"
-                    value={new Date(receipt.canceledAt).toLocaleString("ru-RU")}
-                  />
-                )}
                 <InfoRow
                   label="Дата поставки"
                   value={

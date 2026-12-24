@@ -27,6 +27,7 @@ public class ReceiptsController(
     IInventoryService inventory,
     EntityAccessRegistry access,
     IChangeLogService<ReceiptDto> changeLog,
+    IDocumentStageActorService stageActors,
     IDataFileBindingService fileBinding,
     IReceiptService receipts,
     IDocumentBatchService batch,
@@ -209,7 +210,15 @@ public class ReceiptsController(
             return denied;
 
         var nodeById = await LoadWarehouseNodesAsync(receipt.WarehouseId, ct);
-        return Ok(mapper.Map<ReceiptDto>(receipt, opts => opts.Items["nodeById"] = nodeById));
+        var dto = mapper.Map<ReceiptDto>(receipt, opts => opts.Items["nodeById"] = nodeById);
+        dto.StageActors = await stageActors.GetAsync(AppEntityType.Receipt, id,
+            [
+                new(nameof(dto.CreatedAt), dto.CreatedAt),
+                new(nameof(dto.StartedAt), dto.StartedAt, ReceiptActions.ProcessingStarted),
+                new(nameof(dto.FinishedAt), dto.FinishedAt, ReceiptActions.Finished),
+                new(nameof(dto.CanceledAt), dto.CanceledAt, ReceiptActions.Canceled),
+            ], ct);
+        return Ok(dto);
     }
 
     // ── POST create ───────────────────────────────────────────────────────────

@@ -35,6 +35,7 @@ import SelectNodeModal from "@/components/receipts/SelectNodeModal";
 import type {SelectedNode} from "@/components/receipts/SelectNodeModal";
 import {formatStoragePlaceNodeName} from "@/components/shared/nodePathUtils";
 import {extractErrorMessage} from "@/utils/errorUtils";
+import {updateDocumentDetail} from "@/features/warehouse/documentStageActors";
 import {useBackClosable} from "@/hooks/useBackClosable";
 
 interface WriteoffItemsEditorDrawerProps {
@@ -130,7 +131,7 @@ function WriteoffItemsEditorDrawer({open, onClose, writeoff}: WriteoffItemsEdito
     ...writeoffsSyncItemsMutation(),
     meta: {suppressGlobalError: true},
     onSuccess: (data) => {
-      queryClient.setQueryData(writeoffsGetByIdQueryKey({path: {id: writeoff.id}}), data);
+      updateDocumentDetail(queryClient, writeoffsGetByIdQueryKey({path: {id: writeoff.id}}), data);
       enqueueSnackbar("Список товаров обновлён", {variant: "success"});
       onClose();
     },

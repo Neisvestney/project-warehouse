@@ -797,6 +797,7 @@ try
     builder.Services.AddScoped<IChangeLogService<MarketplaceCardDto>, MarketplaceCardDtoChangelogService>();
     builder.Services.AddScoped<IChangeLogService<MarketplaceAutoMapRuleDto>, MarketplaceAutoMapRuleDtoChangelogService>();
     builder.Services.AddScoped<IChangeLogService<OrderDetailsDto>, OrderDetailsDtoChangelogService>();
+    builder.Services.AddScoped<IDocumentStageActorService, DocumentStageActorService>();
     builder.Services.AddScoped<IChangeLogService<StockMovementReportPresetDto>,
         StockMovementReportPresetDtoChangelogService>();
     builder.Services.AddScoped<IChangeLogService<TagDto>, TagDtoChangelogService>();

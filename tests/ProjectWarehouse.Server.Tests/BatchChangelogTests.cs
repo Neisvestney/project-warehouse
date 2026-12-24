@@ -71,6 +71,21 @@ public class BatchChangelogTests
         Assert.All(db.Saved, entry => Assert.Equal("updated", entry.Action));
     }
 
+    [Fact]
+    public async Task SavesEntriesWhoseCallerPublishesRealtime()
+    {
+        using var db = new RecordingDb();
+        var notifier = new RecordingNotifier();
+        var service = CreateService(db, notifier);
+        var deferred = Change(Guid.NewGuid()) with { PublishRealtime = false };
+        var immediate = Change(Guid.NewGuid());
+
+        await service.CompareAndSaveBatchToChangelog([deferred, immediate]);
+
+        Assert.Equal(2, db.Saved.Count);
+        Assert.Equal(1, notifier.Events);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

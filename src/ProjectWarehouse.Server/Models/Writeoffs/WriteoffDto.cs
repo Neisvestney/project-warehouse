@@ -1,6 +1,7 @@
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Domain;
 using ProjectWarehouse.Server.Models.Files;
+using System.Text.Json.Serialization;
 
 namespace ProjectWarehouse.Server.Models.Writeoffs;
 
@@ -15,6 +16,8 @@ public class WriteoffDto : IHasIdentity
     public DateTime CreatedAt { get; init; }
     public DateTime? FinishedAt { get; init; }
     public DateTime? CanceledAt { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<DocumentStageActorDto>? StageActors { get; set; }
     public Guid WarehouseId { get; init; }
     public string WarehouseName { get; init; } = null!;
     public IReadOnlyList<WriteoffTagDto> Tags { get; init; } = [];

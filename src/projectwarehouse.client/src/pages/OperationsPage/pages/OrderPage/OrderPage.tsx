@@ -13,6 +13,7 @@ import {
   ordersUpdateAttachmentsMutation,
 } from "@/api/@tanstack/react-query.gen";
 import type {OrderStatus} from "@/api/types.gen";
+import {updateDocumentDetail} from "@/features/warehouse/documentStageActors";
 import {isNotFoundError} from "@/utils/errorUtils";
 import {
   useHasPermission,
@@ -143,7 +144,7 @@ function OrderPage() {
   const rebindMutation = useMutation({
     ...ordersRebindMutation(),
     onSuccess: (data) => {
-      queryClient.setQueryData(ordersGetByIdQueryKey({path: {id: id!}}), data);
+      updateDocumentDetail(queryClient, ordersGetByIdQueryKey({path: {id: id!}}), data);
       void queryClient.invalidateQueries({queryKey: ordersGetAllQueryKey()});
     },
     onSettled: () => setRebindConfirm(false),

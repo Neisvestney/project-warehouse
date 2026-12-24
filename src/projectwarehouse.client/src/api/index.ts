@@ -677,6 +677,7 @@ export type {
   DiskSpaceDto,
   DocumentBatchTransitionFailedItem,
   DocumentBatchTransitionResponse,
+  DocumentStageActorDto,
   EditLockDto,
   EntityPresenceDto,
   EntityTypeStatDto,

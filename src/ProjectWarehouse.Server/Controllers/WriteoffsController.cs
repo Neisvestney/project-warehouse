@@ -25,6 +25,7 @@ public class WriteoffsController(
     IMapper mapper,
     EntityAccessRegistry access,
     IChangeLogService<WriteoffDto> changeLog,
+    IDocumentStageActorService stageActors,
     IDataFileBindingService fileBinding,
     IWriteoffService writeoffs,
     IDocumentBatchService batch,
@@ -227,7 +228,14 @@ public class WriteoffsController(
         if (error is not null) return error;
 
         var nodeById = await LoadWarehouseNodesAsync(writeoff!.WarehouseId, ct);
-        return Ok(MapWithNodes(writeoff, nodeById));
+        var dto = MapWithNodes(writeoff, nodeById);
+        dto.StageActors = await stageActors.GetAsync(AppEntityType.Writeoff, id,
+            [
+                new(nameof(dto.CreatedAt), dto.CreatedAt),
+                new(nameof(dto.FinishedAt), dto.FinishedAt, WriteoffActions.Finished),
+                new(nameof(dto.CanceledAt), dto.CanceledAt, WriteoffActions.Canceled),
+            ], ct);
+        return Ok(dto);
     }
 
     // ── POST create ───────────────────────────────────────────────────────────
