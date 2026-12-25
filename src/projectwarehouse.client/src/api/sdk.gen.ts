@@ -2079,7 +2079,9 @@ export const printRunsStart = <ThrowOnError extends boolean = false>(
  * Queue a print run on a connected FlashForge printer.
  *
  * 202 reserves the printer bed and schedules preparation. The run reports preparation errors
- * and whether the printer confirmed the start. Returns 409 `printRunAssignmentChanged` if the printer
+ * and whether the printer confirmed the start. A printer that is busy or not ready reports
+ * `printPrinterNotReady` on the run. Supply expectedStartedAt to retry a failed pending attempt.
+ * Returns 409 `printRunAssignmentChanged` if the printer
  * or plate version differs, `printPrinterBedOccupied` for an occupied bed, or `printRunInvalidState`
  * when remote start is unavailable. Returns `printScheduleReplanning` while the schedule is pending or
  * being recalculated. An uncertain dispatch keeps the bed reserved for reconciliation.
@@ -2104,7 +2106,7 @@ export const printRunsStartRemote = <ThrowOnError extends boolean = false>(
  * Return a remote run to the queue after the operator verifies that printing did not begin.
  *
  * The attempt must still require review, and the printer must report ready. Returns 409
- * `printRunInvalidState` for a different or observed attempt, or `printPrinterBedOccupied` for a busy printer.
+ * `printRunInvalidState` for a different or observed attempt, or `printPrinterNotReady` for a busy printer.
  */
 export const printRunsConfirmNotStarted = <ThrowOnError extends boolean = false>(
   options: Options<PrintRunsConfirmNotStartedData, ThrowOnError>,
@@ -2132,6 +2134,7 @@ export const printRunsConfirmNotStarted = <ThrowOnError extends boolean = false>
  * Before start only cancellation is valid, and it does not occupy the bed.
  * Returns 409 `printRunInvalidState` for an outcome unavailable in the current state.
  * An expected start time must match the current attempt. When review is required, the attempt must still need it.
+ * Set requirePending with expectedStartedAt to cancel only while remote preparation is pending.
  */
 export const printRunsSetOutcome = <ThrowOnError extends boolean = false>(
   options: Options<PrintRunsSetOutcomeData, ThrowOnError>,
@@ -4075,7 +4078,6 @@ export const marketplacesSyncOrders = <ThrowOnError extends boolean = false>(
  * Query params: `page` (default 1), `pageSize` (default 50, max 200),
  * `includeArchived` (default false), `sortBy` (default `Name`), `sortOrder` (default `Asc`).
  * An unknown account id yields an empty page rather than a 404.
- * `meta.unmapped` counts all unmapped cards matching the filters.
  * Requires `integrations.view`; 403 `permissionDenied` otherwise.
  */
 export const marketplacesGetWarehouses = <ThrowOnError extends boolean = false>(
@@ -4131,6 +4133,7 @@ export const marketplacesSetWarehouseMapping = <ThrowOnError extends boolean = f
  * (default false, applies when `isArchived` is omitted), `catalogItemIds`, `sortBy` (default `Name`),
  * `sortOrder` (default `Asc`). `catalogItemIds` keeps cards mapped to any of those catalog items.
  * An unknown account id yields an empty page rather than a 404.
+ * `meta.unmapped` counts all unmapped cards matching the filters.
  * Requires `integrations.view`; 403 `permissionDenied` otherwise.
  */
 export const marketplacesGetCards = <ThrowOnError extends boolean = false>(

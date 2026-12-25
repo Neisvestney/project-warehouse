@@ -2,6 +2,8 @@ import {Box, Button, Chip, FormControlLabel, Stack, Switch, Typography} from "@m
 import {useMutation, useQueryClient} from "@tanstack/react-query";
 import {type ReactNode, useEffect, useRef, useState} from "react";
 import {Link} from "react-router";
+import PrintRemoteActions from "@/features/printPlanning/PrintRemoteActions";
+import {resolveErrorMessage} from "@/utils/errorUtils";
 import {useSnackbar} from "notistack";
 import {
   printSchedulesGetQueryKey,
@@ -299,6 +301,21 @@ export default function PrintOperatorTasks({
           onRefresh={onRefresh}
         />
       </Stack>
+      {board.runs.map(({run}) =>
+        run.remoteStartPending &&
+        (run.remoteStartError || run.remoteStartDeferred) &&
+        !run.outcome ? (
+          <Box key={run.id}>
+            <Typography variant="body2" color={run.remoteStartError ? "error" : "text.secondary"}>
+              {run.printerName} ·{" "}
+              {run.remoteStartError
+                ? resolveErrorMessage(run.remoteStartError)
+                : "Ожидается связь. Запуск продолжится автоматически."}
+            </Typography>
+            <PrintRemoteActions run={run} />
+          </Box>
+        ) : null,
+      )}
       <PrintVisitPlan board={board} next={next} now={now} />
       <Stack spacing={1} sx={{py: 0.75, px: 1, border: 1, borderColor: "divider", borderRadius: 1}}>
         <Typography

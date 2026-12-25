@@ -1,3 +1,4 @@
+using ProjectWarehouse.Server.Features.PrintPlanning.Domain;
 using ProjectWarehouse.Server.Features.PrintPlanning.Integrations.FlashForge;
 using ProjectWarehouse.Server.Infrastructure;
 using ProjectWarehouse.Server.Models;
@@ -6,6 +7,29 @@ namespace ProjectWarehouse.Server.Tests.Features.PrintPlanning;
 
 public class FlashForgeQueueTests
 {
+    [Fact]
+    public void RetryRequiresTheCurrentFailedPendingAttempt()
+    {
+        var started = DateTime.UtcNow;
+        var run = new PrintRun
+        {
+            StartedAt = started,
+            RemoteFileName = "plate.gcode",
+            RemoteStartPending = true,
+            RemoteStartUnconfirmed = true,
+            RemoteStartError = new AppFieldError { Code = ErrorCode.PrintPrinterNotReady },
+        };
+
+        Assert.True(FlashForgeRunService.CanRetry(run, started));
+        run.StartedAt = started.AddSeconds(1);
+        Assert.False(FlashForgeRunService.CanRetry(run, started));
+        run.RemoteStartPending = false;
+        Assert.False(FlashForgeRunService.CanRetry(run, run.StartedAt.Value));
+        run.RemoteStartPending = true;
+        run.RemoteStartError = null;
+        Assert.False(FlashForgeRunService.CanRetry(run, run.StartedAt.Value));
+    }
+
     [Fact]
     public void EmptyQueueHasNoSelection() =>
         Assert.Equal(-1, FlashForgeMonitor.SelectPending([], 0));

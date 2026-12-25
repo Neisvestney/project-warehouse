@@ -10,6 +10,7 @@ import PrintRunTimeline from "@/features/printPlanning/PrintRunTimeline";
 import {printRunLabel} from "@/features/printPlanning/runLabel";
 import {formatDateOnly} from "@/utils/dateOnly";
 import {resolveErrorMessage} from "@/utils/errorUtils";
+import PrintRemoteActions from "@/features/printPlanning/PrintRemoteActions";
 import {issueLabels, reasonLabels, scheduleDateTime} from "./scheduleTime";
 
 type Props = {
@@ -72,6 +73,9 @@ export default function PrintScheduleDetails({
                   : "Ожидается подтверждение запуска. Покрытие неподтверждено."}
             </Alert>
           )}
+          <Stack direction="row" sx={{flexWrap: "wrap"}}>
+            <PrintRemoteActions run={selected.run} />
+          </Stack>
           <PrintRunTimeline run={selected.run} slot={slot} timeZone={board.timeZoneId} />
           {slot && !unconfirmed && (
             <Typography variant="body2" color="text.secondary">

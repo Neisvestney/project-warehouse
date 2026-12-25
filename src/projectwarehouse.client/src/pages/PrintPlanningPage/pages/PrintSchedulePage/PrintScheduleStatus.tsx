@@ -2,6 +2,7 @@ import {type ReactNode} from "react";
 import {Box, Button, Typography} from "@mui/material";
 import type {PrintRunDto, PrintScheduleBoard} from "@/api/types.gen";
 import {resolveErrorMessage} from "@/utils/errorUtils";
+import PrintRemoteActions from "@/features/printPlanning/PrintRemoteActions";
 import PrintScheduleDisclosure from "./PrintScheduleDisclosure";
 
 type Props = {
@@ -101,6 +102,7 @@ export default function PrintScheduleStatus({board, updatedAt, refreshFailed, on
             <Button size="small" onClick={() => onSelect(run.id)}>
               К прогону
             </Button>
+            <PrintRemoteActions run={run} />
           </li>
         ))}
       </RemoteStartList>
@@ -115,6 +117,7 @@ export default function PrintScheduleStatus({board, updatedAt, refreshFailed, on
             <Button size="small" onClick={() => onSelect(run.id)}>
               К прогону
             </Button>
+            <PrintRemoteActions run={run} />
           </li>
         ))}
       </RemoteStartList>

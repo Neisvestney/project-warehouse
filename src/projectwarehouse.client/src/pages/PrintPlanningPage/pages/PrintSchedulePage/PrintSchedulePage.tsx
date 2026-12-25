@@ -52,6 +52,8 @@ import {useHasWarehousePermission} from "@/hooks/usePermission";
 import {useRealtimeEvent} from "@/hooks/useRealtimeEvent";
 import {useSyncedWithQueryState} from "@/hooks/useSyncedWithQueryState";
 import {extractErrorMessage} from "@/utils/errorUtils";
+import {PreviousRunLink} from "@/features/printPlanning/PrintRemoteActions";
+import {ReviewRunContext} from "@/features/printPlanning/ReviewRunContext";
 import {byOperation} from "@/utils/queryKeys";
 import PrintShiftHeader from "./PrintShiftHeader";
 import PrintOperatorTasks from "./PrintOperatorTasks";
@@ -398,6 +400,15 @@ function WarehouseSchedule({
       }
     />
   );
+  function openTask({task, run}: CurrentAction) {
+    start.reset();
+    startRemote.reset();
+    outcome.reset();
+    release.reset();
+    notStarted.reset();
+    setAction({task, run});
+  }
+
   const operatorTasks = (
     <PrintOperatorTasks
       warehouseId={warehouseId}
@@ -410,20 +421,26 @@ function WarehouseSchedule({
         const row = actual.runs.find((row) => row.run.id === task.id);
         if (!row) return;
         if (task.kind === "inspect") setInspecting({run: row.run, manual});
-        else {
-          start.reset();
-          startRemote.reset();
-          outcome.reset();
-          release.reset();
-          notStarted.reset();
-          setAction({task, run: row.run});
-        }
+        else openTask({task, run: row.run});
       }}
     />
   );
 
   return (
-    <>
+    <ReviewRunContext.Provider
+      value={(id) => {
+        const task = actual.tasks.find(
+          (t) => t.id === id && t.kind === "reconcileRun" && t.canAct && t.isReady,
+        );
+        const row = actual.runs.find((r) => r.run.id === id);
+        if (!task || !row) {
+          invalidateSchedules();
+          enqueueSnackbar("Задача сверки недоступна. Обновляем расписание.", {variant: "info"});
+          return;
+        }
+        openTask({task, run: row.run});
+      }}
+    >
       {settingsAction}
       <PrintShiftHeader
         warehouseId={warehouseId}
@@ -539,7 +556,18 @@ function WarehouseSchedule({
         busy={actionPending}
         startBlockedReason={startBlockedReason}
         onClose={() => setAction(null)}
-        error={actionError ? extractErrorMessage(actionError) : undefined}
+        error={
+          actionError ? (
+            <>
+              {extractErrorMessage(actionError)}
+              <PreviousRunLink
+                error={actionError}
+                warehouseId={warehouseId}
+                onClose={() => setAction(null)}
+              />
+            </>
+          ) : undefined
+        }
         onNotStarted={(run) => {
           if (!run.startedAt) return;
           outcome.reset();
@@ -565,6 +593,7 @@ function WarehouseSchedule({
                 outcome: value,
                 expectedStartedAt: run.startedAt,
                 requireReview: task.kind === "reconcileRun",
+                requirePending: false,
               },
             });
           }
@@ -576,7 +605,7 @@ function WarehouseSchedule({
         onClose={() => setInspecting(null)}
         onInspected={onMutationSuccess}
       />
-    </>
+    </ReviewRunContext.Provider>
   );
 }
 

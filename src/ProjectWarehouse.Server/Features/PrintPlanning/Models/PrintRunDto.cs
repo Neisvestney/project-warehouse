@@ -140,6 +140,7 @@ public sealed record StartPrintRunRequest(
     [property: JsonRequired] Guid? ExpectedPlateVersionId,
     Guid? ExpectedGCodeFileId = null)
 {
+    public DateTimeOffset? ExpectedStartedAt { get; init; }
     internal DateTime? AutomaticStartDeadline { get; init; }
 }
 
@@ -147,6 +148,7 @@ public sealed class SetPrintRunOutcomeRequest
 {
     public DateTimeOffset? ExpectedStartedAt { get; init; }
     public bool RequireReview { get; init; }
+    public bool RequirePending { get; init; }
 
     [JsonRequired]
     public PrintRunOutcome Outcome { get; init; }

@@ -27,6 +27,7 @@ import ViewTimelineOutlinedIcon from "@mui/icons-material/ViewTimelineOutlined";
 import {useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 import {useSnackbar} from "notistack";
 import {Link} from "react-router";
+import PrintRemoteActions, {PreviousRunLink} from "@/features/printPlanning/PrintRemoteActions";
 import {
   printRunsBatchCancelMutation,
   printRunsCreateMutation,
@@ -387,7 +388,12 @@ export default function PrintRunsPage() {
     else {
       setOutcome.mutate({
         path: {id},
-        body: {outcome: action, expectedStartedAt: startedAt, requireReview: false},
+        body: {
+          outcome: action,
+          expectedStartedAt: startedAt,
+          requireReview: false,
+          requirePending: actionTarget.run.remoteStartPending,
+        },
       });
     }
   }
@@ -565,7 +571,11 @@ export default function PrintRunsPage() {
                         run={run}
                         canCancelPending={canCancelPendingRun(run, runs.dataUpdatedAt)}
                         onEdit={() => setAssignment({run})}
-                        onAction={(action) => setActionTarget({run, action})}
+                        onAction={(action) => {
+                          start.reset();
+                          startRemote.reset();
+                          setActionTarget({run, action});
+                        }}
                         onInspect={() => setInspecting(run)}
                       />
                     </TableCell>
@@ -661,6 +671,14 @@ export default function PrintRunsPage() {
       >
         {startBlockedReason && <Alert severity="info">{startBlockedReason}</Alert>}
         {actionTarget && <RunActionMessage {...actionTarget} />}
+        {actionTarget &&
+          (actionTarget.action === "start" || actionTarget.action === "startRemote") && (
+            <PreviousRunLink
+              error={actionTarget.action === "start" ? start.error : startRemote.error}
+              warehouseId={actionTarget.run.warehouseId}
+              onClose={() => setActionTarget(null)}
+            />
+          )}
       </ConfirmDialog>
       <PrintInspectionDialog
         run={inspecting}
@@ -803,6 +821,7 @@ function RunRow({
             {resolveErrorMessage(run.remoteStartError)}
           </Typography>
         )}
+        <PrintRemoteActions run={run} />
         <Typography variant="body2" color="text.secondary">
           {run.printerName} · {printerTypeLabels[run.printerType]} · {run.warehouseName} ·{" "}
           {run.durationMinutes} мин

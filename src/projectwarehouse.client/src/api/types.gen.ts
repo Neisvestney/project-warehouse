@@ -1828,7 +1828,8 @@ export type ErrorCode =
   | "printRemoteStartInterrupted"
   | "printScheduleReplanning"
   | "printerReadinessUnavailable"
-  | "marketplaceCardAlreadyMapped";
+  | "marketplaceCardAlreadyMapped"
+  | "printPrinterNotReady";
 
 export type EventDto = {
   appEntity: AppEntity;
@@ -4714,6 +4715,7 @@ export type SetPrintPlateDisabledRequest = {
 export type SetPrintRunOutcomeRequest = {
   expectedStartedAt?: null | string;
   requireReview: boolean;
+  requirePending: boolean;
   outcome: PrintRunOutcome;
 };
 
@@ -4767,6 +4769,7 @@ export type StartPrintRunRequest = {
   expectedPrinterId: string;
   expectedPlateVersionId: null | string;
   expectedGCodeFileId?: null | string;
+  expectedStartedAt?: null | string;
 };
 
 export type StartSyncRequest = {

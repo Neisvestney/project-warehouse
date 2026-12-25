@@ -148,7 +148,7 @@ type TaskProps = {
   action: Action | null;
   busy: boolean;
   startBlockedReason?: string;
-  error?: string;
+  error?: React.ReactNode;
   onClose: () => void;
   onConfirm: (action: Action, outcome: PrintRunOutcome, remote?: boolean) => void;
   onNotStarted: (run: PrintRunDto) => void;

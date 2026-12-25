@@ -80,7 +80,10 @@ export const errorCodeMessages: Record<ErrorCode, string> = {
   printScheduleReplanning: "Запуск будет доступен после пересчёта расписания.",
   printerReadinessUnavailable:
     "Готовность недоступна вне смены или для этого принтера. Снимите отметку готовности, чтобы подтвердить только освобождение стола и детали.",
-  printPrinterBedOccupied: "Стол занят. Подтвердите его освобождение в предыдущем прогоне",
+  printPrinterBedOccupied:
+    "Стол занят в WMS. Проверьте предыдущий прогон и подтвердите освобождение стола после снятия деталей.",
+  printPrinterNotReady:
+    "Принтер не готов. Если предыдущая печать завершена, нажмите «ОК» на экране принтера. Когда принтер будет готов, повторите запуск.",
   warehouseHasPrintRuns: "Нельзя удалить склад с историей прогонов",
   printProductRecipeNotFound: "Состав товара не задан",
   printProductRecipeHasOpenDemands:

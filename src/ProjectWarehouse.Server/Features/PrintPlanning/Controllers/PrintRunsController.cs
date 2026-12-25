@@ -321,7 +321,9 @@ public sealed class PrintRunsController(
 
     /// <summary>Queue a print run on a connected FlashForge printer.</summary>
     /// <remarks>202 reserves the printer bed and schedules preparation. The run reports preparation errors
-    /// and whether the printer confirmed the start. Returns 409 <c>printRunAssignmentChanged</c> if the printer
+    /// and whether the printer confirmed the start. A printer that is busy or not ready reports
+    /// <c>printPrinterNotReady</c> on the run. Supply expectedStartedAt to retry a failed pending attempt.
+    /// Returns 409 <c>printRunAssignmentChanged</c> if the printer
     /// or plate version differs, <c>printPrinterBedOccupied</c> for an occupied bed, or <c>printRunInvalidState</c>
     /// when remote start is unavailable. Returns <c>printScheduleReplanning</c> while the schedule is pending or
     /// being recalculated. An uncertain dispatch keeps the bed reserved for reconciliation.</remarks>
@@ -352,7 +354,7 @@ public sealed class PrintRunsController(
     /// <summary>Return a remote run to the queue after the operator verifies that printing did not begin.</summary>
     /// <remarks>
     /// The attempt must still require review, and the printer must report ready. Returns 409
-    /// <c>printRunInvalidState</c> for a different or observed attempt, or <c>printPrinterBedOccupied</c> for a busy printer.
+    /// <c>printRunInvalidState</c> for a different or observed attempt, or <c>printPrinterNotReady</c> for a busy printer.
     /// </remarks>
     [HttpPost("{id:guid}/confirm-not-started")]
     [LocksEntity<PrintRun>]
@@ -371,6 +373,7 @@ public sealed class PrintRunsController(
     /// Before start only cancellation is valid, and it does not occupy the bed.
     /// Returns 409 <c>printRunInvalidState</c> for an outcome unavailable in the current state.
     /// An expected start time must match the current attempt. When review is required, the attempt must still need it.
+    /// Set requirePending with expectedStartedAt to cancel only while remote preparation is pending.
     /// </remarks>
     [HttpPost("{id:guid}/outcome")]
     [LocksEntity<PrintRun>]
@@ -380,7 +383,8 @@ public sealed class PrintRunsController(
     [ProducesResponseType<AppProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public Task<IActionResult> SetOutcome(Guid id, SetPrintRunOutcomeRequest request, CancellationToken ct) =>
         MutateAsync(id, run => (request.ExpectedStartedAt is { } expected && run.StartedAt != expected.UtcDateTime) ||
-                (request.RequireReview && (request.ExpectedStartedAt is null || !run.RemoteNeedsReview))
+                (request.RequireReview && (request.ExpectedStartedAt is null || !run.RemoteNeedsReview)) ||
+                (request.RequirePending && (request.ExpectedStartedAt is null || !run.RemoteStartPending))
             ? Task.FromResult<AppProblemDetails?>(AppProblems.Conflict(ErrorCode.PrintRunInvalidState,
                 "The print run start attempt or review state has changed."))
             : service.SetOutcomeAsync(run, request.Outcome, ct), ct);

@@ -39,7 +39,9 @@ internal sealed class FlashForgeRunService(
             return (null, changed);
         if (run.Outcome is not null)
             return (null, InvalidState("The print run already has an outcome."));
-        if (run.StartedAt is not null)
+        if (request.ExpectedStartedAt is { } expected && !CanRetry(run, expected.UtcDateTime))
+            return (null, InvalidState("The failed remote start attempt has changed."));
+        if (run.StartedAt is not null && request.ExpectedStartedAt is null)
             return run.RemoteFileName is null
                 ? (null, InvalidState("The print run has already been started manually."))
                 : (await SnapshotAsync(run.Id, ct), null);
@@ -58,7 +60,15 @@ internal sealed class FlashForgeRunService(
             return (null, InvalidState("The G-code file has no checksum."));
 
         var before = await SnapshotAsync(run.Id, ct);
-        if (await runs.StartAsync(run, request, ct) is { } problem)
+        if (request.ExpectedStartedAt is { } retry)
+        {
+            var now = DateTime.UtcNow;
+            var queuedAt = now.AddTicks(-(now.Ticks % 10));
+            run.StartedAt = queuedAt > retry.UtcDateTime ? queuedAt : retry.UtcDateTime.AddTicks(10);
+            run.OperatorStartedAt = run.StartedAt;
+            run.RemoteStartError = null;
+        }
+        else if (await runs.StartAsync(run, request, ct) is { } problem)
             return (null, problem);
 
         run.RemoteFileName = $"pw-{target.Sha256}.gcode";
@@ -71,6 +81,10 @@ internal sealed class FlashForgeRunService(
         await NotifyPrinterChangedAsync(run.PrinterId, ct);
         return (after, null);
     }
+
+    internal static bool CanRetry(PrintRun run, DateTime expectedStartedAt) =>
+        run.StartedAt == expectedStartedAt && run.Outcome is null && run.RemoteStartPending &&
+        run.RemoteStartError is not null && run.RemoteFileName is not null && !run.RemoteNeedsReview;
 
     public async Task ProcessStartAsync(Guid id, DateTime queuedAt, bool interrupted, CancellationToken ct)
     {
@@ -237,7 +251,7 @@ internal sealed class FlashForgeRunService(
             var error = code switch
             {
                 0 => null,
-                2 => AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied, "The printer reports that it is busy."),
+                2 => AppProblems.Conflict(ErrorCode.PrintPrinterNotReady, "The printer reports that it is busy."),
                 _ => PrinterError("The printer rejected the start command.", code),
             };
             if (error is not null)
@@ -475,7 +489,7 @@ internal sealed class FlashForgeRunService(
         return response switch
         {
             { Code: 0, Detail.Status: "ready" } => null,
-            { Code: 0, Detail.Status: not null } => AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied,
+            { Code: 0, Detail.Status: not null } => AppProblems.Conflict(ErrorCode.PrintPrinterNotReady,
                 "The printer must report ready before a remote start."),
             _ => PrinterError("The printer did not return valid status details.", response?.Code),
         };

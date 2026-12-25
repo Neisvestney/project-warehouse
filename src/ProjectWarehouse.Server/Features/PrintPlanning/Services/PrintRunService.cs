@@ -69,16 +69,20 @@ public sealed class PrintRunService(ApplicationDbContext db, IEntityLockService 
             return changed;
         if (run.Outcome is not null)
             return InvalidState("A finished or canceled print run cannot be started.");
-        if (run.StartedAt is not null)
+        if (run.StartedAt is not null || request.ExpectedStartedAt is not null)
             return InvalidState("The print run has already been started.");
 
         if (await CheckAssignmentAsync(run.WarehouseId, run.PrinterId, run.PlateVersionId,
                 requireActiveVersion: false, ct) is { } error)
             return error;
 
-        if (await db.PrintRuns.AnyAsync(other => other.PrinterId == run.PrinterId &&
-                other.StartedAt != null && other.BedReleasedAt == null, ct))
-            return AppProblems.Conflict(ErrorCode.PrintPrinterBedOccupied, "The printer bed is still occupied.");
+        var occupyingRunId = await db.PrintRuns
+            .Where(other => other.PrinterId == run.PrinterId && other.StartedAt != null && other.BedReleasedAt == null)
+            .Select(other => (Guid?)other.Id)
+            .SingleOrDefaultAsync(ct);
+        if (occupyingRunId is { } runId)
+            return AppProblems.Root(StatusCodes.Status409Conflict, ErrorCode.PrintPrinterBedOccupied,
+                "The printer bed is still occupied.", new Dictionary<string, object> { ["runId"] = runId });
 
         await db.PrintPrinters.Where(p => p.Id == run.PrinterId && p.ReadyUntil != null)
             .ExecuteUpdateAsync(set => set.SetProperty(p => p.ReadyUntil, (DateTime?)null), ct);

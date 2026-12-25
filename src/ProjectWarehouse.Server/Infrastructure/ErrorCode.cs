@@ -278,4 +278,5 @@ public enum ErrorCode
     PrintRemoteStartInterrupted = 238,
     PrintScheduleReplanning = 239,
     PrinterReadinessUnavailable = 240,
+    PrintPrinterNotReady = 241,
 }
