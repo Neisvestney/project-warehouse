@@ -543,7 +543,8 @@ try
         // retries its pages itself, after the report pause
         var isReport = typeof(TClient) == typeof(IWildberriesFinanceClient);
         // statistics pages run to tens of megabytes; its 429 is still retried, the burst refills a call a minute
-        var isLong = isReport || typeof(TClient) == typeof(IWildberriesStatisticsClient);
+        var isStatistics = typeof(TClient) == typeof(IWildberriesStatisticsClient);
+        var isLong = isReport || isStatistics;
         var timeout = TimeSpan.FromSeconds(isLong ? wildberries.ReportTimeoutSeconds : wildberries.TimeoutSeconds);
         builder.Services.AddHttpClient<TClient, TImplementation>(c =>
             {
@@ -565,6 +566,12 @@ try
                 if (isReport)
                 {
                     r.Retry.ShouldHandle = _ => ValueTask.FromResult(false);
+                    return;
+                }
+
+                if (isStatistics)
+                {
+                    WildberriesStatisticsRetry.Configure(r, wildberries.RateLimitRetryAttempts);
                     return;
                 }
 

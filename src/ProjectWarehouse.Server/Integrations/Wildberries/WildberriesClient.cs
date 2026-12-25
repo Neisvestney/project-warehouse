@@ -18,8 +18,20 @@ public class WildberriesClient(
     IWildberriesFinanceClient finance,
     IWildberriesStatisticsClient statistics,
     IOptions<MarketplacesOptions> options,
-    ILogger<WildberriesClient> logger) : IWildberriesClient
+    ILogger<WildberriesClient> logger,
+    Ozon.MarketplaceRequestContext? context = null) : IWildberriesClient
 {
+    // MarketplaceSyncService creates a fresh credentials instance per run, even for the same account.
+    private readonly ConditionalWeakTable<MarketplaceCredentials, Snapshot> _snapshots = new();
+    private Snapshot? Current => context?.Credentials is { } key ? _snapshots.GetOrCreateValue(key) : null;
+
+    private sealed class Snapshot
+    {
+        public CardIndex? Cards;
+        public (DateTime Since, List<OrdersItem> Rows)? Orders;
+        public (DateTime Since, ILookup<string, SalesItem> Rows)? Sales;
+    }
+
     private const string MoscowZoneId = "Europe/Moscow";
     private static readonly TimeZoneInfo MoscowZone = TimeZoneInfo.FindSystemTimeZoneById(MoscowZoneId);
 
@@ -97,6 +109,14 @@ public class WildberriesClient(
 
     public async IAsyncEnumerable<IReadOnlyList<ExternalCard>> GetCardsAsync([EnumeratorCancellation] CancellationToken ct)
     {
+        await foreach (var page in ReadCardsAsync(new CardIndex(), ct))
+            yield return page;
+    }
+
+    private async IAsyncEnumerable<IReadOnlyList<ExternalCard>> ReadCardsAsync(CardIndex index,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
+        var snapshot = Current;
         var cursor = new Cursor3 { Limit = CardsPageSize };
         while (true)
         {
@@ -109,6 +129,7 @@ public class WildberriesClient(
                 .SelectMany(c => MapSizes(c.VendorCode, c.Title, c.Photos?.FirstOrDefault()?.Big, c.Sizes?
                     .Select(s => (s.ChrtID, s.TechSize, s.Skus)), false))
                 .ToList();
+            index.Add(cards);
             if (cards.Count > 0)
                 yield return cards;
 
@@ -131,6 +152,7 @@ public class WildberriesClient(
                 .SelectMany(c => MapSizes(c.VendorCode, null, c.Photos?.FirstOrDefault()?.Big, c.Sizes?
                     .Select(s => (s.ChrtID, s.TechSize, s.Skus)), true))
                 .ToList();
+            index.Add(cards);
             if (cards.Count > 0)
                 yield return cards;
 
@@ -139,6 +161,9 @@ public class WildberriesClient(
             trashCursor = new Cursor4 { Limit = CardsPageSize, TrashedAt = next.TrashedAt, NmID = next.NmID };
             await Task.Delay(_options.PageDelayMs, ct);
         }
+
+        if (snapshot != null)
+            snapshot.Cards = index;
     }
 
     private static IEnumerable<ExternalCard> MapSizes(string? vendorCode, string? title, string? imageUrl,
@@ -289,7 +314,14 @@ public class WildberriesClient(
     private async IAsyncEnumerable<IReadOnlyList<ExternalPosting>> GetFboPostingsAsync(ExternalPostingQuery query,
         [EnumeratorCancellation] CancellationToken ct)
     {
-        var rows = await ReadOrdersAsync(query.Since, ct);
+        var since = query.Since;
+        if (!query.IncludeHistory && Current != null)
+        {
+            var statusSince = DateTime.UtcNow.AddDays(-_options.FboStatusLookbackDays);
+            if (statusSince < since)
+                since = statusSince;
+        }
+        var rows = await ReadOrdersAsync(since, ct);
         var orders = LatestFbo(rows)
             .Where(o => ParseMoscowDate(o.Date) is { } placed && placed >= query.Since && placed <= query.To)
             .ToList();
@@ -297,8 +329,8 @@ public class WildberriesClient(
         CardIndex? cards = null;
         if (orders.Count > 0)
         {
-            var sales = await ReadSalesAsync(query.Since, ct);
-            cards = await CardIndex.LoadAsync(this, ct);
+            var sales = await ReadSalesAsync(since, ct);
+            cards = await GetCardIndexAsync(ct);
             foreach (var chunk in orders.Chunk(OrdersPageSize))
             {
                 var postings = chunk
@@ -315,7 +347,7 @@ public class WildberriesClient(
 
         // statistics speaks for every unit it still keeps, FBS ones included
         var known = rows.Select(o => o.Srid).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        cards ??= await CardIndex.LoadAsync(this, ct);
+        cards ??= await GetCardIndexAsync(ct);
         var reconstructed = (await ReadReportUnitsAsync(query, cards, ct))
             .Where(unit => unit.IsFbw && !known.Contains(unit.Srid))
             .Select(unit => MapReconstructedFboPosting(unit, cards))
@@ -478,8 +510,17 @@ public class WildberriesClient(
             .ToList();
     }
 
-    private Task<List<OrdersItem>> ReadOrdersAsync(DateTime since, CancellationToken ct) =>
-        ReadStatisticsAsync(statistics.GetV1SupplierOrdersAsync, o => o.LastChangeDate, since, ct);
+    private async Task<List<OrdersItem>> ReadOrdersAsync(DateTime since, CancellationToken ct)
+    {
+        var snapshot = Current;
+        if (snapshot?.Orders is { } cached && cached.Since <= since)
+            return cached.Rows;
+
+        var (rows, complete) = await ReadStatisticsAsync(statistics.GetV1SupplierOrdersAsync, o => o.LastChangeDate, since, ct);
+        if (complete && snapshot != null)
+            snapshot.Orders = (since, rows);
+        return rows;
+    }
 
     /// <summary>The latest row of every unit shipped from a WB warehouse.</summary>
     private static List<OrdersItem> LatestFbo(IEnumerable<OrdersItem> rows) => rows
@@ -489,12 +530,21 @@ public class WildberriesClient(
         .Select(g => g.MaxBy(o => o.LastChangeDate, StringComparer.Ordinal)!)
         .ToList();
 
-    private async Task<ILookup<string, SalesItem>> ReadSalesAsync(DateTime since, CancellationToken ct) =>
-        (await ReadStatisticsAsync(statistics.GetV1SupplierSalesAsync, s => s.LastChangeDate, since, ct))
-        .Where(s => !string.IsNullOrEmpty(s.Srid))
-        .ToLookup(s => s.Srid!);
+    private async Task<ILookup<string, SalesItem>> ReadSalesAsync(DateTime since, CancellationToken ct)
+    {
+        var snapshot = Current;
+        if (snapshot?.Sales is { } cached && cached.Since <= since)
+            return cached.Rows;
 
-    private async Task<List<T>> ReadStatisticsAsync<T>(
+        var (sales, complete) = await ReadStatisticsAsync(statistics.GetV1SupplierSalesAsync, s => s.LastChangeDate, since, ct);
+        var rows = sales.Where(s => !string.IsNullOrEmpty(s.Srid))
+            .ToLookup(s => s.Srid!);
+        if (complete && snapshot != null)
+            snapshot.Sales = (since, rows);
+        return rows;
+    }
+
+    private async Task<(List<T> Rows, bool Complete)> ReadStatisticsAsync<T>(
         Func<string, long?, CancellationToken, Task<IReadOnlyList<T>>> call, Func<T, string?> lastChangeDate,
         DateTime since, CancellationToken ct)
     {
@@ -507,12 +557,12 @@ public class WildberriesClient(
             rows.AddRange(page);
             // the next page starts at the last row's lastChangeDate, passed verbatim
             if (page.Count < StatisticsLastPageBelow)
-                return rows;
+                return (rows, true);
             if (lastChangeDate(page[^1]) is not { Length: > 0 } next || next == dateFrom)
             {
                 logger.LogWarning("Wildberries statistics page of {Count} rows ends where it started, at {DateFrom}; "
                                   + "the rows past it are not read", page.Count, dateFrom);
-                return rows;
+                return (rows, false);
             }
             dateFrom = next;
         }
@@ -614,7 +664,7 @@ public class WildberriesClient(
         if (latest.Count == 0)
             yield break;
 
-        var cards = await CardIndex.LoadAsync(this, ct);
+        var cards = await GetCardIndexAsync(ct);
         foreach (var chunk in latest.Chunk(ReturnsPageSize))
             yield return chunk.Select(r => MapReturn(r, cards)).ToList();
     }
@@ -682,7 +732,7 @@ public class WildberriesClient(
         CardIndex? cards = null;
         await foreach (var rows in ReadReportAsync(first, last, ct))
         {
-            cards ??= await CardIndex.LoadAsync(this, ct);
+            cards ??= await GetCardIndexAsync(ct);
             if (MapAccruals(rows, cards) is { Count: > 0 } accruals)
                 yield return accruals;
         }
@@ -1230,16 +1280,25 @@ public class WildberriesClient(
     }
 
     /// <summary>Barcode to size, for report rows that name a product only by its barcode.</summary>
-    private sealed class CardIndex(Dictionary<string, (string ChrtId, string VendorCode)> byBarcode)
+    private async Task<CardIndex> GetCardIndexAsync(CancellationToken ct)
     {
-        public static async Task<CardIndex> LoadAsync(WildberriesClient owner, CancellationToken ct)
+        if (Current?.Cards is { } cards)
+            return cards;
+
+        var index = new CardIndex();
+        await foreach (var page in ReadCardsAsync(index, ct)) { }
+        return index;
+    }
+
+    private sealed class CardIndex
+    {
+        private readonly Dictionary<string, (string ChrtId, string VendorCode)> byBarcode = new(StringComparer.Ordinal);
+
+        public void Add(IEnumerable<ExternalCard> cards)
         {
-            var map = new Dictionary<string, (string, string)>(StringComparer.Ordinal);
-            await foreach (var page in owner.GetCardsAsync(ct))
-                foreach (var card in page)
-                    foreach (var barcode in card.Barcodes)
-                        map.TryAdd(barcode, (card.Sku!, card.OfferId));
-            return new CardIndex(map);
+            foreach (var card in cards)
+                foreach (var barcode in card.Barcodes)
+                    byBarcode.TryAdd(barcode, (card.Sku!, card.OfferId));
         }
 
         public (string ChrtId, string VendorCode)? ByBarcode(string? barcode) =>
