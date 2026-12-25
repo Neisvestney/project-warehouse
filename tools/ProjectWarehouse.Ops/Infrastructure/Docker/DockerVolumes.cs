@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using System.Text.Json;
 using ProjectWarehouse.Ops.Configuration;
 
 namespace ProjectWarehouse.Ops.Infrastructure.Docker;
@@ -65,37 +66,31 @@ public sealed class DockerVolumes(TargetContext target)
             ? Task.FromResult(path)
             : ResolveComposeVolumeAsync(source.Volume ?? string.Empty, cancellationToken);
 
-    /// Compose prefixes a volume with its project name, and the project name depends on where the
-    /// compose file lives. Matching by suffix avoids having to reproduce that rule.
     private async Task<string> ResolveComposeVolumeAsync(
         string composeVolume, CancellationToken cancellationToken)
     {
-        var listed = await target.Host.RunAsync(
-            ShellCommand.Of("docker", "volume", "ls", "--format", "{{.Name}}"), cancellationToken);
+        var config = await target.Host.RunAsync(
+            new ComposeClient(target).Command("config", "--format", "json"), cancellationToken);
+        if (!config.Succeeded)
+            throw new CommandHostException($"docker compose config failed on {target.Name}: {config.FailureMessage}");
 
-        if (!listed.Succeeded)
-            throw new CommandHostException($"docker volume ls failed: {listed.FailureMessage}");
+        using var model = JsonDocument.Parse(config.StdOut);
+        if (!model.RootElement.TryGetProperty("volumes", out var volumes)
+            || !volumes.TryGetProperty(composeVolume, out var volume)
+            || !volume.TryGetProperty("name", out var name)
+            || name.GetString() is not { Length: > 0 } dockerName)
+            throw new CommandHostException(
+                $"No resolved name for compose volume '{composeVolume}' on {target.Name}.");
 
-        var names = listed.StdOut
-            .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(name => name.Trim())
-            .Where(name => name.Length > 0)
-            .ToList();
+        // docker run -v would silently create a missing volume.
+        var inspected = await target.Host.RunAsync(
+            ShellCommand.Of("docker", "volume", "inspect", "--format", "{{.Name}}", dockerName),
+            cancellationToken);
+        if (!inspected.Succeeded || inspected.StdOut.Trim() != dockerName)
+            throw new CommandHostException(
+                $"Cannot verify docker volume '{dockerName}' on {target.Name}: {inspected.FailureMessage}");
 
-        if (names.Contains(composeVolume, StringComparer.Ordinal))
-            return composeVolume;
-
-        var suffix = "_" + composeVolume;
-        var matches = names.Where(name => name.EndsWith(suffix, StringComparison.Ordinal)).ToList();
-
-        return matches switch
-        {
-            [var only] => only,
-            [] => throw new CommandHostException(
-                $"No docker volume matching '{composeVolume}' on {target.Name}."),
-            _ => throw new CommandHostException(
-                $"'{composeVolume}' matches several volumes on {target.Name}: {string.Join(", ", matches)}."),
-        };
+        return dockerName;
     }
 
     /// Streams the selection out uncompressed, so nothing is staged on the target's disk. The size

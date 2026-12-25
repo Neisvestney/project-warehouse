@@ -323,10 +323,11 @@ size in every backup would cost more than the data is worth restoring.
 Omitting `--parts` opens a multi-select over everything the target offers, everything preselected.
 Without a terminal to prompt on it means all of them, so a scripted run never waits for a keypress.
 
-A compose volume name is matched by suffix. Compose prefixes a volume with its project name, and
-the project name depends on where the compose file lives — matching `_<name>` avoids reproducing
-that rule, and an ambiguous match is an error rather than a guess. A `volumes` entry written as a
-path is already the mount source and is used as it stands.
+Для скачивания телеметрии, резервного копирования и восстановления `pwops` читает
+ключ тома из `volumes` в конфигурации выбранного инстанса. Команда
+`docker compose config --format json` с его `composeFile` и `envFile` определяет
+точное имя тома в Docker. Перед подключением `pwops` проверяет наличие тома через
+`docker volume inspect`. Для записи с `path` используется указанный путь на хосте.
 
 ### restore
 
