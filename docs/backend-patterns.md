@@ -780,6 +780,7 @@ stored value, so a new member had to be appended at the end even when it belonge
 
 ### Rules
 
+- В серверном проекте повтор числового литерала в одном перечислении вызывает ошибку сборки CA1069.
 - New members take the next free number, **not** the next position. Declare them where they belong logically.
 - **Never renumber an existing member** — that silently reinterprets every row already stored.
 - Reordering member *declarations* is free and has no effect on data. Order for readability.
