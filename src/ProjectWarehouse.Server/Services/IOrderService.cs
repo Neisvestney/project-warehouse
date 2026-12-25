@@ -44,6 +44,8 @@ public interface IOrderService
 
     /// <summary>True when every component of every box of the task is fulfilled up to its required quantity.</summary>
     Task<bool> IsTaskFullyFulfilledAsync(Guid taskId, CancellationToken ct = default);
+    Task<(List<Guid> Completed, Dictionary<Guid, AssemblyTask> ClosingTasks)> PrepareBatchCompletionAsync(
+        IReadOnlyList<(Guid OrderId, Guid TaskId)> attempted, CancellationToken ct);
     Task UpdateTaskBoxComponentAsync(AssemblyTaskBoxComponent component, int quantity, CancellationToken ct = default);
 
     /// <summary>Returns all order boxes except the one the given task box component currently sits in.</summary>

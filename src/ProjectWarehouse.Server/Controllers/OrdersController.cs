@@ -2979,6 +2979,50 @@ public class OrdersController(
         }
     }
 
+    private async Task<bool> TryCompleteBatchAsync(
+        IReadOnlyList<(Guid OrderId, Guid TaskId)> attempted, List<string> completedTaskIds, CancellationToken ct)
+    {
+        List<Guid> completed = [];
+        try
+        {
+            await db.Database.ExecuteInTransactionAsync("orders.batch-fulfill.auto-complete", async () =>
+            {
+                var plan = await orders.PrepareBatchCompletionAsync(attempted, ct);
+                completed = plan.Completed;
+                var changes = new List<ChangeLogChange<OrderDetailsDto>>();
+                if (plan.ClosingTasks.Count > 0)
+                {
+                    var full = await LoadBatchOrdersAsync(db.Orders, plan.ClosingTasks.Keys.ToArray(), ct);
+                    var nodes = await LoadWarehouseNodesAsync(full.Values.Select(o => o.WarehouseId), ct);
+                    foreach (var (orderId, task) in plan.ClosingTasks)
+                    {
+                        var order = full[orderId];
+                        var before = MapDetails(order, nodes);
+                        task.Status = AssemblyTaskStatus.Done;
+                        order.Status = OrderStatus.Assembled;
+                        order.AssembledAt = DateTime.UtcNow;
+                        changes.Add(new(before, MapDetails(order, nodes), OrderActions.Assembled, PublishRealtime: false));
+                    }
+                }
+
+                await db.SaveChangesAsync(ct);
+                await changeLog.CompareAndSaveBatchToChangelog(changes, ct);
+            }, ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // Retry each task in its own savepoint after the batch rolls back.
+            return false;
+        }
+        finally
+        {
+            db.ChangeTracker.Clear();
+        }
+
+        completedTaskIds.AddRange(completed.Select(id => id.ToString()));
+        return true;
+    }
+
     // ── POST /api/orders/assembly-tasks/batch-fulfill ─────────────────────────
 
     /// <summary>Record many fulfillments across several orders and tasks in one request, either all-or-nothing or with partial-success semantics.</summary>
@@ -3062,12 +3106,22 @@ public class OrdersController(
         if (!request.AllowPartialSuccess)
             await requestTx.CreateSavepointAsync(batchSavepoint, ct);
 
-        // Process items grouped by order to avoid redundant DB lookups
-        var itemsByOrder = request.Items.GroupBy(i => i.OrderId).ToList();
+        var attempted = new List<(Guid OrderId, Guid TaskId)>();
+        var batchOrders = await db.Orders.AsNoTracking().Where(o => requestedOrderIds.Contains(o.Id))
+            .ToDictionaryAsync(o => o.Id, ct);
+        var eligibleIds = batchOrders.Values
+            .Where(o => o.Status == OrderStatus.Assembly && IsAssignedTo(assignedWarehouseIds, o))
+            .Select(o => o.Id).ToArray();
+        var componentIds = request.Items.Select(i => i.ComponentId).Distinct().ToArray();
+        var components = await db.AssemblyTaskBoxComponents.AsNoTracking()
+            .Where(c => componentIds.Contains(c.Id) && eligibleIds.Contains(c.AssemblyTaskBox.AssemblyTask.OrderId))
+            .Include(c => c.CatalogItem).ThenInclude(ci => ci.Group)
+            .Include(c => c.AssemblyTaskBox).ThenInclude(b => b.AssemblyTask)
+            .ToDictionaryAsync(c => c.Id, ct);
 
-        foreach (var orderGroup in itemsByOrder)
+        foreach (var orderGroup in request.Items.GroupBy(i => i.OrderId))
         {
-            var order = await db.Orders.FirstOrDefaultAsync(o => o.Id == orderGroup.Key, ct);
+            batchOrders.TryGetValue(orderGroup.Key, out var order);
             if (order is null)
             {
                 foreach (var item in orderGroup)
@@ -3102,15 +3156,10 @@ public class OrdersController(
 
                 try
                 {
-                    var component = await db.AssemblyTaskBoxComponents
-                        .Include(c => c.CatalogItem).ThenInclude(ci => ci.Group)
-                        .Include(c => c.Fulfillments)
-                        // anchored to the item's order: access and the lock were both checked against that one
-                        .FirstOrDefaultAsync(c => c.Id == item.ComponentId && c.AssemblyTaskBoxId == item.TaskBoxId
-                            && c.AssemblyTaskBox.AssemblyTaskId == item.TaskId
-                            && c.AssemblyTaskBox.AssemblyTask.OrderId == order.Id, ct);
-
-                    if (component is null)
+                    if (!components.TryGetValue(item.ComponentId, out var component)
+                        || component.AssemblyTaskBoxId != item.TaskBoxId
+                        || component.AssemblyTaskBox.AssemblyTaskId != item.TaskId
+                        || component.AssemblyTaskBox.AssemblyTask.OrderId != order.Id)
                     {
                         Fail(item, ErrorCode.AssemblyTaskBoxComponentNotFound, "Component not found.");
                         continue;
@@ -3182,61 +3231,23 @@ public class OrdersController(
                     demand[(nodeId, catalogItemId)] = demand.GetValueOrDefault((nodeId, catalogItemId)) + quantity;
             }
 
-            // Mass-assembly only: advance touched tasks, completing just the fully fulfilled ones
-            if (!request.AutoCompleteTasks)
-                continue;
-
-            foreach (var taskId in attemptedTaskIds)
-            {
-                var completed = false;
-
-                try
-                {
-                    // The catch below swallows whatever goes wrong here, so the writes need their own
-                    // savepoint: left unguarded under a batch transaction, a failed save would abort it
-                    // and take every later item and the final commit down with it.
-                    await db.Database.ExecuteInTransactionAsync("orders.batch-fulfill.auto-complete", async () =>
-                    {
-                        var fullOrder = await db.Orders
-                            .Include(o => o.AssemblyTasks)
-                            .FirstOrDefaultAsync(o => o.Id == order.Id, ct);
-                        if (fullOrder is null) return;
-
-                        var task = await db.AssemblyTasks
-                            .FirstOrDefaultAsync(t => t.Id == taskId && t.OrderId == order.Id, ct);
-                        if (task is null) return;
-
-                        if (task.Status == AssemblyTaskStatus.Pending)
-                            await orders.TransitionTaskStatusAsync(task, AssemblyTaskStatus.InProgress, fullOrder, ct);
-
-                        if (!await orders.IsTaskFullyFulfilledAsync(taskId, ct))
-                            return;
-
-                        if (task.Status == AssemblyTaskStatus.InProgress)
-                            await TransitionTaskStatusWithChangelogAsync(task, AssemblyTaskStatus.Done, fullOrder,
-                                publishRealtime: false, ct);
-
-                        completed = true;
-                    }, ct);
-                }
-                catch (Exception)
-                {
-                    // Auto-complete is best-effort; partial success is acceptable, but a failed save leaves the
-                    // task and order statuses Modified for the next item's save to flush outside the savepoint.
-                    db.ChangeTracker.Clear();
-                    continue;
-                }
-
-                if (completed)
-                    completedTaskIds.Add(taskId.ToString());
-            }
+            db.ChangeTracker.Clear();
+            if (request.AutoCompleteTasks)
+                attempted.AddRange(attemptedTaskIds.Select(id => (order.Id, id)));
         }
 
         if (!request.AllowPartialSuccess && failedItems.Count > 0)
         {
             await requestTx.RollbackToSavepointAsync(batchSavepoint, ct);
-            completedTaskIds.Clear();
             changedOrderIds.Clear();
+        }
+        else if (attempted.Count > 0)
+        {
+            if (!await TryCompleteBatchAsync(attempted, completedTaskIds, ct) && attempted.Count > 1)
+            {
+                foreach (var item in attempted)
+                    await TryCompleteBatchAsync([item], completedTaskIds, ct);
+            }
         }
 
         foreach (var orderId in changedOrderIds)

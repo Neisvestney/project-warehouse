@@ -511,6 +511,46 @@ public class OrderService(ApplicationDbContext db, IInventoryService inventory, 
             && components.All(c => CountFulfilledQty(c.Fulfillments) >= c.Quantity);
     }
 
+    public async Task<(List<Guid> Completed, Dictionary<Guid, AssemblyTask> ClosingTasks)> PrepareBatchCompletionAsync(
+        IReadOnlyList<(Guid OrderId, Guid TaskId)> attempted, CancellationToken ct)
+    {
+        var orderIds = attempted.Select(x => x.OrderId).Distinct().ToArray();
+        var tasks = await db.AssemblyTasks.Where(t => orderIds.Contains(t.OrderId))
+            .ToDictionaryAsync(t => t.Id, ct);
+        var components = await db.AssemblyTaskBoxComponents.AsNoTracking()
+            .Where(c => orderIds.Contains(c.AssemblyTaskBox.AssemblyTask.OrderId))
+            .Include(c => c.AssemblyTaskBox)
+            .Include(c => c.Fulfillments).ThenInclude(f => f.BundleComponents)
+            .AsSingleQuery().ToListAsync(ct);
+        var ready = components.GroupBy(c => c.AssemblyTaskBox.AssemblyTaskId)
+            .Where(g => g.All(c => CountFulfilledQty(c.Fulfillments) >= c.Quantity))
+            .Select(g => g.Key).ToHashSet();
+        var incompleteOrders = components.Where(c => !ready.Contains(c.AssemblyTaskBox.AssemblyTaskId))
+            .Select(c => tasks[c.AssemblyTaskBox.AssemblyTaskId].OrderId).ToHashSet();
+        var remaining = tasks.Values.Where(t => t.Status != AssemblyTaskStatus.Done)
+            .CountBy(t => t.OrderId).ToDictionary();
+
+        var completed = new List<Guid>();
+        var closingTasks = new Dictionary<Guid, AssemblyTask>();
+        foreach (var (orderId, taskId) in attempted)
+        {
+            var task = tasks[taskId];
+            if (task.Status == AssemblyTaskStatus.Pending)
+                task.Status = AssemblyTaskStatus.InProgress;
+            if (!ready.Contains(taskId)) continue;
+
+            completed.Add(taskId);
+            if (task.Status != AssemblyTaskStatus.InProgress) continue;
+
+            // Keep the last task in progress until the order's before snapshot is captured.
+            if (--remaining[orderId] == 0 && !incompleteOrders.Contains(orderId))
+                closingTasks.Add(orderId, task);
+            else
+                task.Status = AssemblyTaskStatus.Done;
+        }
+        return (completed, closingTasks);
+    }
+
     /// <inheritdoc cref="IsTaskFullyFulfilledAsync" />
     private async Task<bool> IsOrderFullyFulfilledAsync(Guid orderId, CancellationToken ct)
     {
