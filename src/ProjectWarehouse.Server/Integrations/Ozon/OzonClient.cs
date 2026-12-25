@@ -359,7 +359,7 @@ public class OzonClient(
         }
     }
 
-    private ExternalAccrual? ToExternalAccrual(GetFinanceAccrualByDayResponseAccrual accrual)
+    internal ExternalAccrual? ToExternalAccrual(GetFinanceAccrualByDayResponseAccrual accrual)
     {
         if (accrual.Accrual_id is not { } id
             || !DateOnly.TryParseExact(accrual.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture,
@@ -371,6 +371,8 @@ public class OzonClient(
         }
 
         var lines = new List<ExternalAccrualLine>();
+        var bonuses = new List<(int SaleIndex, decimal Amount)>();
+        var currency = Trim(accrual.Total_amount?.Currency);
         MarketplaceAccrualScope scope;
 
         if (accrual.Posting is { } posting)
@@ -384,8 +386,13 @@ public class OzonClient(
                 // seller_price is per unit, sale_amount is the whole line
                 if (product.Commission is { } commission)
                 {
+                    var saleIndex = lines.Count;
                     AddLine(lines, MarketplaceAccrualCategory.Sale, OzonAccrualTypes.SaleCommission, sku,
                         commission.Sale_amount?.Amount, commission.Sale_amount?.Currency);
+                    if (lines.Count > saleIndex && commission.Bonus is { } bonus
+                        && ParseMoney(bonus.Amount) is { } amount && amount != 0
+                        && Trim(bonus.Currency) == currency)
+                        bonuses.Add((saleIndex, amount));
                     AddLine(lines, MarketplaceAccrualCategory.Commission, OzonAccrualTypes.SaleCommission, sku,
                         commission.Commission?.Amount, commission.Commission?.Currency);
                 }
@@ -419,11 +426,20 @@ public class OzonClient(
             scope = MarketplaceAccrualScope.Unknown;
         }
 
-        // the rows are meant to add up to the accrual; a mismatch means Ozon moved money somewhere unread
-        var total = ParseMoney(accrual.Total_amount?.Amount);
-        if (total is { } expected && lines.Sum(l => l.Amount) != expected)
-            logger.LogWarning("Ozon accrual {AccrualId} rows sum to {Sum}, its total is {Total}",
-                id, lines.Sum(l => l.Amount), expected);
+        if (ParseMoney(accrual.Total_amount?.Amount) is { } expected)
+        {
+            var sum = lines.Sum(l => l.Amount);
+            // Some Ozon sales already include the bonus in sale_amount.
+            if (sum != expected && currency != null && lines.All(l => l.CurrencyCode == currency)
+                && sum + bonuses.Sum(b => b.Amount) == expected)
+            {
+                foreach (var (index, amount) in bonuses)
+                    lines[index] = lines[index] with { Amount = lines[index].Amount + amount };
+            }
+            else if (sum != expected)
+                logger.LogWarning("Ozon accrual {AccrualId} rows sum to {Sum}, its total is {Total}",
+                    id, sum, expected);
+        }
 
         return new ExternalAccrual(id.ToString(CultureInfo.InvariantCulture), date, scope,
             Trim(accrual.Unit_number), InStableOrder(lines));
